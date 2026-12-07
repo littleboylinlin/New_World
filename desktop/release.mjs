@@ -138,7 +138,7 @@ export function readTauriTransition(release, platform, arch) {
 }
 
 export async function findTauriTransition(request, version, platform, arch) {
-  if (!platformKey(platform, arch) || !isNewerTag(firstTauriTag, version)) return
+  if (!platformKey(platform, arch) || isNewerTag(bridgeTag, version) || !isNewerTag(firstTauriTag, version)) return
   for (const url of [tauriTransitionUrl, releaseEndpoint + '/tags/' + firstTauriTag]) {
     try {
       const response = await request(url, { credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(4500) })

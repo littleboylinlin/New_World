@@ -21,6 +21,7 @@ test('Electron only offers the first published Tauri installer for its own platf
 
 test('Electron can fall back to GitHub without treating the Tauri installer as an Electron update', async () => {
   const requests = []
+  assert.equal(await findTauriTransition(() => assert.fail('The previous version must use the Electron channel'), '0.32.0', 'win32', 'x64'), undefined)
   const offer = await findTauriTransition(async (url, options) => {
     requests.push(url)
     assert.equal(options.redirect, 'error')
