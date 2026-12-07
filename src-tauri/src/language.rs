@@ -1,8 +1,10 @@
 use crate::{error, load_json, write_atomic, write_json};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::SystemTime;
 
 const MANIFEST: &str = include_str!("../../public/locales/manifest.json");
 const EN: &[u8] = include_bytes!("../../public/locales/New-World-lang-en.json");
@@ -80,6 +82,56 @@ impl Languages {
         Ok(pack)
     }
 
+    pub fn cleanup(&self) {
+        let Some(version) = self.manifest["version"].as_str().and_then(stable_version) else {
+            return;
+        };
+        let packs = self.root.join("packs");
+        let Ok(versions) = fs::read_dir(packs) else {
+            return;
+        };
+        let started = SystemTime::now();
+        for entry in versions.flatten() {
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            let Some(cached) = entry.file_name().to_str().and_then(stable_version) else {
+                continue;
+            };
+            if cached > version {
+                continue;
+            }
+            let directory = entry.path();
+            if let Ok(files) = fs::read_dir(&directory) {
+                for file in files.flatten() {
+                    if !file.file_type().is_ok_and(|kind| kind.is_file()) {
+                        continue;
+                    }
+                    let name = file.file_name();
+                    let Some(name) = name.to_str() else {
+                        continue;
+                    };
+                    let obsolete = cached < version && matches!(name, "en.json" | "zh-CN.json");
+                    let temp = matches!(name.split('.').next(), Some("en" | "zh-CN"))
+                        && name
+                            .strip_suffix(".tmp")
+                            .and_then(|name| name.split_once(".json."))
+                            .is_some_and(|(_, id)| uuid::Uuid::parse_str(id).is_ok())
+                        && file
+                            .metadata()
+                            .and_then(|info| info.modified())
+                            .is_ok_and(|time| time < started);
+                    if obsolete || temp {
+                        let _ = fs::remove_file(file.path());
+                    }
+                }
+            }
+            if cached < version {
+                let _ = fs::remove_dir(directory);
+            }
+        }
+    }
+
     fn verify(&self, locale: &str, bytes: &[u8]) -> Result<Value, String> {
         let metadata = &self.manifest["packs"][locale];
         let digest = format!("{:x}", Sha256::digest(bytes));
@@ -109,4 +161,20 @@ impl Languages {
         }
         Ok(pack)
     }
+}
+
+fn stable_version(version: &str) -> Option<[u64; 3]> {
+    let parts = version
+        .split('.')
+        .map(|part| {
+            if part.is_empty()
+                || (part.len() > 1 && part.starts_with('0'))
+                || !part.bytes().all(|byte| byte.is_ascii_digit())
+            {
+                return None;
+            }
+            part.parse().ok()
+        })
+        .collect::<Option<Vec<_>>>()?;
+    parts.try_into().ok()
 }

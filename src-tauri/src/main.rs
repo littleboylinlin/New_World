@@ -216,6 +216,7 @@ fn main() {
         .setup(|app| {
             let paths = Paths::new()?;
             let languages = language::Languages::new(&paths.app_data)?;
+            languages.cleanup();
             app.manage(shell::Shell::new(&paths.app_data));
             app.manage(languages);
             app.manage(files::Transfers::default());
