@@ -93,16 +93,18 @@ npm run build:tauri -- --debug --no-bundle
 
 ## 旧书库导入
 
-1. 用 Electron 完成任何待处理的存储位置切换，然后退出 Electron。
-2. 在同一个系统账号下，从此分支运行 `npm run tauri:prepare-legacy`。该工具通过本项目的 Electron 运行时读取一份临时 Chromium profile 副本。Windows/macOS/Linux 分别沿用 Electron 原有的系统应用数据目录及 `NewWorld-location.json` 中的自选根目录。
-3. 打开由 `build:tauri` 生成的应用。如果应用已经显示迁移提示，点重试。Tauri 会保留数据库版本、对象存储、键路径、索引、原始记录、Blob、File 及 `new-world:` 本地偏好；完成后前端按原有升级规则打开书库。Chromium 原始文件留在原目录。导入中断后可以重试。
+1. 退出 Electron 后打开 Tauri 安装版。首次启动会在原数据目录发现旧书库并自动导入。若 Electron 仍占用书库，应用会暂停并显示重试入口。若旧版有待处理的存储位置切换，先用 Electron 完成切换再重试。
+2. 安装包内置一次性的离线 Chromium 资料读取器。Tauri 在持有 Chromium LevelDB 锁时生成副本，读取器只打开该副本。书库根目录继续沿用旧版的默认位置或 `NewWorld-location.json` 中的自选位置。
+3. 导入保留数据库版本、对象存储、键路径、索引、原始记录、Blob、File 和 `new-world:` 本地偏好。完成后前端按原有升级规则打开书库。原始 Chromium 文件留在原目录。导入中断后可以重试。
 
-Linux 和 Windows 在所选根目录下使用 Tauri WebView 存储。在 Tauri 设置中切换目录时，应用会在下次启动复制一份 WebView 数据并在成功后更新位置，保留源副本。macOS 由 WKWebView 决定浏览器数据的物理位置，Tauri 可读取 Electron 选定的根目录来导入，但设置中暂不提供搬迁控制。迁移后的编辑写入当前壳的 WebView 存储。生产安装器仍需要集成首次导入，当前安装器尚不能直接完成旧用户升级。
+`npm run build:tauri` 使用当前构建架构的 Electron 运行时打包离线读取器，约增加一个压缩运行时的体积。开发者仍可用 `npm run tauri:prepare-legacy` 单独生成导入资料。Windows 和 macOS 的签名安装包还需验收首次启动路径。
+
+Linux 和 Windows 在所选根目录下使用 Tauri WebView 存储。在 Tauri 设置中切换目录时，应用会在下次启动复制一份 WebView 数据并在成功后更新位置，保留源副本。macOS 由 WKWebView 决定浏览器数据的物理位置，Tauri 可读取 Electron 选定的根目录来导入，但设置中暂不提供搬迁控制。迁移后的编辑写入当前壳的 WebView 存储。
 
 ## 已落地与发布缺口
 
 - **窗口和文件**。双壳适配、标题栏、原生菜单、主题、退出保存、后台驻留、速记、快捷键、托盘、独立阅读和设定窗口、项目文件关联及分块读写已接入。任务栏跳转列表和 Dock 快捷菜单尚待迁移。PDF 目前走 WebView 的系统打印面板，Electron 的选定路径直接写出 PDF 仍需逐平台对齐。
-- **备份和出站模型请求**。保留原备份 ZIP、保留策略与 AI profile JSON 结构。模型协议和路由复用原服务逻辑，原生 HTTP 请求支持流式读取与取消。新凭据写入系统凭据库，Tauri 在原根目录保存自己的密码和模型配置引用。Electron 的 `safeStorage` 密文保留在原设置中，Tauri 目前需要重新录入旧的模型密钥、秘密请求头和自动备份密码。已有加密备份可继续使用原密码手动恢复。
+- **备份和出站模型请求**。保留原备份 ZIP、保留策略与 AI profile JSON 结构。模型协议和路由复用原服务逻辑，原生 HTTP 请求支持流式读取与取消。新凭据写入系统凭据库，Tauri 在原根目录保存自己的密码和模型配置引用。Electron 的 `safeStorage` 密文保留在原设置中，首次发现需重新录入的旧凭据时，Tauri 会弹窗解释原因并指出对应的设置位置。用户确认后，应用会记录已提示的凭据类别。已有加密备份可继续使用原密码手动恢复。
 - **本地入站 v1 接口**。客户端令牌、权限范围、审计及人工确认还未迁入 Rust。Tauri 暂停提供该服务，源配置及审计由 Electron 继续读取。
 - **网页块和拼写**。网页块仍由 Electron 提供。Tauri 暂缺私有子 WebView 与其权限、截图和原生视图定位的跨平台验证。Tauri 文本字段使用系统 WebView 的拼写功能，Chromium 字典导入、下载、管理和对应右键菜单未迁移。
 - **更新和安装**。试验包使用独立标识。签名更新源、公钥、旧安装目录接管、系统登录项目承接及已签名安装包实测待完成。应用内更新按钮在 Tauri 试验包中隐藏。Tauri 仍需在 Windows 和 macOS 上验证安装、覆盖、系统打开文件、登录项、打印、拼写、输入法及卸载重装。
@@ -130,6 +132,6 @@ Windows 在 WebView2 中通过 CDP 运行原有桌面书稿对话流程。构建
 
 ### 本轮结果
 
-- Linux Tauri debug 构建成功。原生 Playwright 4 项通过，涵盖真实 Electron 旧库导入与重启重读、备份分块写盘及旧密文保留、自选存储目录复制、出站模型请求与流式取消。
+- Linux Tauri debug 构建成功。原生 Playwright 6 项通过，覆盖首次启动自动导入与重启重读、Electron 占用时暂停并重试、旧凭据提示、备份分块写盘及旧密文保留、自选存储目录复制、出站模型请求与流式取消。从 Linux deb 解包后运行应用，自动导入与凭据提示两项复测通过。
 - Electron 桌面回归 10 项通过，现有单测 116 项通过，Playwright WebKit 抽测 6 项通过。
 - Chromium 全套首跑 452/457。两个写作统计用例单独重跑通过。三个故事设定 AI 用例在本分支和相同环境下的 `main` 基线都出现交互超时。分别是 `tests/story-ai.spec.mjs` 第 72、141、292 行的用例。
