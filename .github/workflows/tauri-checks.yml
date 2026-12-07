@@ -46,7 +46,7 @@ jobs:
           "NSIS: $($installer.Length) bytes" >> $env:GITHUB_STEP_SUMMARY
           npm run test:tauri
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          'Playwright connected to the installed WebView2 via CDP and passed the bridge migration suite.' >> $env:GITHUB_STEP_SUMMARY
+          'Playwright verified bridge migration and PDF export in the installed WebView2.' >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v6
         if: always()
         with:

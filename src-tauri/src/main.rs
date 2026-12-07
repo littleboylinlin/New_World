@@ -7,7 +7,11 @@ mod language;
 mod legacy_credentials;
 mod location;
 mod migration;
-#[cfg(all(target_os = "macos", debug_assertions, feature = "native-smoke"))]
+#[cfg(all(
+    any(windows, target_os = "macos"),
+    debug_assertions,
+    feature = "native-smoke"
+))]
 mod native_smoke;
 #[cfg(any(windows, target_os = "macos"))]
 mod pdf;
@@ -76,7 +80,11 @@ async fn desktop_call(
         .await
         .map_err(error)?;
     }
-    #[cfg(all(target_os = "macos", debug_assertions, feature = "native-smoke"))]
+    #[cfg(all(
+        any(windows, target_os = "macos"),
+        debug_assertions,
+        feature = "native-smoke"
+    ))]
     if method == "nativeSmokeResult" {
         return native_smoke::result(&window, arg);
     }
@@ -299,7 +307,11 @@ fn main() {
             }
         })
         .on_page_load(|_webview, _payload| {
-            #[cfg(all(target_os = "macos", debug_assertions, feature = "native-smoke"))]
+            #[cfg(all(
+                any(windows, target_os = "macos"),
+                debug_assertions,
+                feature = "native-smoke"
+            ))]
             if _payload.event() == tauri::webview::PageLoadEvent::Finished {
                 native_smoke::run(_webview);
             }
