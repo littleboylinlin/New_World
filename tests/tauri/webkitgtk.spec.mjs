@@ -106,10 +106,22 @@ test('缺失或损坏的导出可重试，重复导出和重启保留一份书�
     await retry(evaluate)
     await expect.poll(() => message(evaluate)).toContain('校验失败')
     await expect(access(markerPath(root))).rejects.toMatchObject({ code: 'ENOENT' })
+    // Simulate a renderer that exited after committing an early record and a preference.
+    await evaluate(async () => {
+      localStorage.setItem('new-world:partial-import', 'discard me')
+      await new Promise((resolve, reject) => {
+        const request = indexedDB.open('new-world-library', 1)
+        request.onupgradeneeded = () => request.result.createObjectStore('incomplete').put('partial', 1)
+        request.onsuccess = () => { request.result.close(); resolve() }
+        request.onerror = () => reject(request.error)
+      })
+    })
+    await writeFile(markerPath(root), JSON.stringify({ status: 'importing' }))
     checksum = await exportElectron(root)
     await retry(evaluate)
     await isLibraryOpen(evaluate)
     expect(await evaluate(importedLibrary)).toEqual(expectedLibrary)
+    expect(await evaluate(() => localStorage.getItem('new-world:partial-import'))).toBeNull()
     expect(await evaluate(() => window.newWorldDesktop.getStorageLocation())).toMatchObject({ path: join(root, 'NewWorld'), custom: false })
   })
   expect(JSON.parse(await readFile(markerPath(root), 'utf8'))).toMatchObject({ status: 'ready', importedSha256: checksum })

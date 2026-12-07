@@ -4,6 +4,7 @@ export async function printProbe() {
     #native-pdf-probe { display: none; }
     @media print {
       @page { size: A4; margin: 20mm; }
+      html, body { position: static; display: block; height: auto; min-height: 0; overflow: visible; margin: 0; padding: 0; }
       body > :not(#native-pdf-probe) { display: none !important; }
       #native-pdf-probe { display: block; }
       #native-pdf-probe p + p { break-before: page; page-break-before: always; }

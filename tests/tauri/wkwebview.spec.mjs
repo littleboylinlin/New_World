@@ -48,10 +48,22 @@ test('WKWebView 校验桥接版导出并保留原稿和偏好', async () => {
     expect((await run(root)).library).toEqual(expectedLibrary)
     expect(JSON.parse(await readFile(markerPath(root), 'utf8'))).toMatchObject({ status: 'ready', importedSha256: checksum })
     await exportElectron(root)
-    expect((await run(root, true)).library).toEqual(expectedLibrary)
-    await verifyPdf(root)
+    expect((await run(root)).library).toEqual(expectedLibrary)
     await access(archivePath(root))
     await access(join(root, 'NewWorld', 'IndexedDB'))
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+test('WKWebView 写出带正文的两页 A4 PDF', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'new-world-wkwebview-pdf-'))
+  try {
+    await settings(root)
+    await seedElectron(root)
+    await exportElectron(root)
+    expect((await run(root, true)).library).toEqual(expectedLibrary)
+    await verifyPdf(root)
   } finally {
     await rm(root, { recursive: true, force: true, maxRetries: 5 })
   }

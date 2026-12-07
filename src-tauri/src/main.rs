@@ -233,13 +233,16 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_http::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             desktop_call,
             provider::provider_connect,
             provider::provider_result
         ])
         .setup(|app| {
+            if updates::enabled(app.handle()) {
+                app.handle()
+                    .plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
             let paths = Paths::new()?;
             let languages = language::Languages::new(&paths.app_data)?;
             languages.cleanup();

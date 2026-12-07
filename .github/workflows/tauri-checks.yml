@@ -90,10 +90,11 @@ jobs:
           echo "DMG: $(stat -f %z "${installers[0]}") bytes" >> "$GITHUB_STEP_SUMMARY"
           npm run test:tauri
           echo 'Playwright verified the bridge migration in the installed app using a WKWebView probe.' >> "$GITHUB_STEP_SUMMARY"
-      - name: Run existing Playwright WebKit cases
+      - name: Run existing editor Playwright cases in WebKit
         run: |
           npx playwright install webkit
-          npx playwright test --project=webkit
+          npx playwright test --project=webkit \
+            tests/editor-shell.spec.mjs tests/book-chat.spec.mjs tests/split-panes.spec.mjs tests/writing-history.spec.mjs
       - uses: actions/upload-artifact@v6
         if: always()
         with:
