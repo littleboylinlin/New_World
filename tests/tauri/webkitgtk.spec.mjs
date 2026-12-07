@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { expect, test } from '@playwright/test'
 import electronBinary from 'electron'
-import { fakeAiService, fakeText } from '../helpers/fake-ai.mjs'
+import { desktopProviderFlow } from '../desktop/provider-flow.mjs'
 import { freePort, settings, tauriBinary } from './native.mjs'
 
 const execFile = promisify(execCallback)
@@ -161,33 +161,8 @@ test('关闭后应用待处理的存储位置切换，保留源数据和浏览�
 }))
 
 test('模型服务不受 CORS 限制，可取消正在传输的请求', async () => profile(async (root) => {
-  const fake = await fakeAiService()
-  try {
-    await driverAt(root, async (evaluate) => {
-      await isLibraryOpen(evaluate)
-      const result = await evaluate(async (url) => {
-        const bridge = window.newWorldDesktop.aiProvider
-        const config = { name: 'Loopback', baseUrl: url + '/cors/v1', protocol: 'openai-chat', auth: { kind: 'none' }, model: 'example' }
-        const saved = await bridge.call('saveProfile', { config })
-        if (!saved.ok) return saved
-        const tested = await bridge.call('testConnection', { profileId: saved.data.id })
-        const hang = await bridge.call('saveProfile', { config: { ...config, baseUrl: url + '/hang/v1' } })
-        if (!hang.ok) return hang
-        const id = crypto.randomUUID()
-        await bridge.start(id, { feature: 'ask', profileId: hang.data.id, messages: [{ role: 'user', text: 'stream text' }] })
-        const delta = await bridge.next(id)
-        bridge.cancel(id)
-        const stopped = await bridge.next(id)
-        return { tested, delta, stopped }
-      }, fake.url)
-      expect(result).toEqual({
-        tested: { ok: true, httpStatus: 200 },
-        delta: { type: 'delta', text: fakeText },
-        stopped: { type: 'cancelled' },
-      })
-      await expect.poll(() => fake.requests.at(-1)?.closed).toBe(true)
-    })
-  } finally {
-    await fake.close()
-  }
+  await driverAt(root, async (evaluate) => {
+    await isLibraryOpen(evaluate)
+    await desktopProviderFlow(evaluate, { supportsIncomingApi: false })
+  })
 }))
