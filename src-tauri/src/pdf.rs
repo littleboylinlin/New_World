@@ -164,7 +164,7 @@ mod macos {
         define_class, msg_send,
         rc::Retained,
         runtime::{Bool, ProtocolObject},
-        sel, MainThreadMarker,
+        sel, MainThreadMarker, MainThreadOnly,
     };
     use objc2_app_kit::{
         NSPrintInfo, NSPrintJobSavingURL, NSPrintOperation, NSPrintSaveJob, NSWindow,
