@@ -67,6 +67,8 @@ impl Paths {
             ));
         }
         fs::create_dir_all(&native)?;
+        let pending_in_electron =
+            pending_in_electron && load_json(&native.join(MARKER))["status"] != "ready";
         Ok(Self {
             app_data,
             profile,
@@ -104,7 +106,10 @@ impl Paths {
         if method == "legacyStatus" {
             let export = self.profile.join(EXPORT);
             match state["status"].as_str() {
-                Some("ready") => return Ok(json!({ "status": "ready" })),
+                Some("ready") => {
+                    location::remember_initial(&self.app_data, &self.selection)?;
+                    return Ok(json!({ "status": "ready" }));
+                }
                 Some("importing") => {}
                 _ if marker.exists() => return Err("profile-marker".into()),
                 _ if matches!(fs::symlink_metadata(&export), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
@@ -112,6 +117,7 @@ impl Paths {
                         .iter()
                         .any(|dir| self.profile.join(dir).exists()) =>
                 {
+                    location::remember_initial(&self.app_data, &self.selection)?;
                     write_json(&marker, &json!({ "status": "ready" }))?;
                     return Ok(json!({ "status": "ready" }));
                 }
@@ -158,6 +164,7 @@ impl Paths {
                 verified.bytes(id, offset, length)
             }
             ("legacyFinish", []) => {
+                location::remember_initial(&self.app_data, &self.selection)?;
                 write_json(
                     &marker,
                     &json!({ "status": "ready", "importedSha256": verified.checksum }),

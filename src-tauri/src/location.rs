@@ -194,6 +194,20 @@ pub fn load(
     Ok((locations.current, locations.problem))
 }
 
+pub fn remember_initial(app_data: &Path, selection: &Selection) -> Result<(), String> {
+    let path = file(app_data);
+    if matches!(fs::symlink_metadata(&path), Err(problem) if problem.kind() == std::io::ErrorKind::NotFound)
+    {
+        let locations = Locations {
+            current: selection.clone(),
+            pending: None,
+            problem: None,
+        };
+        write_json(&path, &serde_json::to_value(locations).map_err(error)?)?;
+    }
+    Ok(())
+}
+
 pub fn schedule(window: &WebviewWindow, reset: bool) -> Result<Value, String> {
     if cfg!(target_os = "macos") {
         return Err("WKWebView manages the physical library location".into());

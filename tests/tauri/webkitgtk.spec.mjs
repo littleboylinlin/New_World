@@ -126,9 +126,11 @@ test('缺失或损坏的导出可重试，重复导出和重启保留一份书�
   })
   expect(JSON.parse(await readFile(markerPath(root), 'utf8'))).toMatchObject({ status: 'ready', importedSha256: checksum })
   await exportElectron(root)
+  await writeFile(join(root, 'NewWorld-location.json'), JSON.stringify({ current: join(root, 'electron moved elsewhere') }))
   await driverAt(root, async (evaluate) => {
     await isLibraryOpen(evaluate)
     expect(await evaluate(importedLibrary)).toEqual(expectedLibrary)
+    expect(await evaluate(() => window.newWorldDesktop.getStorageLocation())).toMatchObject({ path: join(root, 'NewWorld') })
   })
   await access(archivePath(root))
   await access(join(root, 'NewWorld', 'IndexedDB'))
