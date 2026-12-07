@@ -5,6 +5,11 @@ import { storyRoutePrefix } from './story-settings/route'
 import { installDesktopAdapter } from './desktop/tauri'
 
 async function start() {
+  if (window.__NEW_WORLD_TAURI__?.label === 'provider') {
+    const { startProviderHost } = await import('./desktop/provider-host')
+    await startProviderHost()
+    return
+  }
   installDesktopAdapter()
   if (window.__NEW_WORLD_TAURI__?.label === 'main') {
     const { prepareLegacyProfile } = await import('./desktop/legacy-profile')

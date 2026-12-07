@@ -273,6 +273,7 @@ pub fn call(window: &WebviewWindow, method: &str, arg: &Value) -> Result<Value, 
             }
         }
         "reloadForLanguage" => {
+            crate::provider::clear_owner(window.app_handle(), window.label());
             shell.commands.lock().unwrap().ready = false;
             window.reload().map_err(error)?;
         }

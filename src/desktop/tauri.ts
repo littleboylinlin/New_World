@@ -130,11 +130,12 @@ export function installDesktopAdapter() {
       send('closeResult', saved === true)
     }),
     aiProvider: {
-      call: <M extends keyof ProviderMethods>() => call('aiProviderUnavailable') as ReturnType<ProviderMethods[M]>,
-      start: async () => false,
-      next: async () => null,
-      cancel() {},
-      release() {},
+      call: <M extends keyof ProviderMethods>(method: M, ...args: Parameters<ProviderMethods[M]>) =>
+        call('providerCall', method, args) as ReturnType<ProviderMethods[M]>,
+      start: (id, request) => call('providerStart', id, request),
+      next: (id) => call('providerNext', id),
+      cancel: (id) => send('providerCancel', id),
+      release: (id) => send('providerRelease', id),
     },
   }
 

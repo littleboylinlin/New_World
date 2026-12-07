@@ -21,6 +21,8 @@ tauri-plugin-global-shortcut = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-dialog = { version = "2", default-features = false, features = ["gtk3"] }
 tauri-plugin-opener = "2"
+tauri-plugin-http = { version = "2", default-features = false, features = ["rustls-tls", "charset", "http2"] }
+tokio = { version = "1", features = ["sync", "time"] }
 tauri-plugin-single-instance = "2"
 tempfile = "3"
 uuid = { version = "1", features = ["v4"] }

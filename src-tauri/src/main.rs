@@ -6,6 +6,7 @@ mod files;
 mod language;
 mod profile;
 mod project;
+mod provider;
 mod secondary;
 mod shell;
 mod vault;
@@ -70,6 +71,21 @@ async fn desktop_call(
     let story = window.label().starts_with("story-")
         && secondary::active(window.app_handle(), window.label());
     match method.as_str() {
+        "providerCall" | "providerStart" | "providerNext" | "providerCancel"
+        | "providerRelease"
+            if main || story =>
+        {
+            provider::dispatch(&window, &method, &args).await
+        }
+        "providerLoad"
+        | "providerSave"
+        | "providerOpenSecret"
+        | "providerSealSecret"
+        | "providerRemoveSecret"
+            if window.label() == provider::LABEL =>
+        {
+            provider::storage(&window, &method, arg)
+        }
         "openReadingWindow" | "openStorySettings" if main => secondary::call(&window, &method, arg),
         "openStoryEditor" | "newStoryWindow" | "reportStoryReady" if story => {
             secondary::call(&window, &method, arg)
@@ -177,7 +193,12 @@ fn main() {
         )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![desktop_call])
+        .plugin(tauri_plugin_http::init())
+        .invoke_handler(tauri::generate_handler![
+            desktop_call,
+            provider::provider_connect,
+            provider::provider_result
+        ])
         .setup(|app| {
             let paths = Paths::new()?;
             let languages = language::Languages::new(&paths.app_data)?;
@@ -187,6 +208,7 @@ fn main() {
             app.manage(backup::Backups::default());
             app.manage(project::Projects::default());
             app.manage(secondary::Secondary::default());
+            app.manage(provider::Provider::default());
             app.manage(capture::Capture::new(app.handle(), &paths.app_data));
             app.manage(paths);
             if let Err(problem) = capture::setup_tray(app.handle()) {
@@ -196,6 +218,7 @@ fn main() {
                 && app.state::<Paths>().ready()
                 && std::env::args().any(|arg| arg == "--background-login");
             shell::open_main(app.handle(), !background)?;
+            provider::open_host(app.handle())?;
             if std::env::args().any(|arg| arg == "--quick-note") {
                 let app = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
@@ -220,6 +243,9 @@ fn main() {
             shell::window_event(window, event);
             capture::window_event(window, event);
             secondary::window_event(window, event);
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                provider::clear_owner(window.app_handle(), window.label());
+            }
         })
         .build(tauri::generate_context!())
         .expect("could not launch New World");
