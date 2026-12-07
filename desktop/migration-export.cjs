@@ -1,4 +1,4 @@
-const { BrowserWindow, ipcMain } = require('electron')
+const { WebContentsView, ipcMain } = require('electron')
 const { createHash } = require('node:crypto')
 const { mkdir, open, readFile, rename, rm } = require('node:fs/promises')
 const { join } = require('node:path')
@@ -35,8 +35,7 @@ async function exportProfile(profile, version, session) {
   }
   try {
     await write({ kind: 'header', format: 'NewWorld', schema: 1, sourceVersion: version })
-    reader = new BrowserWindow({
-      show: false,
+    reader = new WebContentsView({
       webPreferences: {
         session, sandbox: true, contextIsolation: true, nodeIntegration: false,
         preload: join(__dirname, 'migration-preload.cjs'),
@@ -61,7 +60,7 @@ async function exportProfile(profile, version, session) {
       throw new Error('Invalid migration record.')
     })
     listening = true
-    await reader.loadURL(migrationPage)
+    await reader.webContents.loadURL(migrationPage)
     const collect = await readFile(join(__dirname, 'migration-collect.js'), 'utf8')
     const manifest = await reader.webContents.executeJavaScript(`(${collect})(${JSON.stringify(databases)})`)
     if (manifest?.records !== next) throw new Error('Incomplete migration export.')
@@ -72,7 +71,7 @@ async function exportProfile(profile, version, session) {
     await rename(temp, target)
   } finally {
     if (listening) ipcMain.removeHandler(channel)
-    if (reader && !reader.isDestroyed()) reader.destroy()
+    if (reader && !reader.webContents.isDestroyed()) reader.webContents.close()
     await file.close()
     await rm(temp, { force: true })
   }
