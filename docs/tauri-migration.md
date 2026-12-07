@@ -160,3 +160,6 @@ Windows 与 macOS 的原生测试需用 `--debug --features native-smoke` 构建
 - 从 Linux deb 解包后，旧库导入和旧凭据提示两项通过。
 - 原有 GitHub Checks 全部通过，覆盖 Chromium 457 项、浏览器 WebKit 65 项、Electron Windows 22 项、两种 macOS Electron 各 13 项，以及网页块和出站请求 10 项。[原有回归](https://github.com/littleboylinlin/New_World/actions/runs/47853096642)
 - WebView2 CDP 接通后，原有书稿对话通过，已安装的 WebView2 也通过独立迁移探针。另有两个 WKWebView runner 通过迁移探针。Mac 在同步打印时超时，已切换到 AppKit 异步打印；Windows 的 PDF 测试也修正了 PDF.js 清理调用。[原生复测](https://github.com/littleboylinlin/New_World/actions/runs/47855055791)
+- PR 的 **Tauri installers** 在 Windows x64、Apple Silicon 和 Intel Mac 上构建并安装了调试包。Windows 在 WebView2 中通过 2 项原生用例，覆盖书稿对话、旧库迁移和分页 PDF；两种 macOS 各在 WKWebView 中通过 2 项原生用例，覆盖旧库迁移和两页 A4 PDF。两种 macOS 还各通过 8 项已有编辑场景。最终调试包为 Windows x64 **294.16 MiB**、Apple Silicon **17.46 MiB**、Intel **16.77 MiB**。[安装包与原生 Playwright](https://github.com/littleboylinlin/New_World/actions/runs/47857124488)
+- 同一提交的 Chromium 和 Electron 回归通过。浏览器 WebKit 两次全套各通过 64/65。`story-settings-touch.spec.mjs` 的手机连线功能断言通过，首次和重跑的最大帧间隔分别为 273 / 252 ms 和 277 / 261 ms，均超过 250 ms 阈值。在本分支和 `main` 基线单独运行该用例均通过。在 `main` 并发运行触控套件也复现同一断言，采样为 337 / 381 ms。[浏览器回归首轮](https://github.com/littleboylinlin/New_World/actions/runs/47857124595/attempts/1) · [单独重跑](https://github.com/littleboylinlin/New_World/actions/runs/47857124595/attempts/2)
+- 本地全套浏览器 WebKit 为 63/65，未通过的是手机连线帧间隔和触屏光标动画采样。两项针对性复测通过。
