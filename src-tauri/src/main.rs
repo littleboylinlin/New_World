@@ -6,6 +6,7 @@ mod files;
 mod language;
 mod profile;
 mod project;
+mod secondary;
 mod shell;
 mod vault;
 
@@ -66,8 +67,13 @@ async fn desktop_call(
     if !window.state::<Paths>().ready() {
         return Err("The library profile is not ready".into());
     }
-    let story = window.label().starts_with("story-");
+    let story = window.label().starts_with("story-")
+        && secondary::active(window.app_handle(), window.label());
     match method.as_str() {
+        "openReadingWindow" | "openStorySettings" if main => secondary::call(&window, &method, arg),
+        "openStoryEditor" | "newStoryWindow" | "reportStoryReady" if story => {
+            secondary::call(&window, &method, arg)
+        }
         "getCaptureState" | "setCaptureShortcut" | "setRecentWorks" if main => {
             capture::call(&window, &method, arg)
         }
@@ -180,6 +186,7 @@ fn main() {
             app.manage(files::Transfers::default());
             app.manage(backup::Backups::default());
             app.manage(project::Projects::default());
+            app.manage(secondary::Secondary::default());
             app.manage(capture::Capture::new(app.handle(), &paths.app_data));
             app.manage(paths);
             if let Err(problem) = capture::setup_tray(app.handle()) {
@@ -212,6 +219,7 @@ fn main() {
         .on_window_event(|window, event| {
             shell::window_event(window, event);
             capture::window_event(window, event);
+            secondary::window_event(window, event);
         })
         .build(tauri::generate_context!())
         .expect("could not launch New World");

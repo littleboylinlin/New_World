@@ -82,6 +82,14 @@ export function installDesktopAdapter() {
       return id ? writeFile(id, bytes, 'finishProject') : false
     },
     onCommand: (listener) => on('command', listener),
+    openReadingWindow: (hash) => call('openReadingWindow', hash),
+    openStorySettings: (hash) => call('openStorySettings', hash),
+    openStoryEditor: (hash) => call('openStoryEditor', hash),
+    newStoryWindow: (hash) => call('newStoryWindow', hash),
+    onStoryContext: (listener) => {
+      on('story-context', listener)
+      void Promise.allSettled(subscriptions).then(() => send('reportStoryReady'))
+    },
     getBackupState: () => call('getBackupState'),
     setBackupFrequency: (frequency) => call('setBackupFrequency', frequency),
     planBackupRetention: (kind, limit) => call('planBackupRetention', kind, limit),
