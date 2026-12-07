@@ -26,7 +26,7 @@ pub fn run(webview: &Webview) {
         let probe = include_str!("../../tests/tauri/wkwebview-probe.js");
         let pdf = std::env::var_os("NEW_WORLD_TAURI_PDF_SMOKE").is_some();
         let _ = webview.eval(format!(
-            "{{ {print}\n const testPdf = {pdf};\n {probe}\n }}"
+            "{{ {library}\n {print}\n const testPdf = {pdf};\n {probe}\n }}"
         ));
     }
 }
