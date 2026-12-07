@@ -13,7 +13,6 @@ import { freePort, settings, tauriBinary } from './native.mjs'
 
 const execFile = promisify(execCallback)
 const fixture = fileURLToPath(new URL('./fixture.cjs', import.meta.url))
-const migrationScript = fileURLToPath(new URL('../../scripts/tauri-migration/export.cjs', import.meta.url))
 
 test.skip(process.platform !== 'linux', 'WebKitWebDriver attaches to WebKitGTK on Linux.')
 
@@ -98,11 +97,8 @@ const isLibraryOpen = (evaluate) => expect.poll(() => evaluate(() => Boolean(
 test('从真实 Electron profile 导入旧版记录、原稿和偏好，重开后仍可直接读到', async () => profile(async (root) => {
   const env = { ...process.env, XDG_CONFIG_HOME: root, NEW_WORLD_DISABLE_INTRO: '1' }
   await execFile(electronBinary, [fixture], { env })
-  await driverAt(root, async (evaluate) => {
-    await expect.poll(() => evaluate(() => document.querySelector('[role=alert]')?.textContent ?? ''), { timeout: 15_000 })
-      .toContain('检测到 Electron 书库')
-  })
-  await execFile(electronBinary, [migrationScript], { env })
+  const library = join(root, 'NewWorld')
+  await expect(access(join(library, 'NewWorld-tauri-import'))).rejects.toMatchObject({ code: 'ENOENT' })
   const check = async (evaluate) => {
     await isLibraryOpen(evaluate)
     const record = await evaluate(() => new Promise((resolve, reject) => {
@@ -131,6 +127,31 @@ test('从真实 Electron profile 导入旧版记录、原稿和偏好，重开�
   await driverAt(root, check)
   await access(join(root, 'NewWorld', 'IndexedDB'))
   await expect(access(join(root, 'NewWorld', 'NewWorld-tauri-import'))).rejects.toMatchObject({ code: 'ENOENT' })
+}))
+
+test('旧版占用书库时暂停导入，退出旧版后重试', async () => profile(async (root) => {
+  const fixtureApp = spawn(electronBinary, [fixture], {
+    env: { ...process.env, XDG_CONFIG_HOME: root, NEW_WORLD_TEST_HOLD_LEGACY: '1' },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  const exited = once(fixtureApp, 'exit')
+  try {
+    let ready = ''
+    fixtureApp.stdout.on('data', (chunk) => { ready += chunk })
+    await expect.poll(() => ready).toContain('fixture ready')
+    await driverAt(root, async (evaluate) => {
+      await expect.poll(() => evaluate(() => document.querySelector('[role=alert]')?.textContent ?? ''), { timeout: 15_000 })
+        .toContain('旧书库正在使用')
+      await expect(access(join(root, 'NewWorld', 'NewWorld-tauri-profile.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+      fixtureApp.kill()
+      await exited
+      await evaluate(() => { document.querySelector('[role=alert] .button-primary').click(); return true }).catch(() => {})
+      await isLibraryOpen(evaluate)
+    })
+  } finally {
+    if (fixtureApp.exitCode === null && fixtureApp.signalCode === null) fixtureApp.kill()
+    await exited
+  }
 }))
 
 test('备份跨 IPC 分块写盘，修改频率保留同一配置文件', async () => profile(async (root) => {

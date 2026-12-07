@@ -30,7 +30,11 @@ void app.whenReady().then(async () => {
     request.onerror = () => reject(request.error)
   })`)
   await window.webContents.session.flushStorageData()
-  app.quit()
+  if (process.env.NEW_WORLD_TEST_HOLD_LEGACY === '1') {
+    console.log('fixture ready')
+  } else {
+    app.quit()
+  }
 }).catch((error) => {
   console.error(error)
   app.exit(1)

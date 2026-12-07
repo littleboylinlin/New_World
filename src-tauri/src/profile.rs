@@ -98,6 +98,18 @@ impl Paths {
         !self.pending_in_electron && load_json(&self.native.join(MARKER))["status"] == "ready"
     }
 
+    pub fn stage_legacy(&self, archive: &std::path::Path) -> Result<(), String> {
+        let _guard = self.migration.lock().unwrap();
+        let staging = self.native.join(STAGING);
+        if self.pending_in_electron || self.native.join(MARKER).exists() {
+            return Err("Invalid migration state".into());
+        }
+        if !staging.exists() {
+            crate::legacy_reader::stage(archive, &self.profile, &staging)?;
+        }
+        Ok(())
+    }
+
     pub fn migration_call(&self, method: &str, args: &[Value]) -> Result<Value, String> {
         let _guard = self.migration.lock().unwrap();
         let staging = self.native.join(STAGING);
@@ -116,7 +128,7 @@ impl Paths {
                         .iter()
                         .any(|dir| self.profile.join(dir).exists())
                     {
-                        return Err("prepare-legacy".into());
+                        return Ok(json!({ "status": "needs-staging" }));
                     }
                     write_json(&marker, &json!({ "status": "ready" }))?;
                     return Ok(json!({ "status": "ready" }));

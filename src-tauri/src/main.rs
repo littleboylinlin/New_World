@@ -4,6 +4,7 @@ mod backup;
 mod capture;
 mod files;
 mod language;
+mod legacy_reader;
 mod location;
 mod platform;
 mod profile;
@@ -56,6 +57,20 @@ async fn desktop_call(
 ) -> Result<Value, String> {
     let arg = args.first().unwrap_or(&Value::Null);
     let main = window.label() == "main";
+    if main && method == "legacyPrepare" {
+        let app = window.app_handle().clone();
+        return tauri::async_runtime::spawn_blocking(move || {
+            let archive = app
+                .path()
+                .resource_dir()
+                .map_err(error)?
+                .join("legacy-migration/legacy-reader.tar.gz");
+            app.state::<Paths>().stage_legacy(&archive)?;
+            Ok(Value::Null)
+        })
+        .await
+        .map_err(error)?;
+    }
     if main
         && matches!(
             method.as_str(),
