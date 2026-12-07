@@ -102,7 +102,7 @@ npm run build:tauri -- --debug --no-bundle
 
 导出文件为原选定书库根目录下的 `NewWorld-migration/library.ndjson`。头部记录 `schema` 和 Electron 版本，正文保存两个应用数据库的对象存储、索引、原始记录、Blob、File 和 `new-world:` 偏好。末行的 SHA-256 覆盖此前所有行和换行字节。Electron 先写同目录临时文件并同步，再替换上一次导出。Tauri 验证完成才开启导入，中断的部分库可从头重建。导入成功会记录摘要，以后的开机或重新导出不会把记录追加一遍。原 Electron 数据、导出文件及备份都保留。
 
-Linux 和 Windows 的新 WebView 数据归档在所选书库根目录下。macOS 的 WKWebView 管理自己的物理目录，仍从旧版选定的书库根目录读取导出文件。迁移完成后的编辑属于正在使用的应用。模型密钥和自动备份密码保留在各自的系统凭据存储中，Tauri 若遇到旧凭据引用，会提示重新录入。已有加密备份仍可用原密码手动恢复。
+Linux 和 Windows 的新 WebView 数据归档在所选书库根目录下。macOS 的 WKWebView 管理自己的物理目录，仍从旧版选定的书库根目录读取导出文件。迁移完成后 Tauri 会记住自己的书库位置，之后 Electron 单独搬迁时，Tauri 仍会打开已经导入的书库。迁移完成后的编辑属于正在使用的应用。模型密钥和自动备份密码保留在各自的系统凭据存储中，Tauri 若遇到旧凭据引用，会提示重新录入。已有加密备份仍可用原密码手动恢复。
 
 ### 安装包变化
 
@@ -137,6 +137,8 @@ npm run build:tauri -- --debug --no-bundle
 dbus-run-session -- xvfb-run -a npm run test:tauri
 ```
 
+Windows 与 macOS 的原生测试需用 `--debug --features native-smoke` 构建，可以用 `NEW_WORLD_TAURI_BINARY` 指定已安装的二进制。
+
 | 原有用例 | 迁移验证 |
 | --- | --- |
 | `tests/desktop/ai-provider.spec.mjs` | Linux 原生用例复用 `provider-flow.mjs`。 |
@@ -154,3 +156,5 @@ dbus-run-session -- xvfb-run -a npm run test:tauri
 - macOS 额外尝试运行完整的浏览器 WebKit 套件时，Apple Silicon runner 通过 59 项，外观、输入和触控相关的 6 项失败。macOS 安装包工作流现运行原生 WKWebView 用例和已有的编辑场景；完整浏览器套件由原有 Checks 继续运行。
 - 本地 Playwright WebKit 编辑场景 8 项通过。Electron 的深色主题重启用例在改用独立导出视图后复测通过。
 - CI 已构建 Windows x64 NSIS 和两个 macOS DMG。调试包分别为 **294.17 MiB**、**17.44 MiB**（Apple Silicon）和 **16.76 MiB**（Intel）。两个 macOS runner 的原生 WKWebView 迁移用例通过。该轮的独立 PDF 用例因共享 WKWebView 测试库未能到达打印，Windows 原生用例因 CDP 未监听未运行。已隔离两份 WKWebView 测试库，并改为调试包显式传入 WebView2 连接端口。[初次平台测试](https://github.com/littleboylinlin/New_World/actions/runs/47850687033)
+- 启动导出延后到 Electron 主窗口就绪后，保留原有窗口的启动顺序。Electron 网页块和出站模型请求回归 10 项通过。
+- 从 Linux deb 解包后，旧库导入和旧凭据提示两项通过。
