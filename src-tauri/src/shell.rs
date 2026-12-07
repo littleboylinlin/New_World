@@ -97,7 +97,7 @@ pub fn builder<'a>(
         "version": app.package_info().version.to_string(),
         "signedUpdates": crate::updates::enabled(app),
     });
-    WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
+    let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
         .title("New World")
         .disable_drag_drop_handler()
         .theme(theme(selected))
@@ -130,7 +130,13 @@ pub fn builder<'a>(
                 let _ = opener.opener().open_url(url.as_str(), None::<&str>);
             }
             NewWindowResponse::Deny
-        })
+        });
+    #[cfg(all(target_os = "macos", debug_assertions, feature = "native-smoke"))]
+    let builder = match crate::native_smoke::profile(&paths.app_data) {
+        Some(profile) => builder.profile_identifier(profile),
+        None => builder,
+    };
+    builder
 }
 
 pub fn open_main(app: &AppHandle, visible: bool) -> tauri::Result<WebviewWindow> {

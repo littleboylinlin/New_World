@@ -1,6 +1,8 @@
 // Compiled only into the debug fixture app used by the macOS integration test.
 use crate::{write_json, Paths};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::path::Path;
 use tauri::{Manager, Webview, WebviewWindow};
 
 fn enabled() -> bool {
@@ -8,8 +10,18 @@ fn enabled() -> bool {
         && std::env::var_os("NEW_WORLD_TAURI_TEST_APP_DATA").is_some()
 }
 
+pub fn profile(app_data: &Path) -> Option<[u8; 16]> {
+    if !enabled() {
+        return None;
+    }
+    let hash = Sha256::digest(app_data.as_os_str().as_encoded_bytes());
+    Some(hash[..16].try_into().unwrap())
+}
+
 pub fn run(webview: &Webview) {
     if enabled() && webview.label() == "main" {
+        let library =
+            include_str!("../../tests/tauri/migration-browser.js").trim_start_matches("export ");
         let print = include_str!("../../tests/tauri/print-probe.js").trim_start_matches("export ");
         let probe = include_str!("../../tests/tauri/wkwebview-probe.js");
         let pdf = std::env::var_os("NEW_WORLD_TAURI_PDF_SMOKE").is_some();
