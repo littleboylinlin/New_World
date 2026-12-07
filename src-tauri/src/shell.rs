@@ -176,6 +176,8 @@ pub fn settings(app: &AppHandle) {
 }
 
 pub fn show(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    let _ = app.set_dock_visibility(true);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.set_skip_taskbar(false);
         let _ = window.show();

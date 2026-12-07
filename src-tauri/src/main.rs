@@ -5,6 +5,7 @@ mod capture;
 mod files;
 mod language;
 mod location;
+mod platform;
 mod profile;
 mod project;
 mod provider;
@@ -146,7 +147,12 @@ async fn desktop_call(
             .state::<files::Transfers>()
             .call(window.label(), &method, &args),
         "getLanguage" => Ok(window.state::<language::Languages>().current()),
-        "setLanguage" if main => window.state::<language::Languages>().activate(arg),
+        "setLanguage" if main => {
+            let pack = window.state::<language::Languages>().activate(arg)?;
+            platform::menu(window.app_handle()).map_err(error)?;
+            capture::refresh(window.app_handle()).map_err(error)?;
+            Ok(pack)
+        }
         "getStorageLocation" if main => Ok(window.state::<Paths>().storage()),
         "reportReady" => {
             shell::report_ready(&window);
@@ -219,12 +225,17 @@ fn main() {
             app.manage(provider::Provider::default());
             app.manage(capture::Capture::new(app.handle(), &paths.app_data));
             app.manage(paths);
+            platform::menu(app.handle())?;
             if let Err(problem) = capture::setup_tray(app.handle()) {
                 eprintln!("Tray unavailable: {problem}");
             }
             let background = capture::tray_exists(app.handle())
                 && app.state::<Paths>().ready()
                 && std::env::args().any(|arg| arg == "--background-login");
+            #[cfg(target_os = "macos")]
+            if background {
+                app.set_dock_visibility(false);
+            }
             shell::open_main(app.handle(), !background)?;
             provider::open_host(app.handle())?;
             if std::env::args().any(|arg| arg == "--quick-note") {
@@ -247,6 +258,22 @@ fn main() {
             Ok(())
         })
         .on_menu_event(capture::menu_event)
+        .on_permission_request(|webview, kind| {
+            use tauri::webview::{PermissionKind, PermissionResponse};
+            if webview.label() == "main" && matches!(kind, PermissionKind::Notifications) {
+                PermissionResponse::Default
+            } else {
+                PermissionResponse::Deny
+            }
+        })
+        .on_page_load(|_webview, _payload| {
+            #[cfg(target_os = "linux")]
+            if _payload.event() == tauri::webview::PageLoadEvent::Finished
+                && _webview.label() != provider::LABEL
+            {
+                platform::enable_spellcheck(_webview);
+            }
+        })
         .on_window_event(|window, event| {
             shell::window_event(window, event);
             capture::window_event(window, event);
