@@ -1,8 +1,6 @@
 name: Tauri installers
 
 on:
-  push:
-    branches: [rust-shell]
   pull_request:
   workflow_dispatch:
 
