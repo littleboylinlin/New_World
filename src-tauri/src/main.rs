@@ -7,6 +7,8 @@ mod language;
 mod legacy_credentials;
 mod location;
 mod migration;
+#[cfg(all(target_os = "macos", debug_assertions, feature = "native-smoke"))]
+mod native_smoke;
 mod platform;
 mod profile;
 mod project;
@@ -70,6 +72,10 @@ async fn desktop_call(
         })
         .await
         .map_err(error)?;
+    }
+    #[cfg(all(target_os = "macos", debug_assertions, feature = "native-smoke"))]
+    if method == "nativeSmokeResult" {
+        return native_smoke::result(&window, arg);
     }
     if main && method == "closeWindow" {
         return shell::call(&window, &method, arg);
@@ -279,6 +285,10 @@ fn main() {
             }
         })
         .on_page_load(|_webview, _payload| {
+            #[cfg(all(target_os = "macos", debug_assertions, feature = "native-smoke"))]
+            if _payload.event() == tauri::webview::PageLoadEvent::Finished {
+                native_smoke::run(_webview);
+            }
             #[cfg(target_os = "linux")]
             if _payload.event() == tauri::webview::PageLoadEvent::Finished
                 && _webview.label() != provider::LABEL

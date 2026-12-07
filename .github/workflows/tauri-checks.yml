@@ -1,0 +1,104 @@
+name: Tauri installers
+
+on:
+  push:
+    branches: [rust-shell]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tauri-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: Build NSIS installer
+        run: npm run build:tauri -- --debug --bundles nsis
+      - name: Install and test in WebView2
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem 'src-tauri/target/debug/bundle/nsis/*-setup.exe'
+          if (@($installer).Count -ne 1) { throw 'Expected one NSIS installer' }
+          $target = Join-Path $env:RUNNER_TEMP 'New World Tauri'
+          $process = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$target" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "NSIS returned $($process.ExitCode)" }
+          $env:NEW_WORLD_TAURI_BINARY = (Resolve-Path (Join-Path $target 'new-world.exe')).Path
+          "NSIS: $($installer.Length) bytes" >> $env:GITHUB_STEP_SUMMARY
+          npm run test:tauri
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          'Playwright connected to the installed WebView2 via CDP and passed the bridge migration suite.' >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: tauri-windows-x64
+          path: |
+            src-tauri/target/debug/bundle/nsis/*-setup.exe
+            test-results/tauri/**/error-context.md
+          retention-days: 7
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: Build DMG
+        run: npm run build:tauri -- --debug --bundles dmg --features native-smoke
+      - name: Mount DMG and test in WKWebView
+        shell: bash
+        run: |
+          installers=(src-tauri/target/debug/bundle/dmg/*.dmg)
+          test "${#installers[@]}" -eq 1
+          mountpoint="$RUNNER_TEMP/tauri-dmg"
+          mkdir -p "$mountpoint"
+          hdiutil attach "${installers[0]}" -readonly -nobrowse -mountpoint "$mountpoint"
+          trap 'hdiutil detach "$mountpoint"' EXIT
+          ditto "$mountpoint/New World Tauri.app" "$RUNNER_TEMP/New World Tauri.app"
+          export NEW_WORLD_TAURI_BINARY="$RUNNER_TEMP/New World Tauri.app/Contents/MacOS/new-world"
+          echo "DMG: $(stat -f %z "${installers[0]}") bytes" >> "$GITHUB_STEP_SUMMARY"
+          npm run test:tauri
+          echo 'Playwright verified the bridge migration in the installed app using a WKWebView probe.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Run existing Playwright WebKit cases
+        run: |
+          npx playwright install webkit
+          npx playwright test --project=webkit
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: tauri-macos-${{ matrix.arch }}
+          path: |
+            src-tauri/target/debug/bundle/dmg/*.dmg
+            test-results/**/error-context.md
+          retention-days: 7
