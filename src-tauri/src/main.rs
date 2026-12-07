@@ -1,10 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod backup;
 mod files;
 mod language;
 mod profile;
 mod project;
 mod shell;
+mod vault;
 
 use profile::Paths;
 use serde_json::Value;
@@ -64,6 +66,22 @@ async fn desktop_call(
     }
     let story = window.label().starts_with("story-");
     match method.as_str() {
+        "getBackupState"
+        | "setBackupFrequency"
+        | "planBackupRetention"
+        | "applyBackupRetention"
+        | "chooseBackupFolder"
+        | "resetBackupFolder"
+        | "setBackupPassword"
+        | "getBackupPassword"
+        | "saveBackup"
+        | "finishBackup"
+        | "openBackup"
+        | "showBackupFolder"
+            if main =>
+        {
+            backup::call(&window, &method, &args)
+        }
         "openProject" | "readProject" if main => project::call(&window, &method, &args),
         "saveProject" | "finishProject" if main || story => project::call(&window, &method, &args),
         "fileRead" | "fileWrite" | "fileCancel" if main || story => window
@@ -113,6 +131,7 @@ fn main() {
             app.manage(shell::Shell::new(&paths.app_data));
             app.manage(languages);
             app.manage(files::Transfers::default());
+            app.manage(backup::Backups::default());
             app.manage(project::Projects::default());
             app.manage(paths);
             shell::open_main(app.handle(), true)?;

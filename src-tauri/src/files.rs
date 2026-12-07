@@ -146,7 +146,13 @@ impl Transfers {
         }
     }
 
-    pub fn finish(&self, owner: &str, id: &Value, extension: &str) -> Result<PathBuf, String> {
+    pub fn finish(
+        &self,
+        owner: &str,
+        id: &Value,
+        extension: &str,
+        validate: impl FnOnce(&Path) -> Result<(), String>,
+    ) -> Result<PathBuf, String> {
         let id = id
             .as_str()
             .and_then(|id| Uuid::parse_str(id).ok())
@@ -168,6 +174,7 @@ impl Transfers {
         if !has_extension(&destination, extension) {
             return Err("Invalid destination type".into());
         }
+        validate(&destination)?;
         file.as_file().sync_all().map_err(error)?;
         file.rewind().map_err(error)?;
         let mut actual = Sha256::new();

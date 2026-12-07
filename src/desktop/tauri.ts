@@ -82,6 +82,20 @@ export function installDesktopAdapter() {
       return id ? writeFile(id, bytes, 'finishProject') : false
     },
     onCommand: (listener) => on('command', listener),
+    getBackupState: () => call('getBackupState'),
+    setBackupFrequency: (frequency) => call('setBackupFrequency', frequency),
+    planBackupRetention: (kind, limit) => call('planBackupRetention', kind, limit),
+    applyBackupRetention: (kind, limit, token) => call('applyBackupRetention', kind, limit, token),
+    chooseBackupFolder: () => call('chooseBackupFolder'),
+    resetBackupFolder: () => call('resetBackupFolder'),
+    setBackupPassword: (password) => call('setBackupPassword', password),
+    getBackupPassword: () => call('getBackupPassword'),
+    saveBackup: async (name, bytes) => {
+      const id = await call<string>('saveBackup', name, bytes.length)
+      return writeFile(id, bytes, 'finishBackup')
+    },
+    openBackup: async () => readFile(await call('openBackup')),
+    showBackupFolder: () => call('showBackupFolder'),
     getStorageLocation: () => call('getStorageLocation'),
     setStorageLocation: () => call('setStorageLocation'),
     resetStorageLocation: () => call('resetStorageLocation'),

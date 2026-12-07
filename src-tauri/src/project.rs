@@ -108,7 +108,7 @@ pub fn call(window: &WebviewWindow, method: &str, args: &[Value]) -> Result<Valu
             transfers.write(owner, path, size, LIMIT)
         }
         "finishProject" => {
-            transfers.finish(owner, first, "newworld")?;
+            transfers.finish(owner, first, "newworld", |_| Ok(()))?;
             Ok(json!(true))
         }
         _ => Err("Invalid project request".into()),
