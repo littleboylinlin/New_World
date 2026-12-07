@@ -3,7 +3,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
 type Desktop = NonNullable<Window['newWorldDesktop']>
-type Host = Pick<Desktop, 'platform' | 'arch'>
+type Host = Pick<Desktop, 'platform' | 'arch'> & { label: string }
 
 declare global {
   interface Window {
@@ -50,7 +50,8 @@ export function installDesktopAdapter() {
   })
 
   window.newWorldDesktop = {
-    ...host,
+    platform: host.platform,
+    arch: host.arch,
     async reportReady() {
       await Promise.allSettled(subscriptions)
       send('reportReady')

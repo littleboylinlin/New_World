@@ -1,31 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod language;
+mod profile;
 mod shell;
 
-use serde_json::{json, Value};
+use profile::Paths;
+use serde_json::Value;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use tauri::{Manager, WebviewWindow};
-
-struct Paths {
-    app_data: PathBuf,
-    profile: PathBuf,
-}
-
-impl Paths {
-    fn new() -> std::io::Result<Self> {
-        let app_data = if cfg!(debug_assertions) && !cfg!(feature = "custom-protocol") {
-            dirs::config_dir().map(|dir| dir.join("NewWorld-tauri-dev"))
-        } else {
-            dirs::config_dir()
-        }
-        .ok_or_else(|| std::io::Error::other("Application data directory is unavailable"))?;
-        let profile = app_data.join("NewWorld");
-        fs::create_dir_all(&profile)?;
-        Ok(Self { app_data, profile })
-    }
-}
 
 fn load_json(path: &Path) -> Value {
     fs::read(path)
@@ -63,13 +46,24 @@ async fn desktop_call(
 ) -> Result<Value, String> {
     let arg = args.first().unwrap_or(&Value::Null);
     let main = window.label() == "main";
+    if main
+        && matches!(
+            method.as_str(),
+            "legacyStatus" | "legacyBegin" | "legacyRecord" | "legacyBytes" | "legacyFinish"
+        )
+    {
+        return window.state::<Paths>().migration_call(&method, &args);
+    }
+    if main && method == "closeWindow" {
+        return shell::call(&window, &method, arg);
+    }
+    if !window.state::<Paths>().ready() {
+        return Err("The library profile is not ready".into());
+    }
     match method.as_str() {
         "getLanguage" => Ok(window.state::<language::Languages>().current()),
         "setLanguage" if main => window.state::<language::Languages>().activate(arg),
-        "getStorageLocation" if main => {
-            let paths = window.state::<Paths>();
-            Ok(json!({ "path": paths.profile, "defaultPath": paths.profile, "custom": false }))
-        }
+        "getStorageLocation" if main => Ok(window.state::<Paths>().storage()),
         "reportReady" => {
             shell::report_ready(&window);
             Ok(Value::Null)
@@ -80,7 +74,6 @@ async fn desktop_call(
         | "setWindowTheme"
         | "minimizeWindow"
         | "toggleMaximizeWindow"
-        | "closeWindow"
         | "isMaximized"
         | "isFullScreen"
         | "exitFullScreen"

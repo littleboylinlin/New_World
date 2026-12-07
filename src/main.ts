@@ -1,16 +1,18 @@
 import './styles.css'
 import { initializeLanguage } from './i18n'
-import { installFieldTyping } from './typing/field-typing'
 import { introReady } from './intro'
 import { storyRoutePrefix } from './story-settings/route'
 import { installDesktopAdapter } from './desktop/tauri'
 
-// Every text field, in the main window and the quick note window, shares one caret and reading box.
-installFieldTyping()
-
 async function start() {
   installDesktopAdapter()
-  await import('./appearance')
+  if (window.__NEW_WORLD_TAURI__?.label === 'main') {
+    const { prepareLegacyProfile } = await import('./desktop/legacy-profile')
+    if (!await prepareLegacyProfile()) return
+  }
+  // Every text field in the main window and the quick note window uses the same caret and reading box.
+  const { installFieldTyping } = await import('./typing/field-typing')
+  installFieldTyping()
   try {
     await initializeLanguage()
   } catch {

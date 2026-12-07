@@ -82,7 +82,7 @@ pub fn builder<'a>(
     let selected = &saved["theme"];
     let dev_url = app.config().build.dev_url.clone();
     let opener = app.clone();
-    let info = json!({ "platform": platform(), "arch": arch() });
+    let info = json!({ "platform": platform(), "arch": arch(), "label": label });
     WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
         .title("New World")
         .disable_drag_drop_handler()
