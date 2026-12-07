@@ -1,0 +1,192 @@
+use crate::error;
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde::Deserialize;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    fs::{self, File},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom},
+    path::Path,
+};
+use uuid::Uuid;
+
+pub const EXPORT: &str = "NewWorld-migration/library.ndjson";
+const CHUNK: u64 = 256 * 1024;
+const MAX_LINE: u64 = 128 * 1024 * 1024;
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum Entry {
+    Header {
+        format: String,
+        schema: u32,
+        #[serde(rename = "sourceVersion")]
+        source_version: String,
+    },
+    Record {
+        index: usize,
+        value: [Value; 2],
+    },
+    Binary {
+        id: Uuid,
+        offset: u64,
+        data: String,
+    },
+    Manifest {
+        #[serde(flatten)]
+        value: Value,
+    },
+    Checksum {
+        sha256: String,
+    },
+}
+
+struct Chunk {
+    position: u64,
+    length: u64,
+}
+
+pub struct Snapshot {
+    file: BufReader<File>,
+    rows: Vec<u64>,
+    binaries: HashMap<Uuid, Vec<Chunk>>,
+    pub manifest: Value,
+    pub checksum: String,
+}
+
+fn next_line(file: &mut BufReader<File>, line: &mut Vec<u8>) -> Result<bool, String> {
+    line.clear();
+    let size = file
+        .take(MAX_LINE + 1)
+        .read_until(b'\n', line)
+        .map_err(error)?;
+    if size == 0 {
+        return Ok(false);
+    }
+    if size as u64 > MAX_LINE || line.last() != Some(&b'\n') {
+        return Err("Invalid migration line".into());
+    }
+    Ok(true)
+}
+
+fn entry(line: &[u8]) -> Result<Entry, String> {
+    serde_json::from_slice(line).map_err(error)
+}
+
+impl Snapshot {
+    pub fn open(path: &Path) -> Result<Self, String> {
+        if !fs::symlink_metadata(path).map_err(error)?.is_file() {
+            return Err("Invalid migration file".into());
+        }
+        let mut file = BufReader::new(File::open(path).map_err(error)?);
+        let mut line = Vec::new();
+        let mut hash = Sha256::new();
+        let mut rows = Vec::new();
+        let mut binaries = HashMap::<Uuid, Vec<Chunk>>::new();
+        next_line(&mut file, &mut line)?;
+        match entry(&line)? {
+            Entry::Header {
+                format,
+                schema: 1,
+                source_version,
+            } if format == "NewWorld"
+                && !source_version.is_empty()
+                && source_version.len() <= 64 => {}
+            _ => return Err("Unsupported migration version".into()),
+        }
+        hash.update(&line);
+        let mut position = line.len() as u64;
+        let manifest = loop {
+            if !next_line(&mut file, &mut line)? {
+                return Err("Missing migration manifest".into());
+            }
+            hash.update(&line);
+            match entry(&line)? {
+                Entry::Record { index, .. } if index == rows.len() => rows.push(position),
+                Entry::Binary { id, offset, data } => {
+                    let chunks = binaries.entry(id).or_default();
+                    if offset != chunks.len() as u64 * CHUNK
+                        || chunks.last().is_some_and(|chunk| chunk.length != CHUNK)
+                        || data.len() as u64 > CHUNK.div_ceil(3) * 4
+                    {
+                        return Err("Invalid migration chunk sequence".into());
+                    }
+                    let bytes = STANDARD.decode(data).map_err(error)?;
+                    if bytes.is_empty() || bytes.len() as u64 > CHUNK {
+                        return Err("Invalid migration chunk size".into());
+                    }
+                    chunks.push(Chunk {
+                        position,
+                        length: bytes.len() as u64,
+                    });
+                }
+                Entry::Manifest { value }
+                    if value["records"] == rows.len()
+                        && value["databases"].is_array()
+                        && value["local"].is_array() =>
+                {
+                    break value
+                }
+                _ => return Err("Invalid migration record sequence".into()),
+            }
+            position += line.len() as u64;
+        };
+        next_line(&mut file, &mut line)?;
+        let checksum = format!("{:x}", hash.finalize());
+        match entry(&line)? {
+            Entry::Checksum { sha256 }
+                if sha256 == checksum && !next_line(&mut file, &mut line)? => {}
+            _ => return Err("Migration checksum does not match".into()),
+        }
+        Ok(Self {
+            file,
+            rows,
+            binaries,
+            manifest,
+            checksum,
+        })
+    }
+
+    fn read_entry(&mut self, position: u64) -> Result<Entry, String> {
+        self.file.seek(SeekFrom::Start(position)).map_err(error)?;
+        let mut line = Vec::new();
+        next_line(&mut self.file, &mut line)?;
+        entry(&line)
+    }
+
+    pub fn row(&mut self, index: u64) -> Result<Value, String> {
+        let index = usize::try_from(index).map_err(error)?;
+        let position = *self.rows.get(index).ok_or("Unknown migration record")?;
+        match self.read_entry(position)? {
+            Entry::Record {
+                index: actual,
+                value,
+            } if index == actual => Ok(Value::Array(value.into())),
+            _ => Err("Invalid migration record".into()),
+        }
+    }
+
+    pub fn bytes(&mut self, id: Uuid, offset: u64, length: u64) -> Result<Value, String> {
+        if offset % CHUNK != 0 {
+            return Err("Invalid migration offset".into());
+        }
+        let index = usize::try_from(offset / CHUNK).map_err(error)?;
+        let chunk = self
+            .binaries
+            .get(&id)
+            .and_then(|b| b.get(index))
+            .ok_or("Unknown migration chunk")?;
+        if chunk.length != length {
+            return Err("Invalid migration length".into());
+        }
+        match self.read_entry(chunk.position)? {
+            Entry::Binary {
+                id: actual,
+                offset: start,
+                data,
+            } if actual == id && start == offset => Ok(Value::String(data)),
+            _ => Err("Invalid migration binary".into()),
+        }
+    }
+}

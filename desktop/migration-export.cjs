@@ -1,0 +1,81 @@
+const { BrowserWindow, ipcMain } = require('electron')
+const { createHash } = require('node:crypto')
+const { mkdir, open, readFile, rename, rm } = require('node:fs/promises')
+const { join } = require('node:path')
+
+const migrationPage = 'new-world://app/__migration__'
+const databases = ['new-world-library', 'new-world-ai-providers']
+const channel = 'tauri-migration:write'
+const chunkSize = 256 * 1024
+
+function createMigrationExporter(profile, version, session) {
+  let previous = Promise.resolve()
+  return () => {
+    const job = previous.then(() => exportProfile(profile, version, session))
+    previous = job.catch(() => {})
+    return job
+  }
+}
+
+async function exportProfile(profile, version, session) {
+  const directory = join(profile, 'NewWorld-migration')
+  const target = join(directory, 'library.ndjson')
+  const temp = join(directory, '.library.ndjson.tmp')
+  await mkdir(directory, { recursive: true, mode: 0o700 })
+  // The single Electron instance owns this file. It may remain after a forced shutdown.
+  await rm(temp, { force: true })
+  const file = await open(temp, 'wx', 0o600)
+  const digest = createHash('sha256')
+  let reader
+  let listening = false
+  async function write(entry, verify = true) {
+    const bytes = Buffer.from(JSON.stringify(entry) + '\n')
+    if (verify) digest.update(bytes)
+    await file.writeFile(bytes)
+  }
+  try {
+    await write({ kind: 'header', format: 'NewWorld', schema: 1, sourceVersion: version })
+    reader = new BrowserWindow({
+      show: false,
+      webPreferences: {
+        session, sandbox: true, contextIsolation: true, nodeIntegration: false,
+        preload: join(__dirname, 'migration-preload.cjs'),
+      },
+    })
+    reader.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    reader.webContents.on('will-navigate', (event) => event.preventDefault())
+    let next = 0
+    ipcMain.handle(channel, async (event, kind, id, data, offset) => {
+      if (event.sender !== reader.webContents || event.senderFrame !== reader.webContents.mainFrame
+        || event.senderFrame.url !== migrationPage) throw new Error('Invalid migration sender.')
+      if (kind === 'record' && id === next && Array.isArray(data) && data.length === 2) {
+        await write({ kind, index: next++, value: data })
+        return
+      }
+      if (kind === 'binary' && typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id)
+        && Number.isSafeInteger(offset) && offset >= 0 && offset % chunkSize === 0
+        && data instanceof Uint8Array && data.length > 0 && data.length <= chunkSize) {
+        await write({ kind, id, offset, data: Buffer.from(data).toString('base64') })
+        return
+      }
+      throw new Error('Invalid migration record.')
+    })
+    listening = true
+    await reader.loadURL(migrationPage)
+    const collect = await readFile(join(__dirname, 'migration-collect.js'), 'utf8')
+    const manifest = await reader.webContents.executeJavaScript(`(${collect})(${JSON.stringify(databases)})`)
+    if (manifest?.records !== next) throw new Error('Incomplete migration export.')
+    await write({ kind: 'manifest', ...manifest })
+    await write({ kind: 'checksum', sha256: digest.digest('hex') }, false)
+    await file.sync()
+    await file.close()
+    await rename(temp, target)
+  } finally {
+    if (listening) ipcMain.removeHandler(channel)
+    if (reader && !reader.isDestroyed()) reader.destroy()
+    await file.close()
+    await rm(temp, { force: true })
+  }
+}
+
+module.exports = { createMigrationExporter, migrationPage }

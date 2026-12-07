@@ -1,6 +1,6 @@
 {
   "name": "new-world",
-  "version": "0.32.0",
+  "version": "0.32.1",
   "description": "本地小说管理器与写作工作台",
   "author": "小男孩",
   "license": "GPL-3.0-or-later",
@@ -25,7 +25,6 @@
     "test:macos": "playwright test --config desktop/playwright-macos.config.mjs",
     "desktop:tauri": "tauri dev",
     "build:tauri": "tauri build",
-    "tauri:prepare-legacy": "electron scripts/tauri-migration/export.cjs",
     "test:tauri": "playwright test --config tests/tauri/playwright.config.mjs"
   },
   "dependencies": {

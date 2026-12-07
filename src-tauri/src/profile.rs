@@ -1,17 +1,13 @@
 use crate::{
     error, load_json,
     location::{self, Selection, MARKER},
+    migration::{Snapshot, EXPORT},
     write_json,
 };
-use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::Mutex;
-
-const CHUNK: u64 = 256 * 1024;
-const STAGING: &str = "NewWorld-tauri-import";
 
 pub struct Paths {
     pub app_data: PathBuf,
@@ -21,7 +17,7 @@ pub struct Paths {
     pub native: PathBuf,
     location_problem: Option<String>,
     pending_in_electron: bool,
-    migration: Mutex<()>,
+    migration: Mutex<Option<Snapshot>>,
     _lock: File,
 }
 
@@ -79,7 +75,7 @@ impl Paths {
             selection,
             location_problem,
             pending_in_electron,
-            migration: Mutex::new(()),
+            migration: Mutex::new(None),
             _lock: lock,
         })
     }
@@ -98,56 +94,50 @@ impl Paths {
         !self.pending_in_electron && load_json(&self.native.join(MARKER))["status"] == "ready"
     }
 
-    pub fn stage_legacy(&self, archive: &std::path::Path) -> Result<(), String> {
-        let _guard = self.migration.lock().unwrap();
-        let staging = self.native.join(STAGING);
-        if self.pending_in_electron || self.native.join(MARKER).exists() {
-            return Err("Invalid migration state".into());
-        }
-        if !staging.exists() {
-            crate::legacy_reader::stage(archive, &self.profile, &staging)?;
-        }
-        Ok(())
-    }
-
     pub fn migration_call(&self, method: &str, args: &[Value]) -> Result<Value, String> {
-        let _guard = self.migration.lock().unwrap();
-        let staging = self.native.join(STAGING);
+        let mut snapshot = self.migration.lock().map_err(error)?;
         let marker = self.native.join(MARKER);
         let state = load_json(&marker);
         if self.pending_in_electron {
             return Err("pending-location".into());
         }
         if method == "legacyStatus" {
+            let export = self.profile.join(EXPORT);
             match state["status"].as_str() {
                 Some("ready") => return Ok(json!({ "status": "ready" })),
                 Some("importing") => {}
                 _ if marker.exists() => return Err("profile-marker".into()),
-                _ if !staging.exists() => {
-                    if ["IndexedDB", "Local Storage"]
+                _ if matches!(fs::symlink_metadata(&export), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+                    && !["IndexedDB", "Local Storage", "NewWorld-tauri-import"]
                         .iter()
-                        .any(|dir| self.profile.join(dir).exists())
-                    {
-                        return Ok(json!({ "status": "needs-staging" }));
-                    }
+                        .any(|dir| self.profile.join(dir).exists()) =>
+                {
                     write_json(&marker, &json!({ "status": "ready" }))?;
                     return Ok(json!({ "status": "ready" }));
                 }
                 _ => {}
             }
-            let manifest = read_json(&staging.join("manifest.json"))?;
-            if manifest["version"] != 1
-                || !manifest["records"].is_u64()
-                || !manifest["databases"].is_array()
+            *snapshot = None;
+            if matches!(fs::symlink_metadata(&export), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
             {
-                return Err("legacy-manifest".into());
+                return Err("legacy-export-missing".into());
             }
-            return Ok(json!({
+            let verified = Snapshot::open(&export).map_err(|problem| {
+                eprintln!("Could not verify the migration export: {problem}");
+                "legacy-export-invalid"
+            })?;
+            let result = json!({
                 "status": if state["status"] == "importing" { "importing" } else { "staged" },
-                "manifest": manifest,
-            }));
+                "manifest": verified.manifest,
+            });
+            *snapshot = Some(verified);
+            return Ok(result);
         }
-        if method == "legacyBegin" && !marker.exists() && staging.join("manifest.json").is_file() {
+
+        let verified = snapshot
+            .as_mut()
+            .ok_or("Migration export has not been verified")?;
+        if method == "legacyBegin" && !marker.exists() {
             write_json(&marker, &json!({ "status": "importing" }))?;
             return Ok(Value::Null);
         }
@@ -156,11 +146,7 @@ impl Paths {
         }
         match (method, args) {
             ("legacyRecord", [index]) => {
-                let index = index
-                    .as_u64()
-                    .filter(|index| *index < 10_000_000_000)
-                    .ok_or("Invalid migration record")?;
-                read_json(&staging.join(format!("record-{index}.json")))
+                verified.row(index.as_u64().ok_or("Invalid migration record")?)
             }
             ("legacyBytes", [id, offset, length]) => {
                 let id = id
@@ -168,35 +154,18 @@ impl Paths {
                     .and_then(|id| uuid::Uuid::parse_str(id).ok())
                     .ok_or("Invalid migration binary")?;
                 let offset = offset.as_u64().ok_or("Invalid migration offset")?;
-                let length = length
-                    .as_u64()
-                    .filter(|length| *length > 0 && *length <= CHUNK)
-                    .ok_or("Invalid migration length")?;
-                let file = staging.join(format!("binary-{id}"));
-                if !fs::symlink_metadata(&file).map_err(error)?.is_file() {
-                    return Err("Invalid migration binary".into());
-                }
-                let mut file = File::open(file).map_err(error)?;
-                let mut bytes = vec![0; length as usize];
-                file.seek(SeekFrom::Start(offset)).map_err(error)?;
-                file.read_exact(&mut bytes).map_err(error)?;
-                Ok(json!(STANDARD.encode(bytes)))
+                let length = length.as_u64().ok_or("Invalid migration length")?;
+                verified.bytes(id, offset, length)
             }
             ("legacyFinish", []) => {
-                write_json(&marker, &json!({ "status": "ready" }))?;
-                if let Err(problem) = fs::remove_dir_all(&staging) {
-                    eprintln!("Could not remove the migration staging directory: {problem}");
-                }
+                write_json(
+                    &marker,
+                    &json!({ "status": "ready", "importedSha256": verified.checksum }),
+                )?;
+                *snapshot = None;
                 Ok(Value::Null)
             }
             _ => Err("Invalid migration request".into()),
         }
     }
-}
-
-fn read_json(path: &std::path::Path) -> Result<Value, String> {
-    if !fs::symlink_metadata(path).map_err(error)?.is_file() {
-        return Err("Invalid migration record".into());
-    }
-    serde_json::from_reader(File::open(path).map_err(error)?).map_err(error)
 }

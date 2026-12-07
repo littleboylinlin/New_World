@@ -3,7 +3,7 @@ const { app, BrowserWindow, protocol } = require('electron')
 const { mkdirSync } = require('node:fs')
 const { join } = require('node:path')
 
-const profile = join(app.getPath('appData'), 'NewWorld')
+const profile = join(process.env.NEW_WORLD_ELECTRON_TEST_APP_DATA || app.getPath('appData'), 'NewWorld')
 mkdirSync(profile, { recursive: true })
 app.setPath('userData', profile)
 protocol.registerSchemesAsPrivileged([{ scheme: 'new-world', privileges: { standard: true, secure: true } }])
@@ -23,18 +23,14 @@ void app.whenReady().then(async () => {
       books.createIndex('byLibraryDigest', ['library', 'digest'], { unique: true })
       books.add({ library: 'reference', id, digest: 'legacy-test', title: '旧库手稿', importedAt: 1769297000000 })
       db.createObjectStore('files', { keyPath: ['library', 'id'] }).add({
-        library: 'reference', id, blob: new File(['跨引擎的正文'], '手稿.txt', { type: 'text/plain', lastModified: 1769297000000 }),
+        library: 'reference', id, blob: new File(['跨引擎的正文', 'x'.repeat(300_000), '尾'], '手稿.txt', { type: 'text/plain', lastModified: 1769297000000 }),
       })
     }
     request.onsuccess = () => { request.result.close(); resolve() }
     request.onerror = () => reject(request.error)
   })`)
   await window.webContents.session.flushStorageData()
-  if (process.env.NEW_WORLD_TEST_HOLD_LEGACY === '1') {
-    console.log('fixture ready')
-  } else {
-    app.quit()
-  }
+  app.quit()
 }).catch((error) => {
   console.error(error)
   app.exit(1)

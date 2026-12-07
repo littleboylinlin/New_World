@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "npm run dev -- --host 127.0.0.1 --port 1420 --strictPort",
     "devUrl": "http://127.0.0.1:1420",
-    "beforeBuildCommand": "npm run build && node scripts/tauri-migration/bundle.mjs",
+    "beforeBuildCommand": "npm run build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -17,7 +17,6 @@
   },
   "bundle": {
     "active": true,
-    "resources": { "migration-resources/": "legacy-migration/" },
     "icon": [
       "../desktop/icon.png",
       "../desktop/icon.icns",

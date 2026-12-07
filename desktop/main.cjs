@@ -3,6 +3,7 @@ const { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, 
 const { mkdirSync, readFileSync } = require('node:fs')
 const { readFile, stat, writeFile } = require('node:fs/promises')
 const { basename, dirname, extname, isAbsolute, join, relative, resolve } = require('node:path')
+const { createMigrationExporter, migrationPage } = require('./migration-export.cjs')
 const storageLocation = require('./storage-location.cjs')
 const closeBehavior = require('./close-behavior.cjs')
 const windowTheme = require('./window-theme.cjs')
@@ -45,7 +46,9 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 // Keep the IndexedDB origin stable across releases; the profile directory is configurable.
-const appData = app.getPath('appData')
+const testAppData = !app.isPackaged && process.env.NEW_WORLD_ELECTRON_TEST_APP_DATA
+const appData = testAppData && isAbsolute(testAppData) ? testAppData : app.getPath('appData')
+if (appData === testAppData) app.setPath('appData', appData)
 const defaultProfile = join(appData, 'NewWorld')
 const location = storageLocation.applyPending(appData)
 const profile = location.current
@@ -59,6 +62,9 @@ async function serveApp(request) {
   try {
     const url = new URL(request.url)
     if (request.method !== 'GET' || url.host !== 'app' || url.username || url.password) return new Response(null, { status: 404 })
+    if (url.href === migrationPage) return new Response('<!doctype html><meta charset="utf-8">', {
+      headers: { 'Content-Type': types['.html'], 'Content-Security-Policy': "default-src 'none'" },
+    })
     const pathname = decodeURIComponent(url.pathname)
     if (/[\\\0:]/.test(pathname)) return new Response(null, { status: 404 })
     const root = join(app.getAppPath(), 'dist')
@@ -75,6 +81,7 @@ async function serveApp(request) {
   }
 }
 
+let exportMigration
 let desktopUpdater
 let languages
 let macInstaller
@@ -1139,6 +1146,8 @@ if (!app.requestSingleInstanceLock()) {
     if (background && process.platform === 'darwin') app.dock.hide()
     // Desktop tests set NEW_WORLD_DISABLE_INTRO so the opening animation never stands between them and the page.
     const opened = openWindow(!background, !background && process.env.NEW_WORLD_DISABLE_INTRO !== '1')
+    exportMigration = createMigrationExporter(profile, app.getVersion(), session.defaultSession)
+    void exportMigration().catch((error) => console.warn('New World migration export:', error.code || error.message))
     if (pendingCapture) openCapture()
     return opened
   }).catch(() => {

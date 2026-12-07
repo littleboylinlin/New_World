@@ -16,7 +16,7 @@ interface Snapshot {
   local: [string, string][]
 }
 
-type Migration = { status: 'ready' } | { status: 'needs-staging' } | { status: 'staged' | 'importing'; manifest: Snapshot }
+type Migration = { status: 'ready' } | { status: 'staged' | 'importing'; manifest: Snapshot }
 
 const names = ['new-world-library', 'new-world-ai-providers']
 const chunkSize = 256 * 1024
@@ -118,23 +118,8 @@ async function restoreDatabase({ name, version, stores }: Snapshot['databases'][
 }
 
 async function migrate() {
-  let migration = await call<Migration>('legacyStatus')
-  if (migration.status === 'needs-staging') {
-    const status = document.createElement('p')
-    status.className = 'shell main-content language-startup'
-    status.setAttribute('role', 'status')
-    status.textContent = '正在导入旧书库，请稍候。 / Importing your existing library…'
-    document.body.append(status)
-    introReady()
-    try {
-      await call('legacyPrepare')
-      migration = await call<Migration>('legacyStatus')
-    } finally {
-      status.remove()
-    }
-  }
+  const migration = await call<Migration>('legacyStatus')
   if (migration.status === 'ready') return
-  if (migration.status === 'needs-staging') throw new Error('legacy-reader-failed')
   const { manifest } = migration
   validate(manifest)
   if (migration.status === 'staged') {
@@ -143,14 +128,17 @@ async function migrate() {
     await call('legacyBegin')
   }
   // A failed import cannot have reached the app. Discard only the databases from that partial import.
-  for (const database of manifest.databases) {
-    const deleting = indexedDB.deleteDatabase(database.name)
+  for (const name of names) {
+    const deleting = indexedDB.deleteDatabase(name)
     const deleted = request(deleting)
     await Promise.race([deleted, new Promise((_, reject) => {
       deleting.onblocked = () => reject(new Error('The migration database is in use'))
     })])
-    await restoreDatabase(database)
   }
+  for (const key of Object.keys(localStorage)) {
+    if (key.startsWith('new-world:')) localStorage.removeItem(key)
+  }
+  for (const database of manifest.databases) await restoreDatabase(database)
   for (const [key, value] of manifest.local) {
     if (key.startsWith('new-world:') && typeof value === 'string') localStorage.setItem(key, value)
   }
@@ -158,6 +146,12 @@ async function migrate() {
 }
 
 export async function prepareLegacyProfile(): Promise<boolean> {
+  const status = document.createElement('p')
+  status.className = 'shell main-content language-startup'
+  status.setAttribute('role', 'status')
+  status.textContent = '正在检查书库，请稍候。 / Checking your library…'
+  document.body.append(status)
+  const introTimer = window.setTimeout(introReady, 600)
   try {
     await migrate()
     return true
@@ -167,9 +161,8 @@ export async function prepareLegacyProfile(): Promise<boolean> {
     panel.setAttribute('role', 'alert')
     const message = document.createElement('p')
     const explanation: Record<string, string> = {
-      'legacy-in-use': '旧书库正在使用。请退出 Electron 版 New World，再重试。 / Quit the Electron version of New World and retry.',
-      'legacy-reader-unavailable': '此安装包缺少旧书库读取组件。请重新安装完整的 Tauri 版 New World。 / Reinstall New World from the complete Tauri installer to recover the library reader.',
-      'legacy-reader-failed': '无法读取旧书库。请退出 Electron 版 New World，再重试。 / The existing library could not be read. Quit the Electron version of New World and retry.',
+      'legacy-export-missing': '请先打开一次旧版完成导出（Electron v0.32.1），然后重试。 / Open the previous Electron release (v0.32.1) once to export your library, then retry.',
+      'legacy-export-invalid': '迁移文件不完整或校验失败。请重新打开 Electron v0.32.1 生成导出，再重试。 / The export could not be verified. Reopen Electron v0.32.1 to export again, then retry.',
       'pending-location': '请先在 Electron 完成存储位置切换，再关闭 Electron 并重试。 / Complete the storage move in Electron before retrying.',
       'existing-tauri-library': '检测到已有 Tauri 书库，已暂停导入。 / A Tauri library already exists. Import is paused.',
     }
@@ -189,5 +182,8 @@ export async function prepareLegacyProfile(): Promise<boolean> {
     document.body.replaceChildren(panel)
     introReady()
     return false
+  } finally {
+    window.clearTimeout(introTimer)
+    status.remove()
   }
 }

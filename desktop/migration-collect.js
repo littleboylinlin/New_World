@@ -19,7 +19,7 @@ async (allowedDatabases) => {
       const bytes = value instanceof Blob ? value : new Blob([value])
       const chunk = 256 * 1024
       for (let offset = 0; offset < bytes.size; offset += chunk) {
-        await writeMigrationRecord('binary', id, new Uint8Array(await bytes.slice(offset, offset + chunk).arrayBuffer()))
+        await writeMigrationRecord('binary', id, new Uint8Array(await bytes.slice(offset, offset + chunk).arrayBuffer()), offset)
       }
       const base = [id, bytes.size]
       if (value instanceof File) return ['file', ...base, value.type, value.name, value.lastModified]
@@ -45,22 +45,45 @@ async (allowedDatabases) => {
     const db = await requestResult(indexedDB.open(name))
     const stores = []
     try {
-      for (const name of db.objectStoreNames) {
-        const store = db.transaction(name).objectStore(name)
-        const indexes = Array.from(store.indexNames, (name) => {
-          const index = store.index(name)
-          return { name, keyPath: index.keyPath, unique: index.unique, multiEntry: index.multiEntry }
+      if (db.objectStoreNames.length) {
+        const tx = db.transaction(Array.from(db.objectStoreNames), 'readonly')
+        const done = new Promise((resolve, reject) => {
+          tx.oncomplete = resolve
+          tx.onabort = () => reject(tx.error)
         })
-        const start = records
-        let previous
-        for (;;) {
-          const range = previous === undefined ? undefined : IDBKeyRange.lowerBound(previous, true)
-          const cursor = await requestResult(db.transaction(name).objectStore(name).openCursor(range))
-          if (!cursor) break
-          previous = cursor.primaryKey
-          await writeMigrationRecord('record', String(records++), [await encode(previous), await encode(cursor.value)])
+        void done.catch(() => {})
+        let waiting = true
+        let resume
+        // Keep the same read transaction open while encoding a Blob or writing through IPC.
+        const keepAlive = () => {
+          if (waiting) tx.objectStore(db.objectStoreNames[0]).count(IDBKeyRange.only(0)).onsuccess = keepAlive
+          resume?.()
+          resume = undefined
         }
-        stores.push({ name, keyPath: store.keyPath, autoIncrement: store.autoIncrement, indexes, start, end: records })
+        keepAlive()
+        try {
+          for (const name of db.objectStoreNames) {
+            const store = tx.objectStore(name)
+            const indexes = Array.from(store.indexNames, (indexName) => {
+              const index = store.index(indexName)
+              return { name: indexName, keyPath: index.keyPath, unique: index.unique, multiEntry: index.multiEntry }
+            })
+            const start = records
+            const rows = store.openCursor()
+            let cursor = await requestResult(rows)
+            while (cursor) {
+              await writeMigrationRecord('record', records++, [await encode(cursor.primaryKey), await encode(cursor.value)])
+              await Promise.race([new Promise((resolve) => { resume = resolve }), done])
+              const next = requestResult(rows)
+              cursor.continue()
+              cursor = await next
+            }
+            stores.push({ name, keyPath: store.keyPath, autoIncrement: store.autoIncrement, indexes, start, end: records })
+          }
+        } finally {
+          waiting = false
+        }
+        await done
       }
       databases.push({ name, version, stores })
     } finally {

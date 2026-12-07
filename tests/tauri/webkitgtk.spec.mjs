@@ -4,15 +4,13 @@ import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { expect, test } from '@playwright/test'
-import electronBinary from 'electron'
 import { desktopProviderFlow } from '../desktop/provider-flow.mjs'
 import { freePort, settings, tauriBinary } from './native.mjs'
+import { archivePath, expectedLibrary, exportElectron, importedLibrary, markerPath, seedElectron } from './migration.mjs'
 
 const execFile = promisify(execCallback)
-const fixture = fileURLToPath(new URL('./fixture.cjs', import.meta.url))
 
 test.skip(process.platform !== 'linux', 'WebKitWebDriver attaches to WebKitGTK on Linux.')
 
@@ -94,64 +92,34 @@ const isLibraryOpen = (evaluate) => expect.poll(() => evaluate(() => Boolean(
   window.newWorldDesktop && document.querySelector('#main')?.textContent?.includes('最近项目')
 )), { timeout: 20_000 }).toBe(true)
 
-test('从真实 Electron profile 导入旧版记录、原稿和偏好，重开后仍可直接读到', async () => profile(async (root) => {
-  const env = { ...process.env, XDG_CONFIG_HOME: root, NEW_WORLD_DISABLE_INTRO: '1' }
-  await execFile(electronBinary, [fixture], { env })
-  const library = join(root, 'NewWorld')
-  await expect(access(join(library, 'NewWorld-tauri-import'))).rejects.toMatchObject({ code: 'ENOENT' })
-  const check = async (evaluate) => {
+test('缺失或损坏的导出可重试，重复导出和重启保留一份书库、原稿和偏好', async () => profile(async (root) => {
+  await seedElectron(root)
+  let checksum
+  const message = (evaluate) => evaluate(() => document.querySelector('[role=alert]')?.textContent ?? '')
+  const retry = (evaluate) => evaluate(() => document.querySelector('[role=alert] .button-primary').click()).catch(() => {})
+  await driverAt(root, async (evaluate) => {
+    await expect.poll(() => message(evaluate)).toContain('请先打开一次旧版完成导出')
+    await expect(access(markerPath(root))).rejects.toMatchObject({ code: 'ENOENT' })
+    await exportElectron(root)
+    const corrupted = await readFile(archivePath(root), 'utf8')
+    await writeFile(archivePath(root), corrupted.replace('旧库手稿', '损坏数据'))
+    await retry(evaluate)
+    await expect.poll(() => message(evaluate)).toContain('校验失败')
+    await expect(access(markerPath(root))).rejects.toMatchObject({ code: 'ENOENT' })
+    checksum = await exportElectron(root)
+    await retry(evaluate)
     await isLibraryOpen(evaluate)
-    const record = await evaluate(() => new Promise((resolve, reject) => {
-      const opening = indexedDB.open('new-world-library')
-      opening.onerror = () => reject(opening.error)
-      opening.onsuccess = () => {
-        const db = opening.result
-        const transaction = db.transaction(['books', 'files'])
-        const key = ['reference', 'a0000000-0000-4000-a000-000000000001']
-        const file = transaction.objectStore('files').get(key)
-        const book = transaction.objectStore('books').get(key)
-        transaction.oncomplete = async () => {
-          db.close()
-          resolve({
-            version: db.version, fileName: file.result.blob.name,
-            text: await file.result.blob.text(), title: book.result.title,
-            theme: JSON.parse(localStorage.getItem('new-world:appearance')).theme,
-          })
-        }
-      }
-    }))
-    expect(record).toEqual({ version: 15, fileName: '手稿.txt', text: '跨引擎的正文', title: '旧库手稿', theme: 'beige' })
+    expect(await evaluate(importedLibrary)).toEqual(expectedLibrary)
     expect(await evaluate(() => window.newWorldDesktop.getStorageLocation())).toMatchObject({ path: join(root, 'NewWorld'), custom: false })
-  }
-  await driverAt(root, check)
-  await driverAt(root, check)
-  await access(join(root, 'NewWorld', 'IndexedDB'))
-  await expect(access(join(root, 'NewWorld', 'NewWorld-tauri-import'))).rejects.toMatchObject({ code: 'ENOENT' })
-}))
-
-test('旧版占用书库时暂停导入，退出旧版后重试', async () => profile(async (root) => {
-  const fixtureApp = spawn(electronBinary, [fixture], {
-    env: { ...process.env, XDG_CONFIG_HOME: root, NEW_WORLD_TEST_HOLD_LEGACY: '1' },
-    stdio: ['ignore', 'pipe', 'inherit'],
   })
-  const exited = once(fixtureApp, 'exit')
-  try {
-    let ready = ''
-    fixtureApp.stdout.on('data', (chunk) => { ready += chunk })
-    await expect.poll(() => ready).toContain('fixture ready')
-    await driverAt(root, async (evaluate) => {
-      await expect.poll(() => evaluate(() => document.querySelector('[role=alert]')?.textContent ?? ''), { timeout: 15_000 })
-        .toContain('旧书库正在使用')
-      await expect(access(join(root, 'NewWorld', 'NewWorld-tauri-profile.json'))).rejects.toMatchObject({ code: 'ENOENT' })
-      fixtureApp.kill()
-      await exited
-      await evaluate(() => { document.querySelector('[role=alert] .button-primary').click(); return true }).catch(() => {})
-      await isLibraryOpen(evaluate)
-    })
-  } finally {
-    if (fixtureApp.exitCode === null && fixtureApp.signalCode === null) fixtureApp.kill()
-    await exited
-  }
+  expect(JSON.parse(await readFile(markerPath(root), 'utf8'))).toMatchObject({ status: 'ready', importedSha256: checksum })
+  await exportElectron(root)
+  await driverAt(root, async (evaluate) => {
+    await isLibraryOpen(evaluate)
+    expect(await evaluate(importedLibrary)).toEqual(expectedLibrary)
+  })
+  await access(archivePath(root))
+  await access(join(root, 'NewWorld', 'IndexedDB'))
 }))
 
 test('备份跨 IPC 分块写盘，修改频率保留同一配置文件', async () => profile(async (root) => {

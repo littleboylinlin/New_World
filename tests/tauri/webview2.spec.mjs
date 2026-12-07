@@ -1,11 +1,12 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { access, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium, expect, test } from '@playwright/test'
 import { desktopBookChatFlow } from '../desktop/book-chat-flow.mjs'
 import { freePort, settings, tauriBinary } from './native.mjs'
+import { archivePath, expectedLibrary, exportElectron, importedLibrary, markerPath, seedElectron } from './migration.mjs'
 
 test.skip(process.platform !== 'win32', 'This suite connects to a real WebView2 instance via CDP.')
 
@@ -70,5 +71,34 @@ test('书稿对话走原生网络且重开保留，共用原有桌面 Playwright
     await desktopBookChatFlow(() => start(profile), (app) => app.close(), 'Tauri 对话保留验证')
   } finally {
     await rm(profile, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+test('WebView2 从 Electron 导出迁移，重启后只保留一份书库', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'new-world-webview2-migration-'))
+  let app
+  try {
+    await settings(root)
+    await seedElectron(root)
+    app = await start(root)
+    let page = await app.firstWindow()
+    await expect(page.getByRole('alert')).toContainText('请先打开一次旧版完成导出')
+    await expect(access(markerPath(root))).rejects.toMatchObject({ code: 'ENOENT' })
+    const checksum = await exportElectron(root)
+    await page.getByRole('alert').getByRole('button').click()
+    await expect(page.locator('#main')).toContainText('最近项目')
+    expect(await page.evaluate(importedLibrary)).toEqual(expectedLibrary)
+    expect(JSON.parse(await readFile(markerPath(root), 'utf8'))).toMatchObject({ status: 'ready', importedSha256: checksum })
+    await app.close()
+    app = undefined
+    await exportElectron(root)
+    app = await start(root)
+    page = await app.firstWindow()
+    await expect(page.locator('#main')).toContainText('最近项目')
+    expect(await page.evaluate(importedLibrary)).toEqual(expectedLibrary)
+    await access(archivePath(root))
+    await access(join(root, 'NewWorld', 'IndexedDB'))
+  } finally {
+    try { await app?.close() } finally { await rm(root, { recursive: true, force: true, maxRetries: 5 }) }
   }
 })
