@@ -38,6 +38,23 @@ fn path(app: &AppHandle) -> PathBuf {
     app.state::<Paths>().app_data.join("NewWorld-backup.json")
 }
 
+fn password_file(app: &AppHandle) -> PathBuf {
+    app.state::<Paths>()
+        .app_data
+        .join("NewWorld-tauri-backup-key.json")
+}
+
+fn active_password(app: &AppHandle, config: &Value) -> Option<String> {
+    let saved = load_json(&password_file(app));
+    if let Some(password) = saved.get("password") {
+        return password.as_str().map(str::to_owned);
+    }
+    if config["encrypt"] == true {
+        return config["password"].as_str().map(str::to_owned);
+    }
+    None
+}
+
 fn folder(config: &Value) -> Result<PathBuf, String> {
     match config["folder"].as_str() {
         Some(folder) => Ok(PathBuf::from(folder)),
@@ -170,7 +187,7 @@ impl Plan {
     }
 }
 
-fn public(config: &Value) -> Result<Value, String> {
+fn public(app: &AppHandle, config: &Value) -> Result<Value, String> {
     let folder = folder(config)?;
     let frequency = config["frequency"].as_str().unwrap_or("daily");
     let interval = if frequency == "weekly" { 7 * DAY } else { DAY };
@@ -184,7 +201,7 @@ fn public(config: &Value) -> Result<Value, String> {
     }
     Ok(json!({
         "frequency": frequency, "folder": folder, "defaultFolder": default_folder()?,
-        "custom": config["folder"].is_string(), "encrypt": config["encrypt"],
+        "custom": config["folder"].is_string(), "encrypt": active_password(app, config).is_some(),
         "lastAutomatic": last, "retention": config["retention"], "excess": count,
         "due": due, "canEncrypt": vault::available()
     }))
@@ -220,7 +237,7 @@ pub fn call(window: &WebviewWindow, method: &str, args: &[Value]) -> Result<Valu
         let mut config = config(app);
         config["folder"] = json!(folder);
         write_json(&path(app), &config)?;
-        return public(&config);
+        return public(app, &config);
     }
     if method == "openBackup" {
         let Some(picked) = window
@@ -241,7 +258,7 @@ pub fn call(window: &WebviewWindow, method: &str, args: &[Value]) -> Result<Valu
     let mut config = config(app);
     let folder = folder(&config)?;
     match method {
-        "getBackupState" => return public(&config),
+        "getBackupState" => return public(app, &config),
         "resetBackupFolder" => config["folder"] = Value::Null,
         "setBackupFrequency" => {
             if !matches!(first.as_str(), Some("off" | "daily" | "weekly")) {
@@ -272,7 +289,9 @@ pub fn call(window: &WebviewWindow, method: &str, args: &[Value]) -> Result<Valu
             config["retention"][kind] = limit.clone();
         }
         "setBackupPassword" => {
-            let previous = config["password"].as_str().map(str::to_owned);
+            let file = password_file(app);
+            let old_key = load_json(&file);
+            let previous = old_key["password"].as_str();
             let replacement = if first.is_null() {
                 None
             } else {
@@ -285,27 +304,22 @@ pub fn call(window: &WebviewWindow, method: &str, args: &[Value]) -> Result<Valu
                         .map_err(|_| lang.message("backup.keychainUnavailable"))?,
                 )
             };
-            config["encrypt"] = json!(replacement.is_some());
-            config["password"] = json!(replacement);
-            if let Err(problem) = write_json(&path(app), &config) {
+            if let Err(problem) = write_json(&file, &json!({ "password": replacement })) {
                 if let Some(password) = replacement {
                     vault::remove(&password);
                 }
                 return Err(problem);
             }
             if let Some(password) = previous {
-                vault::remove(&password);
+                vault::remove(password);
             }
-            return public(&config);
+            return public(app, &config);
         }
         "getBackupPassword" => {
-            if config["encrypt"] != true {
+            let Some(password) = active_password(app, &config) else {
                 return Ok(Value::Null);
-            }
-            let password = config["password"]
-                .as_str()
-                .ok_or_else(|| lang.message("backup.passwordMissing"))?;
-            return vault::read(password)
+            };
+            return vault::read(&password)
                 .map(|password| json!(password))
                 .map_err(|_| lang.message("backup.passwordMissing"));
         }
@@ -353,7 +367,7 @@ pub fn call(window: &WebviewWindow, method: &str, args: &[Value]) -> Result<Valu
                 config["lastAutomatic"] = json!(now());
                 write_json(&path(app), &config)?;
             }
-            return Ok(json!({ "path": destination, "state": public(&config)? }));
+            return Ok(json!({ "path": destination, "state": public(app, &config)? }));
         }
         "showBackupFolder" => {
             show_folder(app)?;
@@ -362,5 +376,5 @@ pub fn call(window: &WebviewWindow, method: &str, args: &[Value]) -> Result<Valu
         _ => return Err("Invalid backup request".into()),
     }
     write_json(&path(app), &config)?;
-    public(&config)
+    public(app, &config)
 }

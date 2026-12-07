@@ -172,11 +172,15 @@ fn saved_secrets(state: &Value) -> HashSet<&str> {
 pub fn storage(window: &WebviewWindow, method: &str, arg: &Value) -> Result<Value, String> {
     let provider = window.state::<Provider>();
     let _guard = provider.state_file.lock().unwrap();
-    let path = window
-        .state::<Paths>()
-        .native
-        .join("NewWorld-ai-providers.json");
-    let load = || match File::open(&path) {
+    let profile = &window.state::<Paths>().native;
+    let path = profile.join("NewWorld-tauri-ai-providers.json");
+    let load = || match File::open(&path).or_else(|problem| {
+        if problem.kind() == std::io::ErrorKind::NotFound {
+            File::open(profile.join("NewWorld-ai-providers.json"))
+        } else {
+            Err(problem)
+        }
+    }) {
         Ok(file) => serde_json::from_reader(file).map_err(error),
         Err(problem) if problem.kind() == std::io::ErrorKind::NotFound => {
             Ok(json!({ "profiles": [], "routing": { "defaultProfileId": null, "byFeature": {} } }))

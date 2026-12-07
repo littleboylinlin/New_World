@@ -140,9 +140,13 @@ fn copy_profile(current: &Selection, next: &Selection) -> Result<(), String> {
     if web_data.is_dir() {
         copy_tree(&web_data, &stage.path().join(WEB_DATA)).map_err(error)?;
     }
-    let providers = "NewWorld-ai-providers.json";
-    if source.join(providers).is_file() {
-        fs::copy(source.join(providers), stage.path().join(providers)).map_err(error)?;
+    for name in [
+        "NewWorld-ai-providers.json",
+        "NewWorld-tauri-ai-providers.json",
+    ] {
+        if source.join(name).is_file() {
+            fs::copy(source.join(name), stage.path().join(name)).map_err(error)?;
+        }
     }
     write_json(&stage.path().join(MARKER), &json!({ "status": "ready" }))?;
     fs::rename(stage.path(), destination).map_err(error)?;

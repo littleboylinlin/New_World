@@ -1,5 +1,5 @@
 import { execFile as execCallback, spawn } from 'node:child_process'
-import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
@@ -135,6 +135,9 @@ test('从真实 Electron profile 导入旧版记录、原稿和偏好，重开�
 
 test('备份跨 IPC 分块写盘，修改频率保留同一配置文件', async () => profile(async (root) => {
   const name = 'New-World-backup-2030-01-01-010101.zip'
+  const backupConfig = join(root, 'NewWorld-backup.json')
+  const original = JSON.parse(await readFile(backupConfig, 'utf8'))
+  await writeFile(backupConfig, JSON.stringify({ ...original, encrypt: true, password: 'existing Electron ciphertext' }))
   await driverAt(root, async (evaluate) => {
     await isLibraryOpen(evaluate)
     const result = await evaluate(async (name) => {
@@ -144,12 +147,15 @@ test('备份跨 IPC 分块写盘，修改频率保留同一配置文件', async 
       bytes[bytes.length - 1] = 75
       const saved = await desktop.saveBackup(name, bytes)
       const state = await desktop.setBackupFrequency('weekly')
-      return { path: saved.path, frequency: state.frequency }
+      const clear = await desktop.setBackupPassword(null)
+      return { path: saved.path, frequency: state.frequency, encrypt: clear.encrypt }
     }, name)
-    expect(result).toEqual({ path: join(root, 'saves', name), frequency: 'weekly' })
+    expect(result).toEqual({ path: join(root, 'saves', name), frequency: 'weekly', encrypt: false })
     const bytes = await readFile(result.path)
     expect([bytes.length, bytes[0], bytes.at(-1)]).toEqual([300_000, 80, 75])
-    expect(JSON.parse(await readFile(join(root, 'NewWorld-backup.json'), 'utf8')).frequency).toBe('weekly')
+    expect(JSON.parse(await readFile(backupConfig, 'utf8'))).toMatchObject({
+      frequency: 'weekly', encrypt: true, password: 'existing Electron ciphertext',
+    })
   })
 }))
 
@@ -176,8 +182,15 @@ test('关闭后应用待处理的存储位置切换，保留源数据和浏览�
 }))
 
 test('模型服务不受 CORS 限制，可取消正在传输的请求', async () => profile(async (root) => {
+  const profile = join(root, 'NewWorld')
+  await mkdir(profile)
+  const legacyConfig = join(profile, 'NewWorld-ai-providers.json')
+  const config = JSON.stringify({ profiles: [], routing: { defaultProfileId: null, byFeature: {} } })
+  await writeFile(legacyConfig, config)
   await driverAt(root, async (evaluate) => {
     await isLibraryOpen(evaluate)
     await desktopProviderFlow(evaluate, { supportsIncomingApi: false })
   })
+  expect(await readFile(legacyConfig, 'utf8')).toBe(config)
+  await access(join(profile, 'NewWorld-tauri-ai-providers.json'))
 }))
