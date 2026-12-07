@@ -158,3 +158,5 @@ Windows 与 macOS 的原生测试需用 `--debug --features native-smoke` 构建
 - CI 已构建 Windows x64 NSIS 和两个 macOS DMG。调试包分别为 **294.17 MiB**、**17.44 MiB**（Apple Silicon）和 **16.76 MiB**（Intel）。两个 macOS runner 的原生 WKWebView 迁移用例通过。该轮的独立 PDF 用例因共享 WKWebView 测试库未能到达打印，Windows 原生用例因 CDP 未监听未运行。已隔离两份 WKWebView 测试库，并改为调试包显式传入 WebView2 连接端口。[初次平台测试](https://github.com/littleboylinlin/New_World/actions/runs/47850687033)
 - 启动导出延后到 Electron 主窗口就绪后，保留原有窗口的启动顺序。Electron 网页块和出站模型请求回归 10 项通过。
 - 从 Linux deb 解包后，旧库导入和旧凭据提示两项通过。
+- 原有 GitHub Checks 全部通过，覆盖 Chromium 457 项、浏览器 WebKit 65 项、Electron Windows 22 项、两种 macOS Electron 各 13 项，以及网页块和出站请求 10 项。[原有回归](https://github.com/littleboylinlin/New_World/actions/runs/47853096642)
+- WebView2 CDP 接通后，原有书稿对话通过，已安装的 WebView2 也通过独立迁移探针。另有两个 WKWebView runner 通过迁移探针。Mac 在同步打印时超时，已切换到 AppKit 异步打印；Windows 的 PDF 测试也修正了 PDF.js 清理调用。[原生复测](https://github.com/littleboylinlin/New_World/actions/runs/47855055791)
