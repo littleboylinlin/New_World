@@ -41,7 +41,13 @@ async function start() {
   // A reading window (opened by the desktop app) shows one chapter or file on its own.
   else if (location.hash.startsWith('#/compare/')) await import('./reading-window')
   else if (location.hash.startsWith(storyRoutePrefix)) await import('./story-settings/window')
-  else await import('./app')
+  else {
+    await import('./app')
+    if (window.__NEW_WORLD_TAURI__?.label === 'main') {
+      const { showLegacyCredentialNotice } = await import('./desktop/legacy-credentials')
+      await showLegacyCredentialNotice().catch(console.error)
+    }
+  }
 }
 
 void start()

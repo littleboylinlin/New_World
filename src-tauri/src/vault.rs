@@ -11,6 +11,10 @@ fn reference(value: &str) -> Option<Uuid> {
     Uuid::parse_str(text.strip_prefix(PREFIX)?).ok()
 }
 
+pub(crate) fn is_legacy(value: &str) -> bool {
+    !value.is_empty() && reference(value).is_none()
+}
+
 fn entry(id: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new(SERVICE, id).map_err(error)
 }

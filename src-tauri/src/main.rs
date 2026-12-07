@@ -4,6 +4,7 @@ mod backup;
 mod capture;
 mod files;
 mod language;
+mod legacy_credentials;
 mod legacy_reader;
 mod location;
 mod platform;
@@ -88,6 +89,10 @@ async fn desktop_call(
     let story = window.label().starts_with("story-")
         && secondary::active(window.app_handle(), window.label());
     match method.as_str() {
+        "legacyCredentialNotice" if main => Ok(legacy_credentials::notice(window.app_handle())),
+        "acknowledgeLegacyCredentialNotice" if main => {
+            legacy_credentials::acknowledge(window.app_handle())
+        }
         "setStorageLocation" | "resetStorageLocation" if main => {
             location::schedule(&window, method == "resetStorageLocation")
         }

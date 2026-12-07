@@ -55,6 +55,12 @@ fn active_password(app: &AppHandle, config: &Value) -> Option<String> {
     None
 }
 
+pub(crate) fn has_legacy_password(app: &AppHandle) -> bool {
+    active_password(app, &config(app))
+        .as_deref()
+        .is_some_and(vault::is_legacy)
+}
+
 fn folder(config: &Value) -> Result<PathBuf, String> {
     match config["folder"].as_str() {
         Some(folder) => Ok(PathBuf::from(folder)),

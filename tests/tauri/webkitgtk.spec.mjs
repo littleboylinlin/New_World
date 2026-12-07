@@ -215,3 +215,35 @@ test('模型服务不受 CORS 限制，可取消正在传输的请求', async ()
   expect(await readFile(legacyConfig, 'utf8')).toBe(config)
   await access(join(profile, 'NewWorld-tauri-ai-providers.json'))
 }))
+
+test('只在首次发现旧凭据时提示重新录入，不改原密文', async () => profile(async (root) => {
+  const home = join(root, 'NewWorld')
+  await mkdir(home)
+  const models = join(home, 'NewWorld-ai-providers.json')
+  const backups = join(root, 'NewWorld-backup.json')
+  const modelConfig = JSON.stringify({
+    profiles: [{ id: 'legacy', credentialEntry: { encrypted: 'legacy model ciphertext' } }],
+    routing: { defaultProfileId: null, byFeature: {} },
+  })
+  const backupConfig = JSON.stringify({ frequency: 'off', encrypt: true, password: 'legacy backup ciphertext' })
+  await writeFile(models, modelConfig)
+  await writeFile(backups, backupConfig)
+  await driverAt(root, async (evaluate) => {
+    await isLibraryOpen(evaluate)
+    const notice = () => evaluate(() => document.querySelector('dialog[aria-labelledby="legacy-credential-notice-title"][open]')?.textContent ?? '')
+    await expect.poll(notice).toContain('请重新录入已保存的凭据')
+    expect(await notice()).toContain('模型 API 密钥')
+    expect(await notice()).toContain('自动备份密码')
+    await evaluate(() => document.querySelector('dialog[aria-labelledby="legacy-credential-notice-title"] button[type=submit]').click())
+    await expect.poll(notice).toBe('')
+  })
+  expect(await readFile(models, 'utf8')).toBe(modelConfig)
+  expect(await readFile(backups, 'utf8')).toBe(backupConfig)
+  await driverAt(root, async (evaluate) => {
+    await isLibraryOpen(evaluate)
+    expect(await evaluate(() => window.__TAURI_INTERNALS__.invoke('desktop_call', {
+      method: 'legacyCredentialNotice', args: [],
+    }))).toEqual({ model: false, backup: false })
+    expect(await evaluate(() => Boolean(document.querySelector('#legacy-credential-notice-title')))).toBe(false)
+  })
+}))

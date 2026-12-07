@@ -169,12 +169,8 @@ fn saved_secrets(state: &Value) -> HashSet<&str> {
         .collect()
 }
 
-pub fn storage(window: &WebviewWindow, method: &str, arg: &Value) -> Result<Value, String> {
-    let provider = window.state::<Provider>();
-    let _guard = provider.state_file.lock().unwrap();
-    let profile = &window.state::<Paths>().native;
-    let path = profile.join("NewWorld-tauri-ai-providers.json");
-    let load = || match File::open(&path).or_else(|problem| {
+fn load_config(profile: &std::path::Path, path: &std::path::Path) -> Result<Value, String> {
+    match File::open(path).or_else(|problem| {
         if problem.kind() == std::io::ErrorKind::NotFound {
             File::open(profile.join("NewWorld-ai-providers.json"))
         } else {
@@ -186,7 +182,22 @@ pub fn storage(window: &WebviewWindow, method: &str, arg: &Value) -> Result<Valu
             Ok(json!({ "profiles": [], "routing": { "defaultProfileId": null, "byFeature": {} } }))
         }
         Err(problem) => Err(error(problem)),
-    };
+    }
+}
+
+pub(crate) fn has_legacy_credentials(paths: &Paths) -> bool {
+    let profile = &paths.native;
+    let path = profile.join("NewWorld-tauri-ai-providers.json");
+    load_config(profile, &path)
+        .is_ok_and(|state| saved_secrets(&state).into_iter().any(vault::is_legacy))
+}
+
+pub fn storage(window: &WebviewWindow, method: &str, arg: &Value) -> Result<Value, String> {
+    let provider = window.state::<Provider>();
+    let _guard = provider.state_file.lock().unwrap();
+    let profile = &window.state::<Paths>().native;
+    let path = profile.join("NewWorld-tauri-ai-providers.json");
+    let load = || load_config(profile, &path);
     match method {
         "providerLoad" => load(),
         "providerSave" => {
