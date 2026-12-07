@@ -83,6 +83,7 @@ async function serveApp(request) {
 }
 
 let exportMigration
+let migrationStarted = false
 let tauriTransition
 let desktopUpdater
 let languages
@@ -161,6 +162,10 @@ ipcMain.on('new-world:ready', (event) => {
   if (trustedMainRenderer(event)) {
     aiRendererReady = true
     flushCommands()
+    if (exportMigration && !migrationStarted) {
+      migrationStarted = true
+      void exportMigration().catch((error) => console.warn('New World migration export:', error.code || error.message))
+    }
   }
   if (!trustedAppRenderer(event) || !languages || maintenanceStarted) return
   maintenanceStarted = true
@@ -1168,9 +1173,8 @@ if (!app.requestSingleInstanceLock()) {
     const background = login.backgroundLaunch() && tray && !requestedMainWindow && !pendingProjectPaths.size
     if (background && process.platform === 'darwin') app.dock.hide()
     // Desktop tests set NEW_WORLD_DISABLE_INTRO so the opening animation never stands between them and the page.
-    const opened = openWindow(!background, !background && process.env.NEW_WORLD_DISABLE_INTRO !== '1')
     exportMigration = createMigrationExporter(profile, app.getVersion(), session.defaultSession)
-    void exportMigration().catch((error) => console.warn('New World migration export:', error.code || error.message))
+    const opened = openWindow(!background, !background && process.env.NEW_WORLD_DISABLE_INTRO !== '1')
     if (pendingCapture) openCapture()
     return opened
   }).catch(() => {
