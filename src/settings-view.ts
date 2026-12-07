@@ -254,7 +254,8 @@ export function mountSettingsView(
   const providerCard = createCard(aiBody, t('aiProvider.title'), 'ai-provider-title')
   const routingCard = createCard(aiBody, t('aiProvider.routingTitle'), 'ai-routing-title')
   const styleCard = createCard(aiBody, t('styles.title'), 'ai-styles-title')
-  const aiCard = createCard(aiBody, t('ai.settingsTitle'), 'ai-settings-title')
+  const aiCard = window.__NEW_WORLD_TAURI__ && !desktop?.getAiState
+    ? undefined : createCard(aiBody, t('ai.settingsTitle'), 'ai-settings-title')
   // Category 7: Updates & About
   const updatesBody = panelBodies.get('updates')!
   const updateCard = createCard(updatesBody, t('settings.updates'), 'update-settings-title')
@@ -326,7 +327,7 @@ export function mountSettingsView(
     void refreshBackups()
     void refreshCapture?.()
     void refreshLogin?.()
-    void refreshAi()
+    void refreshAi?.()
     void refreshProviders()
     void refreshStyles()
   }
@@ -375,7 +376,7 @@ export function mountSettingsView(
   const refreshStorage = mountStorageView(storageCard, saveBeforeLeaving, setBusy)
   mountUpdateView(updateCard, saveBeforeLeaving, () => openCategory('updates'), setBusy)
   const refreshBackups = mountBackupView(backupCard, saveBeforeLeaving, setBusy)
-  const refreshAi = mountAiSettings(aiCard)
+  const refreshAi = aiCard && mountAiSettings(aiCard)
   const refreshProviders = mountProviderSettings(providerCard, routingCard)
   const refreshStyles = mountStyleLibrary(styleCard)
 
