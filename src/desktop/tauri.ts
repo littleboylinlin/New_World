@@ -1,6 +1,7 @@
 import type { ProviderMethods } from '../../shared/ai-provider/types.mjs'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { readFile, writeFile } from './file-transfer'
 
 type Desktop = NonNullable<Window['newWorldDesktop']>
 type Host = Pick<Desktop, 'platform' | 'arch'> & { label: string }
@@ -53,6 +54,7 @@ export function installDesktopAdapter() {
     platform: host.platform,
     arch: host.arch,
     async reportReady() {
+      await Promise.resolve()
       await Promise.allSettled(subscriptions)
       send('reportReady')
     },
@@ -69,6 +71,17 @@ export function installDesktopAdapter() {
       window.print()
       await finished
     },
+    openProject: async () => readFile(await call('openProject')),
+    readProject: async (token) => {
+      const file = await readFile(await call('readProject', token))
+      if (!file) throw new Error('Invalid project request')
+      return file
+    },
+    saveProject: async (name, bytes) => {
+      const id = await call<string | null>('saveProject', name, bytes.length)
+      return id ? writeFile(id, bytes, 'finishProject') : false
+    },
+    onCommand: (listener) => on('command', listener),
     getStorageLocation: () => call('getStorageLocation'),
     setStorageLocation: () => call('setStorageLocation'),
     resetStorageLocation: () => call('resetStorageLocation'),

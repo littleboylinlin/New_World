@@ -1,7 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod files;
 mod language;
 mod profile;
+mod project;
 mod shell;
 
 use profile::Paths;
@@ -60,7 +62,13 @@ async fn desktop_call(
     if !window.state::<Paths>().ready() {
         return Err("The library profile is not ready".into());
     }
+    let story = window.label().starts_with("story-");
     match method.as_str() {
+        "openProject" | "readProject" if main => project::call(&window, &method, &args),
+        "saveProject" | "finishProject" if main || story => project::call(&window, &method, &args),
+        "fileRead" | "fileWrite" | "fileCancel" if main || story => window
+            .state::<files::Transfers>()
+            .call(window.label(), &method, &args),
         "getLanguage" => Ok(window.state::<language::Languages>().current()),
         "setLanguage" if main => window.state::<language::Languages>().activate(arg),
         "getStorageLocation" if main => Ok(window.state::<Paths>().storage()),
@@ -88,7 +96,14 @@ async fn desktop_call(
 }
 
 fn main() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            project::queue(
+                app,
+                project::paths(args.iter().skip(1).map(String::as_str), Path::new(&cwd)),
+            );
+            shell::show(app);
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![desktop_call])
@@ -97,11 +112,35 @@ fn main() {
             let languages = language::Languages::new(&paths.app_data)?;
             app.manage(shell::Shell::new(&paths.app_data));
             app.manage(languages);
+            app.manage(files::Transfers::default());
+            app.manage(project::Projects::default());
             app.manage(paths);
             shell::open_main(app.handle(), true)?;
+            project::queue(
+                app.handle(),
+                project::paths(
+                    std::env::args()
+                        .skip(1)
+                        .collect::<Vec<_>>()
+                        .iter()
+                        .map(String::as_str),
+                    &std::env::current_dir()?,
+                ),
+            );
             Ok(())
         })
         .on_window_event(shell::window_event)
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("could not launch New World");
+    app.run(|_app, _event| {
+        #[cfg(target_os = "macos")]
+        match _event {
+            tauri::RunEvent::Opened { urls } => project::queue(
+                _app,
+                urls.into_iter().filter_map(|url| url.to_file_path().ok()),
+            ),
+            tauri::RunEvent::Reopen { .. } => shell::show(_app),
+            _ => {}
+        }
+    });
 }

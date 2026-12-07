@@ -17,6 +17,27 @@
   },
   "bundle": {
     "active": true,
-    "icon": ["../desktop/icon.png", "../desktop/icon.icns", "../desktop/icon.ico"]
+    "icon": [
+      "../desktop/icon.png",
+      "../desktop/icon.icns",
+      "../desktop/icon.ico"
+    ],
+    "fileAssociations": [
+      {
+        "ext": [
+          "newworld"
+        ],
+        "name": "New_World Project",
+        "description": "New_World novel project",
+        "role": "Viewer",
+        "mimeType": "application/vnd.newworld.project+zip",
+        "exportedType": {
+          "identifier": "com.littleboylinlin.newworld.project",
+          "conformsTo": [
+            "public.zip-archive"
+          ]
+        }
+      }
+    ]
   }
 }

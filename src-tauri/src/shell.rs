@@ -2,6 +2,7 @@ use crate::{error, load_json, write_json, Paths};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use tauri::utils::config::Color;
 use tauri::webview::NewWindowResponse;
 use tauri::{
@@ -14,7 +15,13 @@ pub struct Shell {
     settings: PathBuf,
     appearance: PathBuf,
     closing: AtomicBool,
-    ready: AtomicBool,
+    commands: Mutex<Commands>,
+}
+
+#[derive(Default)]
+struct Commands {
+    ready: bool,
+    queued: Vec<Value>,
 }
 
 impl Shell {
@@ -23,7 +30,7 @@ impl Shell {
             settings: app_data.join("NewWorld-settings.json"),
             appearance: app_data.join("NewWorld-appearance.json"),
             closing: AtomicBool::new(false),
-            ready: AtomicBool::new(false),
+            commands: Mutex::new(Commands::default()),
         }
     }
 
@@ -142,10 +149,38 @@ pub fn open_main(app: &AppHandle, visible: bool) -> tauri::Result<WebviewWindow>
     window.build()
 }
 
-pub fn report_ready(window: &WebviewWindow) {
-    if window.label() == "main" {
-        window.state::<Shell>().ready.store(true, Ordering::Release);
+pub fn show(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_skip_taskbar(false);
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
     }
+}
+
+pub fn command(app: &AppHandle, value: Value, show_window: bool) {
+    if show_window {
+        show(app);
+    }
+    let shell = app.state::<Shell>();
+    let mut commands = shell.commands.lock().unwrap();
+    if commands.ready {
+        let _ = app.emit_to("main", "new-world:command", value);
+    } else if commands.queued.len() < 64 {
+        commands.queued.push(value);
+    }
+}
+
+pub fn report_ready(window: &WebviewWindow) {
+    if window.label() != "main" {
+        return;
+    }
+    let shell = window.state::<Shell>();
+    let mut commands = shell.commands.lock().unwrap();
+    for command in commands.queued.drain(..) {
+        let _ = window.emit_to("main", "new-world:command", command);
+    }
+    commands.ready = true;
 }
 
 pub fn call(window: &WebviewWindow, method: &str, arg: &Value) -> Result<Value, String> {
@@ -206,7 +241,7 @@ pub fn call(window: &WebviewWindow, method: &str, arg: &Value) -> Result<Value, 
             }
         }
         "reloadForLanguage" => {
-            shell.ready.store(false, Ordering::Release);
+            shell.commands.lock().unwrap().ready = false;
             window.reload().map_err(error)?;
         }
         _ => return Err("Invalid window operation".into()),
@@ -215,6 +250,11 @@ pub fn call(window: &WebviewWindow, method: &str, arg: &Value) -> Result<Value, 
 }
 
 pub fn window_event(window: &Window, event: &WindowEvent) {
+    if matches!(event, WindowEvent::Destroyed) {
+        window
+            .state::<crate::files::Transfers>()
+            .clear(window.label());
+    }
     if window.label() != "main" {
         return;
     }
@@ -224,7 +264,7 @@ pub fn window_event(window: &Window, event: &WindowEvent) {
     };
     match event {
         WindowEvent::CloseRequested { api, .. } => {
-            if !shell.ready.load(Ordering::Acquire) {
+            if !shell.commands.lock().unwrap().ready {
                 return;
             }
             api.prevent_close();
