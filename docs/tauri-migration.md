@@ -1,6 +1,6 @@
 # New World 桌面端 Tauri 2 迁移
 
-第一阶段在 `rust-shell` 并行提供 Tauri 2（Rust）入口。浏览器继续通过 Vite 工作，Electron 仍使用原入口、预加载脚本及发布流程。对照基线为 `fc5763d449c038869b94c7d9e7ed9a890b8a3e77`（v0.32.0）。
+`rust-shell` 同时保留 Electron 和 Tauri 2 入口。Electron v0.32.1 是迁移过渡版，Tauri 首版标记为 v0.33.0。浏览器继续使用同一套 Vite 前端。迁移前的对照基线为 `fc5763d449c038869b94c7d9e7ed9a890b8a3e77`（v0.32.0）。
 
 ## desktop/ 文件对照
 
@@ -42,6 +42,9 @@
 | `macos-replace.cjs` | 暂不支持 Electron 的 DMG 原路径替换/回滚协议。 |
 | `macos-swap.js` | 暂不支持 JXA 交换脚本。 |
 | `macos-update.cjs` | 官方 updater 需要独立签名更新包；现有 Electron DMG 更新源不能直接使用。 |
+| `migration-collect.js` | Electron 的同源页面读取原始数据库，保留记录键、对象存储、索引、原文件和偏好。 |
+| `migration-export.cjs` | Electron 生成带版本和 SHA-256 的 NDJSON，Tauri 验证后通过分块 IPC 还原。 |
+| `migration-preload.cjs` | 向专用 Electron WebContents 暴露限域写入接口，主进程核对调用者与来源。 |
 | `main.cjs` | Rust 窗口、主题、菜单、托盘、关闭协议、打开文件、PDF 导出和各模块入口。 |
 | `mirror-manifest.mjs` | Electron 镜像清单保留，Tauri 签名更新源独立发布。 |
 | `playwright-macos.config.mjs` | 继续验证 Electron 安装包。Tauri WKWebView 需独立原生验证。 |
@@ -50,7 +53,7 @@
 | `preload.cjs` | TypeScript 适配层沿用 `window.newWorldDesktop`、二进制类型、事件和取消语义。 |
 | `prepare-app.mjs` | Tauri CLI 调用原 Vite build，Rust 打包其中的前端和语言资源。 |
 | `project-files.cjs` | Rust 限长读写、一次性打开令牌、原子落盘，官方 dialog。 |
-| `publish-release.sh` | 现有 Electron 发布保持原有产物。暂不接入 Tauri 正式发布。 |
+| `publish-release.sh` | 保持 Electron 产物和现有升级入口。Tauri 使用独立的签名发布工作流。 |
 | `release-plan.mjs` | 现有 Electron 目标计划保留。Tauri 构建目标由平台配置定义。 |
 | `release.d.mts` | 继续服务原更新检测；Tauri 安装由独立更新渠道提供。 |
 | `release.mjs` | 保留前端版本/发布信息解析。签名校验及安装交给官方 updater 的发布渠道。 |
@@ -93,45 +96,61 @@ npm run build:tauri -- --debug --no-bundle
 
 ## 旧书库导入
 
-1. 退出 Electron 后打开 Tauri 安装版。首次启动会在原数据目录发现旧书库并自动导入。若 Electron 仍占用书库，应用会暂停并显示重试入口。若旧版有待处理的存储位置切换，先用 Electron 完成切换再重试。
-2. 安装包内置一次性的离线 Chromium 资料读取器。Tauri 在持有 Chromium LevelDB 锁时生成副本，读取器只打开该副本。书库根目录继续沿用旧版的默认位置或 `NewWorld-location.json` 中的自选位置。
-3. 导入保留数据库版本、对象存储、键路径、索引、原始记录、Blob、File 和 `new-world:` 本地偏好。完成后前端按原有升级规则打开书库。原始 Chromium 文件留在原目录。导入中断后可以重试。
+1. 从 Electron 的原有更新渠道升级到 v0.32.1。打开应用后会自动导出。若旧版有待处理的自选存储位置切换，先在 Electron 完成。
+2. 准备切换时，在 Electron 更新页选择「导出书库并打开新版下载页」。应用先等待稿件保存，再生成最新导出，成功后才打开 GitHub 发布页。安装对应平台的 Tauri 版。迁移前请退出 Electron，避免在两套独立的 WebView 书库中继续交替写作。
+3. 首次打开 Tauri 时会校验并导入。若只找到旧版数据目录，会显示「请先打开一次旧版完成导出」和重试按钮。校验失败也可回 Electron 重做导出。全新安装可以直接创建书库。
 
-`npm run build:tauri` 使用当前构建架构的 Electron 运行时打包离线读取器，约增加一个压缩运行时的体积。开发者仍可用 `npm run tauri:prepare-legacy` 单独生成导入资料。Windows 和 macOS 的签名安装包还需验收首次启动路径。
+导出文件为原选定书库根目录下的 `NewWorld-migration/library.ndjson`。头部记录 `schema` 和 Electron 版本，正文保存两个应用数据库的对象存储、索引、原始记录、Blob、File 和 `new-world:` 偏好。末行的 SHA-256 覆盖此前所有行和换行字节。Electron 先写同目录临时文件并同步，再替换上一次导出。Tauri 验证完成才开启导入，中断的部分库可从头重建。导入成功会记录摘要，以后的开机或重新导出不会把记录追加一遍。原 Electron 数据、导出文件及备份都保留。
 
-Linux 和 Windows 在所选根目录下使用 Tauri WebView 存储。在 Tauri 设置中切换目录时，应用会在下次启动复制一份 WebView 数据并在成功后更新位置，保留源副本。macOS 由 WKWebView 决定浏览器数据的物理位置，Tauri 可读取 Electron 选定的根目录来导入，但设置中暂不提供搬迁控制。迁移后的编辑写入当前壳的 WebView 存储。
+Linux 和 Windows 的新 WebView 数据归档在所选书库根目录下。macOS 的 WKWebView 管理自己的物理目录，仍从旧版选定的书库根目录读取导出文件。迁移完成后的编辑属于正在使用的应用。模型密钥和自动备份密码保留在各自的系统凭据存储中，Tauri 若遇到旧凭据引用，会提示重新录入。已有加密备份仍可用原密码手动恢复。
 
-## 已落地与发布缺口
+### 安装包变化
 
-- **窗口和文件**。双壳适配、标题栏、原生菜单、主题、退出保存、后台驻留、速记、快捷键、托盘、独立阅读和设定窗口、项目文件关联及分块读写已接入。任务栏跳转列表和 Dock 快捷菜单尚待迁移。PDF 目前走 WebView 的系统打印面板，Electron 的选定路径直接写出 PDF 仍需逐平台对齐。
-- **备份和出站模型请求**。保留原备份 ZIP、保留策略与 AI profile JSON 结构。模型协议和路由复用原服务逻辑，原生 HTTP 请求支持流式读取与取消。新凭据写入系统凭据库，Tauri 在原根目录保存自己的密码和模型配置引用。Electron 的 `safeStorage` 密文保留在原设置中，首次发现需重新录入的旧凭据时，Tauri 会弹窗解释原因并指出对应的设置位置。用户确认后，应用会记录已提示的凭据类别。已有加密备份可继续使用原密码手动恢复。
-- **本地入站 v1 接口**。客户端令牌、权限范围、审计及人工确认还未迁入 Rust。Tauri 暂停提供该服务，源配置及审计由 Electron 继续读取。
-- **网页块和拼写**。网页块仍由 Electron 提供。Tauri 暂缺私有子 WebView 与其权限、截图和原生视图定位的跨平台验证。Tauri 文本字段使用系统 WebView 的拼写功能，Chromium 字典导入、下载、管理和对应右键菜单未迁移。
-- **更新和安装**。试验包使用独立标识。签名更新源、公钥、旧安装目录接管、系统登录项目承接及已签名安装包实测待完成。应用内更新按钮在 Tauri 试验包中隐藏。Tauri 仍需在 Windows 和 macOS 上验证安装、覆盖、系统打开文件、登录项、打印、拼写、输入法及卸载重装。
+Linux amd64 的同版本调试 deb 对照为 **135.96 → 17.84 MiB**，减少约 **118.12 MiB**。加入独立签名更新模块后的 v0.33.0 调试 deb 为 **19.11 MiB**。Windows NSIS 继续包含 WebView2 离线安装器，实际大小需以 Windows 构建产物为准。macOS 使用系统提供的 WKWebView。
+
+## 功能状态
+
+| 功能 | Tauri 状态 |
+| --- | --- |
+| 网页块 | 入口隐藏。WebView2 和 WKWebView 需要分别验证第三方页面的临时会话、定位、截图/选区以及导航、弹窗和权限隔离，普通 iframe 无法提供这些约束。已保存的素材仍随书库迁移，点击其中的普通网页链接会打开默认浏览器。 |
+| 本地 v1 接口 | 设置入口隐藏。Rust 端仍缺客户端令牌校验、逐作品授权、人工确认和审计的完整实现，未开启监听端口。Electron 继续读取已有配置。出站模型请求和取消已经迁移。 |
+| 字典管理 | 导入、下载和管理入口隐藏。Electron 的 `.bdic` 及其会话字典 API 无法加载到 WebView2 或 WKWebView。编辑器继续使用系统 WebView 提供的拼写检查。 |
+| PDF 导出 | Windows 使用 WebView2 原生 PDF，macOS 使用 WKWebView 的分页打印操作。两端使用原稿件打印样式和 A4 版面，直接写入用户通过系统对话框选择的路径。Linux Tauri 隐藏 PDF，保留其他格式。 |
+| 签名自动更新 | 官方 updater 校验签名与签名绑定的版本。应用等稿件保存后下载，再次保存后应用更新。仅配置发布公钥和独立渠道的 Windows/macOS 正式构建显示入口。 |
+| 安装与退出 | 能并行安装 Electron 和 Tauri。沿用原书库选择，Tauri 使用自己的应用标识和安装路径。任务栏跳转列表、Dock 快捷菜单及旧安装器回滚行为仍由 Electron 提供。 |
+
+## 发布顺序
+
+1. 合并后手动运行 **Checks**，输入 `v0.32.1`。过渡版沿用原来的安装包名称、GitHub Latest 和 R2 的 `latest.json`。请等 Windows x64、macOS Intel 及 Apple Silicon 安装包都上线，并确认旧版更新页能看到过渡版。
+2. 在 `main` 运行 **Prepare signed Tauri release**，输入 `v0.33.0`。工作流要求独立的 Tauri 签名密钥和各平台发行证书，创建 GitHub 草稿并验证三份 updater 签名。单独保存密钥和密码，之后沿用同一公钥签名。Windows 需要 `TAURI_WINDOWS_CERTIFICATE`、`TAURI_WINDOWS_CERTIFICATE_PASSWORD`；macOS 需要 `APPLE_CERTIFICATE`、`APPLE_CERTIFICATE_PASSWORD`、`APPLE_ID`、`APPLE_PASSWORD` 及 `APPLE_SIGNING_IDENTITY`、`APPLE_TEAM_ID`。Updater 使用仓库变量 `TAURI_UPDATER_PUBLIC_KEY` 和机密 `TAURI_SIGNING_PRIVATE_KEY`、`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。
+3. 完成真机验证后发布草稿，保留 Electron v0.32.1 为 GitHub Latest，可以用 `gh release edit v0.33.0 --draft=false --latest=false`。**Mirror release** 校验附件后发布 `tauri-transition.json` 和独立的 `tauri-update.json`。过渡版通过镜像或 GitHub 识别安装包，保存并重新导出后打开官方下载页。两个更新客户端各自识别自己的安装包。
+4. 后续 Tauri 稳定版继续更新 `tauri-update.json`。保留 Electron v0.32.1 和首个 Tauri 版附件，未迁移用户仍可按上述顺序升级。
+
+签名和公证需要正式证书。本分支的 CI 测试包用于验证功能。发布前仍需用正式包在 Windows 和 macOS 真机完成 v0.32.0 → v0.32.1 → v0.33.0、Tauri → 下一签名版本，以及 WebView2 首装、文件关联、登录项和快捷键、卸载重装、PDF 的文件对话框、中文字体与输入法验证。
 
 ## Playwright 验证范围
 
-Linux 原生入口使用 Playwright 测试运行器和 WebKitWebDriver 控制实际 Tauri WebView。启动前需有图形会话或 Xvfb、D-Bus 和 WebKitWebDriver。
+Windows 的 Playwright 通过 CDP 控制安装后的 WebView2，复用原有书稿对话流程，另测过渡版导出、导入与分页 PDF。macOS 的 Playwright WebKit 项目有独立的浏览器进程，不能附着到应用的 WKWebView。CI 从 DMG 复制实际应用，用仅限调试构建的探针在 WKWebView 内验证同一套库、原稿和偏好；浏览器覆盖仍由原有的 WebKit 套件提供。Linux 通过 WebKitWebDriver 验证实际 Tauri WebView。
 
 ```sh
 npm run build:tauri -- --debug --no-bundle
 dbus-run-session -- xvfb-run -a npm run test:tauri
 ```
 
-Windows 在 WebView2 中通过 CDP 运行原有桌面书稿对话流程。构建同样的 debug 二进制后运行 `npm run test:tauri`。可用 `NEW_WORLD_TAURI_BINARY` 指定二进制。macOS 的 WKWebView 不能通过 Chromium CDP 接入，Playwright 的 WebKit 浏览器项目也无法附着到 Tauri WKWebView，原生 macOS 场景仍需另行验收。
-
-| 原有用例 | Tauri 验证状态 |
+| 原有用例 | 迁移验证 |
 | --- | --- |
-| `tests/desktop/ai-provider.spec.mjs` | 出站请求与取消复用 `provider-flow.mjs`，Linux 实际 WebView 已运行。独立入站 v1 的关闭状态仍由 Electron 用例验证。 |
-| `tests/desktop/web-pane.spec.mjs` | 依赖 Electron 的 `WebContentsView`、session、证书错误及原生截图。Tauri 暂无网页块。 |
-| `tests/desktop/windows.spec.mjs` | 依赖 Electron 安装器、`_electron.launch`、对话框替换与主进程操作。Tauri 提供 WebView2 原生入口复用书稿对话流程；安装覆盖、输入法、签名更新、窗口和拼写相关用例尚未在 Windows 实跑。 |
-| `tests/desktop/macos.spec.mjs` | 依赖 Electron 进程对象、原 DMG 安装及替换回滚协议。Tauri 的 WKWebView 和 macOS 安装包尚未实跑。 |
-| 根目录 Chromium / WebKit 套件 | 验证 Vite 渲染器，包含浏览器专属接口及 mocked preload 测试。原生 Tauri 功能由 `tests/tauri` 套件验证。 |
+| `tests/desktop/ai-provider.spec.mjs` | Linux 原生用例复用 `provider-flow.mjs`。 |
+| `tests/desktop/web-pane.spec.mjs` | 依赖 Electron 的 `WebContentsView`、私有 session、证书错误和截图，网页块关闭时由 Electron 套件覆盖。 |
+| `tests/desktop/windows.spec.mjs` | 整套依赖 Electron 进程和窗口 API。原有书稿对话由 Windows 原生测试复用。 |
+| `tests/desktop/macos.spec.mjs` | Electron 的 DMG 替换及回滚协议由原测试覆盖。Tauri 有独立的 DMG 安装和 WKWebView 用例。 |
+| 根目录 Chromium / WebKit 套件 | 验证共用的 Vite 界面，保留原有浏览器及模拟 preload 用例。 |
 
-当前分支仍有上述功能差异，尚未达到第一阶段的完整等价验收。
+### 第二阶段结果
 
-### 本轮结果
-
-- Linux Tauri debug 构建成功。原生 Playwright 6 项通过，覆盖首次启动自动导入与重启重读、Electron 占用时暂停并重试、旧凭据提示、备份分块写盘及旧密文保留、自选存储目录复制、出站模型请求与流式取消。从 Linux deb 解包后运行应用，自动导入与凭据提示两项复测通过。
-- Electron 桌面回归 10 项通过，现有单测 116 项通过，Playwright WebKit 抽测 6 项通过。
-- Chromium 全套首跑 452/457。两个写作统计用例单独重跑通过。三个故事设定 AI 用例在本分支和相同环境下的 `main` 基线都出现交互超时。分别是 `tests/story-ai.spec.mjs` 第 72、141、292 行的用例。
+- 本地 TypeScript/Vite 前端构建和 119 项 Node 单测通过。
+- Linux 原生 Playwright 5 项通过，含缺失导出、校验失败、中断恢复、原稿分块、重启幂等、备份、路径切换及旧凭据提示。
+- 现有 Chromium 抽测 59 项通过，覆盖书稿对话、编辑器、外观、分屏和写作历史。
+- 使用临时签名密钥验证了 Tauri 签名格式，签名携带发布版本，改动文件字节后验签被拒绝。正式 Authenticode、Apple 公证和线上升级仍待验证。
+- macOS 额外尝试运行完整的浏览器 WebKit 套件时，Apple Silicon runner 通过 59 项，外观、输入和触控相关的 6 项失败。macOS 安装包工作流现运行原生 WKWebView 用例和已有的编辑场景；完整浏览器套件由原有 Checks 继续运行。
+- 本地 Playwright WebKit 编辑场景 8 项通过。Electron 的深色主题重启用例在改用独立导出视图后复测通过。
+- CI 已构建 Windows x64 NSIS 和两个 macOS DMG。调试包分别为 **294.17 MiB**、**17.44 MiB**（Apple Silicon）和 **16.76 MiB**（Intel）。两个 macOS runner 的原生 WKWebView 迁移用例通过。该轮的独立 PDF 用例因共享 WKWebView 测试库未能到达打印，Windows 原生用例因 CDP 未监听未运行。已隔离两份 WKWebView 测试库，并改为调试包显式传入 WebView2 连接端口。[初次平台测试](https://github.com/littleboylinlin/New_World/actions/runs/47850687033)
