@@ -25,7 +25,8 @@
     "test:macos": "playwright test --config desktop/playwright-macos.config.mjs",
     "desktop:tauri": "tauri dev",
     "build:tauri": "tauri build",
-    "tauri:prepare-legacy": "electron scripts/tauri-migration/export.cjs"
+    "tauri:prepare-legacy": "electron scripts/tauri-migration/export.cjs",
+    "test:tauri": "playwright test --config tests/tauri/playwright.config.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",

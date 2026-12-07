@@ -32,6 +32,16 @@ impl Paths {
         if cfg!(debug_assertions) && !cfg!(feature = "custom-protocol") {
             app_data = app_data.join("NewWorld-tauri-dev");
         }
+        #[cfg(debug_assertions)]
+        if let Some(test_dir) = std::env::var_os("NEW_WORLD_TAURI_TEST_APP_DATA") {
+            let test_dir = PathBuf::from(test_dir);
+            if !test_dir.is_absolute() {
+                return Err(std::io::Error::other(
+                    "Test app data directory must be absolute",
+                ));
+            }
+            app_data = test_dir;
+        }
         let default_profile = app_data.join("NewWorld");
         let config_path = app_data.join("NewWorld-location.json");
         let config = load_json(&config_path);
