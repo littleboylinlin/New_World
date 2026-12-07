@@ -1,7 +1,6 @@
 import { defineConfig } from '@playwright/test'
 
-const suite = process.platform === 'linux' ? 'webkitgtk.spec.mjs'
-  : process.env.NEW_WORLD_TAURI_RUN_CDP === '1' ? 'webview2.spec.mjs' : 'native-install.spec.mjs'
+const suite = { linux: 'webkitgtk.spec.mjs', darwin: 'native-install.spec.mjs', win32: 'webview2.spec.mjs' }[process.platform]
 
 export default defineConfig({
   testDir: '.',

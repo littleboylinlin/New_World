@@ -91,7 +91,7 @@ test('WebView2 从 Electron 导出迁移，重启后只保留一份书库', asyn
     await expect(page.getByRole('alert')).toContainText('请先打开一次旧版完成导出')
     await expect(access(markerPath(root))).rejects.toMatchObject({ code: 'ENOENT' })
     const checksum = await exportElectron(root)
-    await page.getByRole('alert').getByRole('button').click()
+    await page.getByRole('alert').getByRole('button', { name: 'Retry / 重试', exact: true }).click()
     await expect(page.locator('#main')).toContainText('最近项目')
     expect(await page.evaluate(importedLibrary)).toEqual(expectedLibrary)
     expect(JSON.parse(await readFile(markerPath(root), 'utf8'))).toMatchObject({ status: 'ready', importedSha256: checksum })

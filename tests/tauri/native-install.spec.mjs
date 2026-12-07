@@ -8,9 +8,7 @@ import { archivePath, expectedLibrary, exportElectron, markerPath, seedElectron 
 import { settings, tauriBinary } from './native.mjs'
 import { verifyPdf } from './pdf.mjs'
 
-const windows = process.platform === 'win32'
-const engine = windows ? 'WebView2' : 'WKWebView'
-test.skip(!['darwin', 'win32'].includes(process.platform), 'Requires a packaged native Windows or macOS webview.')
+test.skip(process.platform !== 'darwin', 'Requires the actual WKWebView in the macOS installer.')
 
 async function run(root, pdf = false) {
   const output = join(root, 'native-smoke.json')
@@ -25,8 +23,7 @@ async function run(root, pdf = false) {
     const result = JSON.parse(await readFile(output, 'utf8'))
     expect(result.error).toBeUndefined()
     expect(result.engine).toContain('AppleWebKit')
-    if (windows) expect(result.engine).toContain('Chrome')
-    else expect(result.engine).not.toContain('Chrome')
+    expect(result.engine).not.toContain('Chrome')
     return result
   } finally {
     if (app.exitCode === null && app.signalCode === null) app.kill()
@@ -34,7 +31,7 @@ async function run(root, pdf = false) {
   }
 }
 
-test(`${engine} 校验桥接版导出并保留原稿和偏好`, async () => {
+test('WKWebView 校验桥接版导出并保留原稿和偏好', async () => {
   test.setTimeout(180_000)
   const root = await mkdtemp(join(tmpdir(), 'new-world-wkwebview-'))
   try {
@@ -59,7 +56,7 @@ test(`${engine} 校验桥接版导出并保留原稿和偏好`, async () => {
   }
 })
 
-test(`${engine} 写出带正文的两页 A4 PDF`, async () => {
+test('WKWebView 写出带正文的两页 A4 PDF', async () => {
   const root = await mkdtemp(join(tmpdir(), 'new-world-wkwebview-pdf-'))
   try {
     await settings(root)
