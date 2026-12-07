@@ -29,7 +29,7 @@ impl Paths {
     pub fn new() -> std::io::Result<Self> {
         let mut app_data = dirs::config_dir()
             .ok_or_else(|| std::io::Error::other("Application data directory is unavailable"))?;
-        if cfg!(debug_assertions) && !cfg!(feature = "custom-protocol") {
+        if tauri::is_dev() {
             app_data = app_data.join("NewWorld-tauri-dev");
         }
         #[cfg(debug_assertions)]
