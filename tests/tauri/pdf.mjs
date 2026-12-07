@@ -5,8 +5,9 @@ import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
 
 export async function verifyPdf(root) {
   const bytes = new Uint8Array(await readFile(join(root, 'export-smoke.pdf')))
-  const document = await getDocument({ data: bytes, useSystemFonts: true }).promise
+  const loading = getDocument({ data: bytes, useSystemFonts: true })
   try {
+    const document = await loading.promise
     expect(document.numPages).toBe(2)
     for (const [index, line] of ['New World first page', 'New World second page'].entries()) {
       const page = await document.getPage(index + 1)
@@ -17,6 +18,6 @@ export async function verifyPdf(root) {
       expect(Math.abs(y2 - y1 - 841.89)).toBeLessThan(3)
     }
   } finally {
-    await document.destroy()
+    await loading.destroy()
   }
 }

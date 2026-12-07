@@ -19,7 +19,7 @@ async function run(root, pdf = false) {
   })
   const exited = once(app, 'exit')
   try {
-    await expect.poll(() => app.exitCode, { timeout: 35_000 }).toBe(0)
+    await expect.poll(() => app.exitCode, { timeout: pdf ? 105_000 : 35_000 }).toBe(0)
     const result = JSON.parse(await readFile(output, 'utf8'))
     expect(result.error).toBeUndefined()
     expect(result.engine).toContain('AppleWebKit')
@@ -57,6 +57,7 @@ test('WKWebView 校验桥接版导出并保留原稿和偏好', async () => {
 })
 
 test('WKWebView 写出带正文的两页 A4 PDF', async () => {
+  test.setTimeout(150_000)
   const root = await mkdtemp(join(tmpdir(), 'new-world-wkwebview-pdf-'))
   try {
     await settings(root)

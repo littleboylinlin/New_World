@@ -155,45 +155,100 @@ fn print(
 }
 
 #[cfg(target_os = "macos")]
-fn print(
-    webview: tauri::webview::PlatformWebview,
-    file: &Path,
-    margin: f64,
-    send: oneshot::Sender<Result<(), String>>,
-) {
-    use objc2::runtime::ProtocolObject;
-    use objc2_app_kit::{NSPrintInfo, NSPrintJobSavingURL, NSPrintSaveJob};
-    use objc2_foundation::{NSSize, NSString, NSURL};
-    use objc2_web_kit::WKWebView;
+use macos::print;
 
-    let result = (|| {
-        let path = file.to_str().ok_or("Invalid PDF path")?;
-        let url = NSURL::fileURLWithPath(&NSString::from_str(path));
-        let info = NSPrintInfo::new();
-        let mm = 72.0 / 25.4;
-        info.setPaperSize(NSSize::new(210.0 * mm, 297.0 * mm));
-        info.setTopMargin(margin * mm);
-        info.setBottomMargin(margin * mm);
-        info.setLeftMargin(margin * mm);
-        info.setRightMargin(margin * mm);
-        // The WKWebView pointer belongs to this window, and the closure runs on AppKit's main thread.
-        unsafe {
-            let view = webview
-                .inner()
-                .cast::<WKWebView>()
-                .as_ref()
-                .ok_or("WKWebView is unavailable")?;
-            info.setJobDisposition(NSPrintSaveJob);
-            info.dictionary()
-                .setObject_forKey(&url, ProtocolObject::from_ref(NSPrintJobSavingURL));
-            let operation = view.printOperationWithPrintInfo(&info);
-            operation.setShowsPrintPanel(false);
-            operation.setShowsProgressPanel(false);
-            operation
-                .runOperation()
-                .then_some(())
-                .ok_or("WKWebView PDF export failed".into())
+#[cfg(target_os = "macos")]
+mod macos {
+    use super::{oneshot, Path};
+    use objc2::{
+        define_class, msg_send,
+        rc::Retained,
+        runtime::{Bool, ProtocolObject},
+        sel, MainThreadMarker,
+    };
+    use objc2_app_kit::{
+        NSPrintInfo, NSPrintJobSavingURL, NSPrintOperation, NSPrintSaveJob, NSWindow,
+    };
+    use objc2_foundation::{NSObject, NSSize, NSString, NSURL};
+    use objc2_web_kit::WKWebView;
+    use std::ffi::c_void;
+
+    struct PrintJob {
+        send: oneshot::Sender<Result<(), String>>,
+        _delegate: Retained<PrintDelegate>,
+        _operation: Retained<NSPrintOperation>,
+    }
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        struct PrintDelegate;
+
+        impl PrintDelegate {
+            #[unsafe(method(printOperationDidRun:success:contextInfo:))]
+            fn completed(&self, _operation: &NSPrintOperation, success: Bool, context: *mut c_void) {
+                // AppKit calls this once after the named print operation ends.
+                let job = unsafe { Box::from_raw(context.cast::<PrintJob>()) };
+                let _ = job.send.send(success.as_bool().then_some(()).ok_or("WKWebView PDF export failed".into()));
+            }
         }
-    })();
-    let _ = send.send(result);
+    );
+
+    pub(super) fn print(
+        webview: tauri::webview::PlatformWebview,
+        file: &Path,
+        margin: f64,
+        send: oneshot::Sender<Result<(), String>>,
+    ) {
+        let result = (|| -> Result<(), String> {
+            let main = MainThreadMarker::new().ok_or("AppKit main thread is unavailable")?;
+            let path = file.to_str().ok_or("Invalid PDF path")?;
+            let url = NSURL::fileURLWithPath(&NSString::from_str(path));
+            let info = NSPrintInfo::new();
+            let mm = 72.0 / 25.4;
+            info.setPaperSize(NSSize::new(210.0 * mm, 297.0 * mm));
+            info.setTopMargin(margin * mm);
+            info.setBottomMargin(margin * mm);
+            info.setLeftMargin(margin * mm);
+            info.setRightMargin(margin * mm);
+            // These handles come from the current webview and are accessed on the AppKit thread.
+            unsafe {
+                let view = webview
+                    .inner()
+                    .cast::<WKWebView>()
+                    .as_ref()
+                    .ok_or("WKWebView is unavailable")?;
+                let window = webview
+                    .ns_window()
+                    .cast::<NSWindow>()
+                    .as_ref()
+                    .ok_or("PDF window is unavailable")?;
+                info.setJobDisposition(NSPrintSaveJob);
+                info.dictionary()
+                    .setObject_forKey(&url, ProtocolObject::from_ref(NSPrintJobSavingURL));
+                let operation = view.printOperationWithPrintInfo(&info);
+                operation.setShowsPrintPanel(false);
+                operation.setShowsProgressPanel(false);
+                // WKWebView requests pages from the main run loop while AppKit prints on a worker thread.
+                operation.setCanSpawnSeparateThread(true);
+                let delegate: Retained<PrintDelegate> =
+                    msg_send![super(main.alloc::<PrintDelegate>().set_ivars(())), init];
+                let job = Box::into_raw(Box::new(PrintJob {
+                    send,
+                    _delegate: delegate.clone(),
+                    _operation: operation.clone(),
+                }));
+                operation.runOperationModalForWindow_delegate_didRunSelector_contextInfo(
+                    window,
+                    Some(&delegate),
+                    Some(sel!(printOperationDidRun:success:contextInfo:)),
+                    job.cast(),
+                );
+            }
+            Ok(())
+        })();
+        if let Err(problem) = result {
+            eprintln!("WKWebView PDF export: {problem}");
+        }
+    }
 }
