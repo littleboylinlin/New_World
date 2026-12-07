@@ -92,7 +92,7 @@ interface Window {
     openProject?: () => Promise<{ name: string; bytes: Uint8Array } | null>
     readProject?: (token: string) => Promise<{ name: string; bytes: Uint8Array }>
     saveProject?: (name: string, bytes: Uint8Array) => Promise<boolean>
-    savePdf: (name: string) => Promise<void>
+    savePdf?: (name: string, marginMm: number) => Promise<void>
     onCloseRequested: (save: () => Promise<boolean>) => void
     getStorageLocation: () => Promise<StorageState>
     setStorageLocation: () => Promise<StorageResult | null>

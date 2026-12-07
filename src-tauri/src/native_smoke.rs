@@ -10,7 +10,12 @@ fn enabled() -> bool {
 
 pub fn run(webview: &Webview) {
     if enabled() && webview.label() == "main" {
-        let _ = webview.eval(include_str!("../../tests/tauri/wkwebview-probe.js"));
+        let print = include_str!("../../tests/tauri/print-probe.js").trim_start_matches("export ");
+        let probe = include_str!("../../tests/tauri/wkwebview-probe.js");
+        let pdf = std::env::var_os("NEW_WORLD_TAURI_PDF_SMOKE").is_some();
+        let _ = webview.eval(format!(
+            "{{ {print}\n const testPdf = {pdf};\n {probe}\n }}"
+        ));
     }
 }
 

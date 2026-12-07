@@ -9,6 +9,8 @@ mod location;
 mod migration;
 #[cfg(all(target_os = "macos", debug_assertions, feature = "native-smoke"))]
 mod native_smoke;
+#[cfg(any(windows, target_os = "macos"))]
+mod pdf;
 mod platform;
 mod profile;
 mod project;
@@ -174,6 +176,8 @@ async fn desktop_call(
         "checkSignedUpdate" | "downloadSignedUpdate" | "installSignedUpdate" if main => {
             updates::call(&window, &method, arg).await
         }
+        #[cfg(any(windows, target_os = "macos"))]
+        "savePdf" if main => pdf::save(&window, &args).await,
         "getStorageLocation" if main => Ok(window.state::<Paths>().storage()),
         "reportReady" => {
             shell::report_ready(&window);

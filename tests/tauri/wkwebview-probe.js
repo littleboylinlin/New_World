@@ -30,6 +30,7 @@
         }
       }
     })
+    if (testPdf) await printProbe()
     return { engine, library }
   }
 

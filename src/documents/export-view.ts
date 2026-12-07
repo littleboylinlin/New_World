@@ -20,6 +20,7 @@ export function showExportDialog(
   formats.setAttribute('role', 'radiogroup')
   formats.setAttribute('aria-label', t('export.exportFormat'))
   for (const [value, label] of Object.entries(outputFormats)) {
+    if (value === 'pdf' && window.newWorldDesktop && !window.newWorldDesktop.savePdf) continue
     const item = element('label', 'export-format')
     const radio = element('input')
     radio.type = 'radio'

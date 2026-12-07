@@ -80,12 +80,7 @@ export function installDesktopAdapter() {
     downloadUpdate: (tag) => update('downloadSignedUpdate', tag),
     installUpdate: (tag) => update('installSignedUpdate', tag),
     onUpdateProgress: (listener) => on('update-progress', listener),
-    savePdf: async () => {
-      // Keep the prepared print DOM until the system's print panel is dismissed.
-      const finished = new Promise<void>((resolve) => window.addEventListener('afterprint', () => resolve(), { once: true }))
-      window.print()
-      await finished
-    },
+    savePdf: ['win32', 'darwin'].includes(host.platform) ? (name, margin) => call('savePdf', name, margin) : undefined,
     openProject: async () => readFile(await call('openProject')),
     readProject: async (token) => {
       const file = await readFile(await call('readProject', token))

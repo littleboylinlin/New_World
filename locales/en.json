@@ -139,6 +139,7 @@
   "exportStyle.standard": "Standard",
   "exportStyle.compact": "Compact",
   "exportStyle.spacious": "Spacious",
+  "export.pdfUnavailable": "PDF export is unavailable in this build.",
   "export.exportFormat": "Export format",
   "export.exportStyle": "Export style",
   "export.fontsAndColorsAreControlledByTheReader": "Fonts and colors are controlled by the reader.",

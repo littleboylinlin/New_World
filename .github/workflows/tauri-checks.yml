@@ -29,7 +29,7 @@ jobs:
           workspaces: src-tauri
       - run: npm ci
       - name: Build NSIS installer
-        run: npm run build:tauri -- --debug --bundles nsis
+        run: npm run build:tauri -- --debug --bundles nsis --features native-smoke
       - name: Install and test in WebView2
         shell: pwsh
         run: |

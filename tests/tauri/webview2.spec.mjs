@@ -6,6 +6,8 @@ import { join } from 'node:path'
 import { chromium, expect, test } from '@playwright/test'
 import { desktopBookChatFlow } from '../desktop/book-chat-flow.mjs'
 import { freePort, settings, tauriBinary } from './native.mjs'
+import { printProbe } from './print-probe.js'
+import { verifyPdf } from './pdf.mjs'
 import { archivePath, expectedLibrary, exportElectron, importedLibrary, markerPath, seedElectron } from './migration.mjs'
 
 test.skip(process.platform !== 'win32', 'This suite connects to a real WebView2 instance via CDP.')
@@ -18,6 +20,7 @@ async function start(profile) {
       ...process.env,
       NEW_WORLD_TAURI_TEST_APP_DATA: profile,
       NEW_WORLD_DISABLE_INTRO: '1',
+      NEW_WORLD_TAURI_PDF_SMOKE: '1',
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
     },
     stdio: ['ignore', 'inherit', 'inherit'],
@@ -96,6 +99,8 @@ test('WebView2 从 Electron 导出迁移，重启后只保留一份书库', asyn
     page = await app.firstWindow()
     await expect(page.locator('#main')).toContainText('最近项目')
     expect(await page.evaluate(importedLibrary)).toEqual(expectedLibrary)
+    await page.evaluate(printProbe)
+    await verifyPdf(root)
     await access(archivePath(root))
     await access(join(root, 'NewWorld', 'IndexedDB'))
   } finally {

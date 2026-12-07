@@ -99,7 +99,8 @@ async function printEdition(title: string, chapters: ChapterInput[], preset: Exp
     document.title = title
     root.classList.add('printing-edition')
     if (window.newWorldDesktop) {
-      await window.newWorldDesktop.savePdf(title)
+      if (!window.newWorldDesktop.savePdf) throw new Error(t('export.pdfUnavailable'))
+      await window.newWorldDesktop.savePdf(title, preset.marginMm)
       cleanup()
     } else {
       window.addEventListener('afterprint', cleanup, { once: true })
