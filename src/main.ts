@@ -1,14 +1,16 @@
 import './styles.css'
-import './appearance'
 import { initializeLanguage } from './i18n'
 import { installFieldTyping } from './typing/field-typing'
 import { introReady } from './intro'
 import { storyRoutePrefix } from './story-settings/route'
+import { installDesktopAdapter } from './desktop/tauri'
 
 // Every text field, in the main window and the quick note window, shares one caret and reading box.
 installFieldTyping()
 
 async function start() {
+  installDesktopAdapter()
+  await import('./appearance')
   try {
     await initializeLanguage()
   } catch {

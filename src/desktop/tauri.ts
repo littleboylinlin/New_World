@@ -1,0 +1,105 @@
+import type { ProviderMethods } from '../../shared/ai-provider/types.mjs'
+import { invoke, isTauri } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
+
+type Desktop = NonNullable<Window['newWorldDesktop']>
+type Host = Pick<Desktop, 'platform' | 'arch'>
+
+declare global {
+  interface Window {
+    __NEW_WORLD_TAURI__?: Host
+  }
+}
+
+export async function call<T>(method: string, ...args: unknown[]): Promise<T> {
+  try {
+    return await invoke<T>('desktop_call', { method, args })
+  } catch (cause) {
+    throw cause instanceof Error ? cause : new Error(String(cause))
+  }
+}
+
+export function send(method: string, ...args: unknown[]) {
+  void call(method, ...args).catch((error) => console.error(method, error))
+}
+
+const subscriptions = new Set<Promise<unknown>>()
+
+export function on<T>(event: string, listener: (payload: T) => void) {
+  let active = true
+  const registration = listen<T>(`new-world:${event}`, ({ payload }) => {
+    if (active) listener(payload)
+  })
+  subscriptions.add(registration)
+  void registration.catch(console.error).finally(() => subscriptions.delete(registration))
+  return () => {
+    active = false
+    void registration.then((stop) => stop(), () => {})
+  }
+}
+
+export function installDesktopAdapter() {
+  const host = window.__NEW_WORLD_TAURI__
+  if (window.newWorldDesktop || !host || !isTauri()) return
+
+  const unavailable = async () => ({
+    ok: false as const,
+    message: document.documentElement.lang === 'zh-CN'
+      ? 'Tauri 测试版没有可用的签名更新。'
+      : 'Signed updates are unavailable for this Tauri build.',
+  })
+
+  window.newWorldDesktop = {
+    ...host,
+    async reportReady() {
+      await Promise.allSettled(subscriptions)
+      send('reportReady')
+    },
+    onSettingsRequested: (listener) => on('open-settings', listener),
+    getLanguage: () => call('getLanguage'),
+    setLanguage: (locale) => call('setLanguage', locale),
+    reloadForLanguage: () => call('reloadForLanguage'),
+    downloadUpdate: unavailable,
+    installUpdate: unavailable,
+    onUpdateProgress: (listener) => on('update-progress', listener),
+    savePdf: async () => {
+      // Keep the prepared print DOM until the system's print panel is dismissed.
+      const finished = new Promise<void>((resolve) => window.addEventListener('afterprint', () => resolve(), { once: true }))
+      window.print()
+      await finished
+    },
+    getStorageLocation: () => call('getStorageLocation'),
+    setStorageLocation: () => call('setStorageLocation'),
+    resetStorageLocation: () => call('resetStorageLocation'),
+    getCloseBehavior: () => call('getCloseBehavior'),
+    setCloseBehavior: (mode) => call('setCloseBehavior', mode),
+    setWindowTheme: (theme) => call('setWindowTheme', theme),
+    minimizeWindow: () => send('minimizeWindow'),
+    toggleMaximizeWindow: () => send('toggleMaximizeWindow'),
+    closeWindow: () => send('closeWindow'),
+    isMaximized: () => call('isMaximized'),
+    onMaximizeChange: (listener) => on('window-maximized', listener),
+    exitFullScreen: () => send('exitFullScreen'),
+    isFullScreen: () => call('isFullScreen'),
+    onFullScreenChange: (listener) => on('window-fullscreen', listener),
+    onCloseRequested: (save) => on('save-before-close', async () => {
+      const saved = await Promise.resolve().then(save).catch(() => false)
+      send('closeResult', saved === true)
+    }),
+    aiProvider: {
+      call: <M extends keyof ProviderMethods>() => call('aiProviderUnavailable') as ReturnType<ProviderMethods[M]>,
+      start: async () => false,
+      next: async () => null,
+      cancel() {},
+      release() {},
+    },
+  }
+
+  document.addEventListener('mousedown', (event) => {
+    if (event.button !== 0 || !(event.target instanceof Element)) return
+    if (!event.target.closest('.site-header, .capture-panel')
+      || event.target.closest('a, button, textarea, input, select, label, [contenteditable]')) return
+    if (event.detail === 2 && location.hash !== '#/capture') send('toggleMaximizeWindow')
+    else if (event.detail === 1) send('startDragging')
+  })
+}

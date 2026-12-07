@@ -1,0 +1,257 @@
+use crate::{error, load_json, write_json, Paths};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::utils::config::Color;
+use tauri::webview::NewWindowResponse;
+use tauri::{
+    AppHandle, Emitter, Manager, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window,
+    WindowEvent,
+};
+use tauri_plugin_opener::OpenerExt;
+
+pub struct Shell {
+    settings: PathBuf,
+    appearance: PathBuf,
+    closing: AtomicBool,
+    ready: AtomicBool,
+}
+
+impl Shell {
+    pub fn new(app_data: &Path) -> Self {
+        Self {
+            settings: app_data.join("NewWorld-settings.json"),
+            appearance: app_data.join("NewWorld-appearance.json"),
+            closing: AtomicBool::new(false),
+            ready: AtomicBool::new(false),
+        }
+    }
+
+    fn behavior(&self) -> &'static str {
+        if load_json(&self.settings)["closeBehavior"] == "background" {
+            "background"
+        } else {
+            "quit"
+        }
+    }
+}
+
+fn platform() -> &'static str {
+    match std::env::consts::OS {
+        "windows" => "win32",
+        "macos" => "darwin",
+        platform => platform,
+    }
+}
+
+fn arch() -> &'static str {
+    match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        arch => arch,
+    }
+}
+
+fn theme(value: &Value) -> Option<Theme> {
+    match value.as_str() {
+        Some("dark") => Some(Theme::Dark),
+        Some("white" | "beige" | "soft-paper") => Some(Theme::Light),
+        _ => None,
+    }
+}
+
+fn background(value: &Value, system: Theme) -> Color {
+    match value.as_str() {
+        Some("dark") => Color(19, 18, 16, 255),
+        Some("beige") => Color(235, 223, 197, 255),
+        Some("soft-paper") => Color(238, 233, 226, 255),
+        Some("white") => Color(244, 238, 226, 255),
+        _ if system == Theme::Dark => Color(19, 18, 16, 255),
+        _ => Color(244, 238, 226, 255),
+    }
+}
+
+pub fn builder<'a>(
+    app: &'a AppHandle,
+    label: &str,
+    page: &str,
+) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
+    let paths = app.state::<Paths>();
+    let shell = app.state::<Shell>();
+    let saved = load_json(&shell.appearance);
+    let selected = &saved["theme"];
+    let dev_url = app.config().build.dev_url.clone();
+    let opener = app.clone();
+    let info = json!({ "platform": platform(), "arch": arch() });
+    WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
+        .title("New World")
+        .disable_drag_drop_handler()
+        .theme(theme(selected))
+        .background_color(background(selected, Theme::Light))
+        .data_directory(paths.profile.join("tauri-webview"))
+        .initialization_script(format!(
+            "Object.defineProperty(window, '__NEW_WORLD_TAURI__', {{ value: {info} }});"
+        ))
+        .on_navigation(move |url| {
+            let package = matches!(
+                (url.scheme(), url.host_str()),
+                ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost"))
+            );
+            let development = cfg!(debug_assertions)
+                && !cfg!(feature = "custom-protocol")
+                && dev_url
+                    .as_ref()
+                    .is_some_and(|dev| url.origin() == dev.origin());
+            (package || development) && matches!(url.path(), "/" | "/index.html")
+        })
+        .on_new_window(move |url, _| {
+            let github = url.scheme() == "https"
+                && url.host_str() == Some("github.com")
+                && (url
+                    .path()
+                    .starts_with("/littleboylinlin/New_World/releases/tag/")
+                    || url.path() == "/littleboylinlin/New_World/issues/new");
+            let mail = url.scheme() == "mailto" && url.path() == "feedback@writenewworld.com";
+            if github || mail {
+                let _ = opener.opener().open_url(url.as_str(), None::<&str>);
+            }
+            NewWindowResponse::Deny
+        })
+}
+
+pub fn open_main(app: &AppHandle, visible: bool) -> tauri::Result<WebviewWindow> {
+    let intro = visible && std::env::var("NEW_WORLD_DISABLE_INTRO").as_deref() != Ok("1");
+    let page = if intro {
+        "index.html?intro"
+    } else {
+        "index.html"
+    };
+    let window = builder(app, "main", page)
+        .visible(visible)
+        .inner_size(1220.0, 850.0)
+        .min_inner_size(480.0, 420.0);
+    #[cfg(target_os = "macos")]
+    let window = window
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true)
+        .traffic_light_position(tauri::Position::Logical(tauri::LogicalPosition::new(
+            14.0, 16.0,
+        )));
+    #[cfg(not(target_os = "macos"))]
+    let window = window.decorations(false);
+    window.build()
+}
+
+pub fn report_ready(window: &WebviewWindow) {
+    if window.label() == "main" {
+        window.state::<Shell>().ready.store(true, Ordering::Release);
+    }
+}
+
+pub fn call(window: &WebviewWindow, method: &str, arg: &Value) -> Result<Value, String> {
+    let shell = window.state::<Shell>();
+    match method {
+        "getCloseBehavior" => return Ok(json!(shell.behavior())),
+        "setCloseBehavior" => {
+            let mode = arg
+                .as_str()
+                .filter(|mode| matches!(*mode, "background" | "quit"))
+                .ok_or("Invalid close behavior")?;
+            write_json(&shell.settings, &json!({ "closeBehavior": mode }))?;
+            return Ok(json!(mode));
+        }
+        "setWindowTheme" => {
+            if !matches!(
+                arg.as_str(),
+                Some("system" | "white" | "dark" | "beige" | "soft-paper")
+            ) {
+                return Err("Invalid theme".into());
+            }
+            write_json(&shell.appearance, &json!({ "theme": arg }))?;
+            window.set_theme(theme(arg)).map_err(error)?;
+            window
+                .set_background_color(Some(background(
+                    arg,
+                    window.theme().unwrap_or(Theme::Light),
+                )))
+                .map_err(error)?;
+        }
+        "startDragging" => window.start_dragging().map_err(error)?,
+        "minimizeWindow" => window.minimize().map_err(error)?,
+        "toggleMaximizeWindow" => {
+            if window.is_maximized().map_err(error)? {
+                window.unmaximize()
+            } else {
+                window.maximize()
+            }
+            .map_err(error)?;
+        }
+        "closeWindow" => window.close().map_err(error)?,
+        "exitFullScreen" => window.set_fullscreen(false).map_err(error)?,
+        "isMaximized" => {
+            return window
+                .is_maximized()
+                .map(|value| json!(value))
+                .map_err(error)
+        }
+        "isFullScreen" => {
+            return window
+                .is_fullscreen()
+                .map(|value| json!(value))
+                .map_err(error)
+        }
+        "closeResult" => {
+            if shell.closing.swap(false, Ordering::AcqRel) && arg == true {
+                window.app_handle().exit(0);
+            }
+        }
+        "reloadForLanguage" => {
+            shell.ready.store(false, Ordering::Release);
+            window.reload().map_err(error)?;
+        }
+        _ => return Err("Invalid window operation".into()),
+    }
+    Ok(Value::Null)
+}
+
+pub fn window_event(window: &Window, event: &WindowEvent) {
+    if window.label() != "main" {
+        return;
+    }
+    let shell = window.state::<Shell>();
+    let Some(view) = window.get_webview_window("main") else {
+        return;
+    };
+    match event {
+        WindowEvent::CloseRequested { api, .. } => {
+            if !shell.ready.load(Ordering::Acquire) {
+                return;
+            }
+            api.prevent_close();
+            if !shell.closing.swap(true, Ordering::AcqRel)
+                && view
+                    .emit_to("main", "new-world:save-before-close", ())
+                    .is_err()
+            {
+                shell.closing.store(false, Ordering::Release);
+            }
+        }
+        WindowEvent::Resized(_) => {
+            let _ = view.emit_to(
+                "main",
+                "new-world:window-maximized",
+                window.is_maximized().unwrap_or(false),
+            );
+            let _ = view.emit_to(
+                "main",
+                "new-world:window-fullscreen",
+                window.is_fullscreen().unwrap_or(false),
+            );
+        }
+        WindowEvent::ThemeChanged(theme) => {
+            let value = load_json(&shell.appearance);
+            let _ = view.set_background_color(Some(background(&value["theme"], *theme)));
+        }
+        _ => {}
+    }
+}

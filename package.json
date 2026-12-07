@@ -22,9 +22,12 @@
     "test:web-pane": "playwright test --config desktop/playwright-web.config.mjs",
     "predev": "node scripts/build-language-packs.mjs",
     "build:macos": "npm run build && node desktop/build-macos.mjs",
-    "test:macos": "playwright test --config desktop/playwright-macos.config.mjs"
+    "test:macos": "playwright test --config desktop/playwright-macos.config.mjs",
+    "desktop:tauri": "tauri dev",
+    "build:tauri": "tauri build"
   },
   "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
     "@tiptap/core": "^3.33.0",
     "@tiptap/extension-image": "^3.33.0",
     "@tiptap/extension-table": "^3.33.0",
@@ -40,6 +43,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.65.0",
+    "@tauri-apps/cli": "^2.13.0",
     "@types/markdown-it": "^14.2.0",
     "@types/turndown": "^5.0.6",
     "electron": "45.2.3",
