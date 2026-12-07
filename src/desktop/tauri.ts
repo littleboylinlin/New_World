@@ -59,6 +59,7 @@ export function installDesktopAdapter() {
   window.newWorldDesktop = {
     platform: host.platform,
     arch: host.arch,
+    canInstallUpdates: false,
     async reportReady() {
       await Promise.resolve()
       await Promise.allSettled(subscriptions)

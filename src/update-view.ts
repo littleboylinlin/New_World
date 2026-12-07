@@ -12,7 +12,7 @@ export function mountUpdateView(
   const desktop = window.newWorldDesktop
   const macos = desktop?.platform === 'darwin'
   const macArch = desktop?.arch === 'arm64' ? 'Apple Silicon' : 'Intel'
-  const platformLabel = macos ? `macOS ${macArch}` : 'Windows x64'
+  const platformLabel = macos ? `macOS ${macArch}` : desktop?.platform === 'linux' ? 'Linux' : 'Windows x64'
   const settings = document.querySelector<HTMLElement>('#settings')!
   const banner = document.querySelector<HTMLElement>('#update-banner')!
   document.querySelector('#app-version')!.textContent = runningVersion
@@ -31,6 +31,7 @@ export function mountUpdateView(
   releaseLink.target = '_blank'
   releaseLink.rel = 'noopener noreferrer'
   const update = button(desktop ? t('update.updateAndRestart') : t('update.reloadThisPage'), desktop ? 'button button-primary' : 'button button-quiet')
+  update.hidden = desktop?.canInstallUpdates === false
   const releaseActions = element('div', 'update-actions')
   releaseActions.append(releaseLink, update)
   const updateError = element('p', 'field-error')

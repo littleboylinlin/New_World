@@ -75,6 +75,7 @@ interface Window {
   newWorldDesktop?: {
     platform: string
     arch: string
+    canInstallUpdates?: boolean
     reportReady: () => void
     onSettingsRequested: (listener: () => void) => void
     getLanguage: () => Promise<import('../shared/language-packs.mjs').LanguagePack>
