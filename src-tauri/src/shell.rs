@@ -136,6 +136,17 @@ pub fn builder<'a>(
         Some(profile) => builder.profile_identifier(profile),
         None => builder,
     };
+    #[cfg(all(windows, debug_assertions, feature = "native-smoke"))]
+    let builder = if std::env::var_os("NEW_WORLD_TAURI_TEST_APP_DATA").is_some() {
+        match std::env::var("NEW_WORLD_TAURI_CDP_PORT").ok().and_then(|port| port.parse::<u16>().ok()) {
+            Some(port) if port > 1024 => builder.additional_browser_args(&format!(
+                "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-address=127.0.0.1 --remote-debugging-port={port}"
+            )),
+            _ => builder,
+        }
+    } else {
+        builder
+    };
     builder
 }
 

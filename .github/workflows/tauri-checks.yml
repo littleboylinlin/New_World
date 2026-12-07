@@ -27,6 +27,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          cache-on-failure: true
       - run: npm ci
       - name: Build NSIS installer
         run: npm run build:tauri -- --debug --bundles nsis --features native-smoke
@@ -39,6 +40,9 @@ jobs:
           $process = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$target" -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "NSIS returned $($process.ExitCode)" }
           $env:NEW_WORLD_TAURI_BINARY = (Resolve-Path (Join-Path $target 'new-world.exe')).Path
+          Get-Process -Name 'new-world' -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -eq $env:NEW_WORLD_TAURI_BINARY } |
+            Stop-Process -ErrorAction Stop
           "NSIS: $($installer.Length) bytes" >> $env:GITHUB_STEP_SUMMARY
           npm run test:tauri
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -73,6 +77,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          cache-on-failure: true
       - run: npm ci
       - name: Build DMG
         run: npm run build:tauri -- --debug --bundles dmg --features native-smoke

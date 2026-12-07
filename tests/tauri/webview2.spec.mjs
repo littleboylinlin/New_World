@@ -21,15 +21,18 @@ async function start(profile) {
       NEW_WORLD_TAURI_TEST_APP_DATA: profile,
       NEW_WORLD_DISABLE_INTRO: '1',
       NEW_WORLD_TAURI_PDF_SMOKE: '1',
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
+      NEW_WORLD_TAURI_CDP_PORT: String(port),
     },
     stdio: ['ignore', 'inherit', 'inherit'],
   })
   const exited = once(child, 'exit').catch(() => {})
   try {
-    await expect.poll(async () => {
-      try { return (await fetch(endpoint + '/json/version')).ok } catch { return false }
-    }, { timeout: 20_000 }).toBe(true)
+    await Promise.race([
+      exited.then(([code]) => { throw new Error(`Tauri exited with code ${code} before WebView2 opened CDP`) }),
+      expect.poll(async () => {
+        try { return (await fetch(endpoint + '/json/version', { signal: AbortSignal.timeout(1000) })).ok } catch { return false }
+      }, { timeout: 30_000, message: 'The installed WebView2 should expose its loopback CDP endpoint' }).toBe(true),
+    ])
     const browser = await chromium.connectOverCDP(endpoint)
     const context = browser.contexts()[0]
     // The hidden provider host uses the same origin as the main window.
