@@ -50,6 +50,12 @@ export function installDesktopAdapter() {
       : 'Signed updates are unavailable for this Tauri build.',
   })
 
+  async function moveStorage(method: string) {
+    const result = await call<StorageResult | null>(method)
+    if (result?.restart) window.setTimeout(() => send('restartForStorage'), 200)
+    return result
+  }
+
   window.newWorldDesktop = {
     platform: host.platform,
     arch: host.arch,
@@ -105,8 +111,8 @@ export function installDesktopAdapter() {
     openBackup: async () => readFile(await call('openBackup')),
     showBackupFolder: () => call('showBackupFolder'),
     getStorageLocation: () => call('getStorageLocation'),
-    setStorageLocation: () => call('setStorageLocation'),
-    resetStorageLocation: () => call('resetStorageLocation'),
+    setStorageLocation: () => moveStorage('setStorageLocation'),
+    resetStorageLocation: () => moveStorage('resetStorageLocation'),
     getLoginItem: () => call('getLoginItem'),
     setLoginItem: (enabled) => call('setLoginItem', enabled),
     getCaptureState: () => call('getCaptureState'),

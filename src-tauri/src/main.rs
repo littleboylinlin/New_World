@@ -4,6 +4,7 @@ mod backup;
 mod capture;
 mod files;
 mod language;
+mod location;
 mod profile;
 mod project;
 mod provider;
@@ -71,6 +72,13 @@ async fn desktop_call(
     let story = window.label().starts_with("story-")
         && secondary::active(window.app_handle(), window.label());
     match method.as_str() {
+        "setStorageLocation" | "resetStorageLocation" if main => {
+            location::schedule(&window, method == "resetStorageLocation")
+        }
+        "restartForStorage" if main => {
+            window.app_handle().request_restart();
+            Ok(Value::Null)
+        }
         "providerCall" | "providerStart" | "providerNext" | "providerCancel"
         | "providerRelease"
             if main || story =>

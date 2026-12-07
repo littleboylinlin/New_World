@@ -98,7 +98,7 @@ pub fn builder<'a>(
         .disable_drag_drop_handler()
         .theme(theme(selected))
         .background_color(background(selected, Theme::Light))
-        .data_directory(paths.profile.join("tauri-webview"))
+        .data_directory(paths.native.join(crate::location::WEB_DATA))
         .initialization_script(format!(
             "Object.defineProperty(window, '__NEW_WORLD_TAURI__', {{ value: {info} }});"
         ))

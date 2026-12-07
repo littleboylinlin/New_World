@@ -1,4 +1,8 @@
-use crate::{error, load_json, write_json};
+use crate::{
+    error, load_json,
+    location::{self, Selection, MARKER},
+    write_json,
+};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::fs::{self, File};
@@ -8,12 +12,14 @@ use std::sync::Mutex;
 
 const CHUNK: u64 = 256 * 1024;
 const STAGING: &str = "NewWorld-tauri-import";
-const MARKER: &str = "NewWorld-tauri-profile.json";
 
 pub struct Paths {
     pub app_data: PathBuf,
     pub profile: PathBuf,
     pub default_profile: PathBuf,
+    pub selection: Selection,
+    pub native: PathBuf,
+    location_problem: Option<String>,
     pending_in_electron: bool,
     migration: Mutex<()>,
     _lock: File,
@@ -29,14 +35,14 @@ impl Paths {
         let default_profile = app_data.join("NewWorld");
         let config_path = app_data.join("NewWorld-location.json");
         let config = load_json(&config_path);
-        let profile = config["current"]
+        let legacy_profile = config["current"]
             .as_str()
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
             .unwrap_or_else(|| default_profile.clone());
         let pending_in_electron =
             !config["pending"].is_null() || (config.is_null() && config_path.exists());
-        fs::create_dir_all(&profile)?;
+        fs::create_dir_all(&app_data)?;
         let lock = File::options()
             .read(true)
             .write(true)
@@ -44,10 +50,24 @@ impl Paths {
             .truncate(false)
             .open(app_data.join("NewWorld-tauri.lock"))?;
         fs2::FileExt::try_lock_exclusive(&lock)?;
+        let (selection, location_problem) =
+            location::load(&app_data, legacy_profile, &default_profile)
+                .map_err(std::io::Error::other)?;
+        let profile = selection.root.clone();
+        let native = selection.native();
+        if native != profile && load_json(&native.join(MARKER))["status"] != "ready" {
+            return Err(std::io::Error::other(
+                "The moved Tauri profile could not be opened",
+            ));
+        }
+        fs::create_dir_all(&native)?;
         Ok(Self {
             app_data,
             profile,
             default_profile,
+            native,
+            selection,
+            location_problem,
             pending_in_electron,
             migration: Mutex::new(()),
             _lock: lock,
@@ -58,18 +78,20 @@ impl Paths {
         json!({
             "path": self.profile,
             "defaultPath": self.default_profile,
-            "custom": self.profile != self.default_profile
+            "custom": self.profile != self.default_profile,
+            "canMove": !cfg!(target_os = "macos"),
+            "problem": self.location_problem,
         })
     }
 
     pub fn ready(&self) -> bool {
-        !self.pending_in_electron && load_json(&self.profile.join(MARKER))["status"] == "ready"
+        !self.pending_in_electron && load_json(&self.native.join(MARKER))["status"] == "ready"
     }
 
     pub fn migration_call(&self, method: &str, args: &[Value]) -> Result<Value, String> {
         let _guard = self.migration.lock().unwrap();
-        let staging = self.profile.join(STAGING);
-        let marker = self.profile.join(MARKER);
+        let staging = self.native.join(STAGING);
+        let marker = self.native.join(MARKER);
         let state = load_json(&marker);
         if self.pending_in_electron {
             return Err("pending-location".into());

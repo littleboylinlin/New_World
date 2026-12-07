@@ -41,7 +41,7 @@ export function mountStorageView(
       state.textContent = ''
       return
     }
-    change.hidden = reset.hidden = false
+    change.hidden = reset.hidden = current?.canMove === false
     change.disabled = busy || refreshing || !current
     reset.disabled = busy || refreshing || !current?.custom
     if (!current) {
@@ -66,6 +66,10 @@ export function mountStorageView(
     paint()
     try {
       current = await desktop.getStorageLocation()
+      if (current.problem) {
+        error.textContent = t(current.problem)
+        error.hidden = false
+      }
       paint()
     } catch {
       error.textContent = t('storage.theStorageLocationCouldNotBeReadReopen')

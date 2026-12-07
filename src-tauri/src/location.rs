@@ -1,0 +1,242 @@
+use crate::{error, language::Languages, load_json, write_json, Paths};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+use tauri::{Manager, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
+use uuid::Uuid;
+
+pub const MARKER: &str = "NewWorld-tauri-profile.json";
+pub const WEB_DATA: &str = "tauri-webview";
+const MOVE_FAILED: &str = "storageLocation.theLibraryCouldNotBeMovedItsOriginal";
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Selection {
+    pub root: PathBuf,
+    // An existing Electron folder may already contain a library. Publish a new Tauri copy below
+    // it and switch the pointer only after the copy is complete.
+    snapshot: Option<Uuid>,
+}
+
+impl Selection {
+    pub fn native(&self) -> PathBuf {
+        match self.snapshot {
+            Some(id) => self.root.join(format!("tauri-profile-{id}")),
+            None => self.root.clone(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Locations {
+    current: Selection,
+    pending: Option<Selection>,
+    problem: Option<String>,
+}
+
+fn file(app_data: &Path) -> PathBuf {
+    app_data.join("NewWorld-tauri-location.json")
+}
+
+fn valid_target(
+    target: &Path,
+    current: &Path,
+    app_data: &Path,
+    default: &Path,
+) -> Result<(), &'static str> {
+    if !target.is_absolute()
+        || target.parent().is_none()
+        || target.as_os_str().to_string_lossy().encode_utf16().count() > 240
+    {
+        return Err("storageLocation.chooseAValidFolder");
+    }
+    let physical = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let target_path = physical(target);
+    let current = physical(current);
+    if target_path == current {
+        return Err("storageLocation.theLibraryIsAlreadyStoredHere");
+    }
+    if target_path.starts_with(&current) || current.starts_with(&target_path) {
+        return Err("storageLocation.theNewLocationCannotBeInsideTheCurrent");
+    }
+    if target_path == physical(app_data) {
+        return Err("storageLocation.chooseASeparateFolderNotTheRootUser");
+    }
+    if std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+        .is_some_and(|program| target_path.starts_with(physical(&program)))
+    {
+        return Err("storageLocation.theLibraryCannotBeStoredInTheNew");
+    }
+    if target.exists() {
+        if !target.is_dir() {
+            return Err("storageLocation.thisLocationIsNotAFolder");
+        }
+        let entries = fs::read_dir(target).map_err(|_| "storageLocation.chooseAValidFolder")?;
+        let mut empty = true;
+        let mut previous =
+            target == default || target.join("IndexedDB").is_dir() || target.join(MARKER).is_file();
+        for entry in entries.flatten() {
+            empty = false;
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .strip_prefix("tauri-profile-")
+                .is_some_and(|id| Uuid::parse_str(id).is_ok())
+                && load_json(&entry.path().join(MARKER))["status"] == "ready"
+            {
+                previous = true;
+                break;
+            }
+        }
+        if !empty && !previous {
+            return Err("storageLocation.chooseAnEmptyFolderOrAPreviouslyUsed");
+        }
+    }
+    Ok(())
+}
+
+fn copy_tree(source: &Path, target: &Path) -> std::io::Result<()> {
+    fs::create_dir(target)?;
+    for child in fs::read_dir(source)? {
+        let child = child?;
+        let kind = child.file_type()?;
+        let destination = target.join(child.file_name());
+        if kind.is_dir() {
+            copy_tree(&child.path(), &destination)?;
+        } else if kind.is_file() {
+            fs::copy(child.path(), destination)?;
+        } else if !matches!(
+            child.file_name().to_str(),
+            Some("SingletonCookie" | "SingletonLock" | "SingletonSocket")
+        ) {
+            return Err(std::io::Error::other(
+                "Storage contains an unsupported filesystem entry",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn copy_profile(current: &Selection, next: &Selection) -> Result<(), String> {
+    let source = current.native();
+    let destination = next.native();
+    if next.snapshot.is_none() || load_json(&source.join(MARKER))["status"] != "ready" {
+        return Err("Invalid profile move".into());
+    }
+    if load_json(&destination.join(MARKER))["status"] == "ready" {
+        return Ok(());
+    }
+    fs::create_dir_all(&next.root).map_err(error)?;
+    let stage = tempfile::Builder::new()
+        .prefix(".new-world-tauri-move-")
+        .tempdir_in(&next.root)
+        .map_err(error)?;
+    let web_data = source.join(WEB_DATA);
+    if web_data.is_dir() {
+        copy_tree(&web_data, &stage.path().join(WEB_DATA)).map_err(error)?;
+    }
+    let providers = "NewWorld-ai-providers.json";
+    if source.join(providers).is_file() {
+        fs::copy(source.join(providers), stage.path().join(providers)).map_err(error)?;
+    }
+    write_json(&stage.path().join(MARKER), &json!({ "status": "ready" }))?;
+    fs::rename(stage.path(), destination).map_err(error)?;
+    Ok(())
+}
+
+pub fn load(
+    app_data: &Path,
+    legacy_root: PathBuf,
+    default: &Path,
+) -> Result<(Selection, Option<String>), String> {
+    let file = file(app_data);
+    let mut locations: Locations = match fs::read(&file) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(error)?,
+        Err(problem) if problem.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((
+                Selection {
+                    root: legacy_root,
+                    snapshot: None,
+                },
+                None,
+            ));
+        }
+        Err(problem) => return Err(error(problem)),
+    };
+    if !locations.current.root.is_absolute() {
+        return Err("Invalid Tauri storage location".into());
+    }
+    if let Some(next) = locations.pending.take() {
+        let result = valid_target(&next.root, &locations.current.root, app_data, default)
+            .map_err(str::to_owned)
+            .and_then(|_| copy_profile(&locations.current, &next));
+        match result {
+            Ok(()) => {
+                locations.current = next;
+                locations.problem = None;
+            }
+            Err(problem) => {
+                eprintln!("Could not change storage location: {problem}");
+                locations.problem = Some(MOVE_FAILED.into());
+            }
+        }
+        write_json(&file, &serde_json::to_value(&locations).map_err(error)?)?;
+    }
+    Ok((locations.current, locations.problem))
+}
+
+pub fn schedule(window: &WebviewWindow, reset: bool) -> Result<Value, String> {
+    if cfg!(target_os = "macos") {
+        return Err("WKWebView manages the physical library location".into());
+    }
+    let paths = window.state::<Paths>();
+    let language = window.state::<Languages>();
+    let selected = if reset {
+        if paths.profile == paths.default_profile {
+            return Ok(Value::Null);
+        }
+        paths.default_profile.clone()
+    } else {
+        let Some(picked) = window
+            .dialog()
+            .file()
+            .set_parent(window)
+            .set_title(language.message("storage.changeLocation"))
+            .set_directory(&paths.profile)
+            .blocking_pick_folder()
+        else {
+            return Ok(Value::Null);
+        };
+        picked
+            .into_path()
+            .map_err(error)?
+            .canonicalize()
+            .map_err(error)?
+    };
+    valid_target(
+        &selected,
+        &paths.profile,
+        &paths.app_data,
+        &paths.default_profile,
+    )
+    .map_err(|key| language.message(key))?;
+    let pending = Selection {
+        root: selected.clone(),
+        snapshot: Some(Uuid::new_v4()),
+    };
+    let value = Locations {
+        current: paths.selection.clone(),
+        pending: Some(pending),
+        problem: None,
+    };
+    write_json(
+        &file(&paths.app_data),
+        &serde_json::to_value(value).map_err(error)?,
+    )?;
+    Ok(json!({ "path": selected, "custom": selected != paths.default_profile, "restart": true }))
+}

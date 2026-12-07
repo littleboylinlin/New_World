@@ -174,7 +174,7 @@ pub fn storage(window: &WebviewWindow, method: &str, arg: &Value) -> Result<Valu
     let _guard = provider.state_file.lock().unwrap();
     let path = window
         .state::<Paths>()
-        .profile
+        .native
         .join("NewWorld-ai-providers.json");
     let load = || match File::open(&path) {
         Ok(file) => serde_json::from_reader(file).map_err(error),

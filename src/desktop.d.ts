@@ -1,6 +1,8 @@
 interface StorageState {
   path: string
   defaultPath: string
+  canMove?: boolean
+  problem?: string | null
   custom: boolean
 }
 
