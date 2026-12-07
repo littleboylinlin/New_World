@@ -15,6 +15,7 @@ pub struct Shell {
     settings: PathBuf,
     appearance: PathBuf,
     closing: AtomicBool,
+    force_quit: AtomicBool,
     commands: Mutex<Commands>,
 }
 
@@ -22,6 +23,7 @@ pub struct Shell {
 struct Commands {
     ready: bool,
     queued: Vec<Value>,
+    settings: bool,
 }
 
 impl Shell {
@@ -30,6 +32,7 @@ impl Shell {
             settings: app_data.join("NewWorld-settings.json"),
             appearance: app_data.join("NewWorld-appearance.json"),
             closing: AtomicBool::new(false),
+            force_quit: AtomicBool::new(false),
             commands: Mutex::new(Commands::default()),
         }
     }
@@ -135,6 +138,7 @@ pub fn open_main(app: &AppHandle, visible: bool) -> tauri::Result<WebviewWindow>
     };
     let window = builder(app, "main", page)
         .visible(visible)
+        .skip_taskbar(!visible)
         .inner_size(1220.0, 850.0)
         .min_inner_size(480.0, 420.0);
     #[cfg(target_os = "macos")]
@@ -147,6 +151,28 @@ pub fn open_main(app: &AppHandle, visible: bool) -> tauri::Result<WebviewWindow>
     #[cfg(not(target_os = "macos"))]
     let window = window.decorations(false);
     window.build()
+}
+
+pub fn quit(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        app.state::<Shell>()
+            .force_quit
+            .store(true, Ordering::Release);
+        let _ = window.close();
+    } else {
+        app.exit(0);
+    }
+}
+
+pub fn settings(app: &AppHandle) {
+    show(app);
+    let shell = app.state::<Shell>();
+    let mut commands = shell.commands.lock().unwrap();
+    if commands.ready {
+        let _ = app.emit_to("main", "new-world:open-settings", ());
+    } else {
+        commands.settings = true;
+    }
 }
 
 pub fn show(app: &AppHandle) {
@@ -181,6 +207,9 @@ pub fn report_ready(window: &WebviewWindow) {
         let _ = window.emit_to("main", "new-world:command", command);
     }
     commands.ready = true;
+    if std::mem::take(&mut commands.settings) {
+        let _ = window.emit_to("main", "new-world:open-settings", ());
+    }
 }
 
 pub fn call(window: &WebviewWindow, method: &str, arg: &Value) -> Result<Value, String> {
@@ -236,8 +265,11 @@ pub fn call(window: &WebviewWindow, method: &str, arg: &Value) -> Result<Value, 
                 .map_err(error)
         }
         "closeResult" => {
-            if shell.closing.swap(false, Ordering::AcqRel) && arg == true {
-                window.app_handle().exit(0);
+            if shell.closing.swap(false, Ordering::AcqRel) {
+                shell.force_quit.store(false, Ordering::Release);
+                if arg == true {
+                    window.app_handle().exit(0);
+                }
             }
         }
         "reloadForLanguage" => {
@@ -268,6 +300,13 @@ pub fn window_event(window: &Window, event: &WindowEvent) {
                 return;
             }
             api.prevent_close();
+            if !shell.force_quit.load(Ordering::Acquire)
+                && shell.behavior() == "background"
+                && crate::capture::tray_exists(window.app_handle())
+            {
+                let _ = window.hide();
+                return;
+            }
             if !shell.closing.swap(true, Ordering::AcqRel)
                 && view
                     .emit_to("main", "new-world:save-before-close", ())

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod backup;
+mod capture;
 mod files;
 mod language;
 mod profile;
@@ -9,10 +10,11 @@ mod shell;
 mod vault;
 
 use profile::Paths;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::fs;
 use std::path::Path;
 use tauri::{Manager, WebviewWindow};
+use tauri_plugin_autostart::ManagerExt;
 
 fn load_json(path: &Path) -> Value {
     fs::read(path)
@@ -66,6 +68,32 @@ async fn desktop_call(
     }
     let story = window.label().starts_with("story-");
     match method.as_str() {
+        "getCaptureState" | "setCaptureShortcut" | "setRecentWorks" if main => {
+            capture::call(&window, &method, arg)
+        }
+        "hideCapture" | "startDragging" if window.label() == "capture" => {
+            if method == "startDragging" {
+                shell::call(&window, &method, arg)
+            } else {
+                capture::call(&window, &method, arg)
+            }
+        }
+        "getLoginItem" | "setLoginItem" if main => {
+            let login = window.autolaunch();
+            if method == "setLoginItem" {
+                if arg.as_bool().ok_or("Invalid login item")? {
+                    login.enable()
+                } else {
+                    login.disable()
+                }
+                .map_err(error)?;
+            }
+            Ok(json!(if login.is_enabled().map_err(error)? {
+                "on"
+            } else {
+                "off"
+            }))
+        }
         "getBackupState"
         | "setBackupFrequency"
         | "planBackupRetention"
@@ -92,6 +120,9 @@ async fn desktop_call(
         "getStorageLocation" if main => Ok(window.state::<Paths>().storage()),
         "reportReady" => {
             shell::report_ready(&window);
+            if main {
+                capture::after_ready(window.app_handle());
+            }
             Ok(Value::Null)
         }
         "getCloseBehavior"
@@ -116,12 +147,28 @@ async fn desktop_call(
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            if args.iter().any(|arg| arg == "--background-login") {
+                return;
+            }
             project::queue(
                 app,
                 project::paths(args.iter().skip(1).map(String::as_str), Path::new(&cwd)),
             );
-            shell::show(app);
+            if args.iter().any(|arg| arg == "--quick-note") {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = capture::open(&app);
+                });
+            } else {
+                shell::show(app);
+            }
         }))
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .args(["--background-login"])
+                .build(),
+        )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![desktop_call])
@@ -133,8 +180,21 @@ fn main() {
             app.manage(files::Transfers::default());
             app.manage(backup::Backups::default());
             app.manage(project::Projects::default());
+            app.manage(capture::Capture::new(app.handle(), &paths.app_data));
             app.manage(paths);
-            shell::open_main(app.handle(), true)?;
+            if let Err(problem) = capture::setup_tray(app.handle()) {
+                eprintln!("Tray unavailable: {problem}");
+            }
+            let background = capture::tray_exists(app.handle())
+                && app.state::<Paths>().ready()
+                && std::env::args().any(|arg| arg == "--background-login");
+            shell::open_main(app.handle(), !background)?;
+            if std::env::args().any(|arg| arg == "--quick-note") {
+                let app = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = capture::open(&app);
+                });
+            }
             project::queue(
                 app.handle(),
                 project::paths(
@@ -148,7 +208,11 @@ fn main() {
             );
             Ok(())
         })
-        .on_window_event(shell::window_event)
+        .on_menu_event(capture::menu_event)
+        .on_window_event(|window, event| {
+            shell::window_event(window, event);
+            capture::window_event(window, event);
+        })
         .build(tauri::generate_context!())
         .expect("could not launch New World");
     app.run(|_app, _event| {
