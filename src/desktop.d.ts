@@ -62,6 +62,8 @@ interface SpellingResult {
   insecure?: boolean
 }
 
+type DesktopUpdateOffer = { tag: string; notes: string; url: string }
+
 type DesktopUpdateResult = { ok: true; canceled?: boolean } | { ok: false; message: string }
 
 interface DesktopUpdateProgress {
@@ -76,6 +78,9 @@ interface Window {
     platform: string
     arch: string
     canInstallUpdates?: boolean
+    getTauriTransition?: () => Promise<DesktopUpdateOffer | null>
+    openTauriTransition?: (tag: string) => Promise<boolean>
+    checkSignedUpdate?: () => Promise<DesktopUpdateOffer | null>
     reportReady: () => void
     onSettingsRequested: (listener: () => void) => void
     getLanguage: () => Promise<import('../shared/language-packs.mjs').LanguagePack>

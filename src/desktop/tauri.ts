@@ -4,7 +4,7 @@ import { listen } from '@tauri-apps/api/event'
 import { readFile, writeFile } from './file-transfer'
 
 type Desktop = NonNullable<Window['newWorldDesktop']>
-type Host = Pick<Desktop, 'platform' | 'arch'> & { label: string }
+type Host = Pick<Desktop, 'platform' | 'arch'> & { label: string; version: string; signedUpdates: boolean }
 
 declare global {
   interface Window {
@@ -43,12 +43,19 @@ export function installDesktopAdapter() {
   const host = window.__NEW_WORLD_TAURI__
   if (window.newWorldDesktop || !host || !isTauri()) return
 
-  const unavailable = async () => ({
-    ok: false as const,
-    message: document.documentElement.lang === 'zh-CN'
-      ? 'Tauri 测试版没有可用的签名更新。'
-      : 'Signed updates are unavailable for this Tauri build.',
-  })
+  async function update(method: string, tag: string) {
+    try {
+      return await call<Awaited<ReturnType<Desktop['downloadUpdate']>>>(method, tag)
+    } catch (error) {
+      console.error(method, error)
+      return {
+        ok: false as const,
+        message: document.documentElement.lang === 'zh-CN'
+          ? '无法验证或安装签名更新，请重试。'
+          : 'The signed update could not be verified or installed. Try again.',
+      }
+    }
+  }
 
   async function moveStorage(method: string) {
     const result = await call<StorageResult | null>(method)
@@ -59,7 +66,8 @@ export function installDesktopAdapter() {
   window.newWorldDesktop = {
     platform: host.platform,
     arch: host.arch,
-    canInstallUpdates: false,
+    canInstallUpdates: host.signedUpdates,
+    checkSignedUpdate: host.signedUpdates ? () => call('checkSignedUpdate') : undefined,
     async reportReady() {
       await Promise.resolve()
       await Promise.allSettled(subscriptions)
@@ -69,8 +77,8 @@ export function installDesktopAdapter() {
     getLanguage: () => call('getLanguage'),
     setLanguage: (locale) => call('setLanguage', locale),
     reloadForLanguage: () => call('reloadForLanguage'),
-    downloadUpdate: unavailable,
-    installUpdate: unavailable,
+    downloadUpdate: (tag) => update('downloadSignedUpdate', tag),
+    installUpdate: (tag) => update('installSignedUpdate', tag),
     onUpdateProgress: (listener) => on('update-progress', listener),
     savePdf: async () => {
       // Keep the prepared print DOM until the system's print panel is dismissed.

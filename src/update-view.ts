@@ -18,6 +18,10 @@ export function mountUpdateView(
   document.querySelector('#app-version')!.textContent = runningVersion
 
   const currentVersion = element('p', 'update-version', t('update.runningVersion', [runningVersion, desktop ? ` · ${platformLabel}` : '']))
+  if (window.__NEW_WORLD_TAURI__ && !desktop?.checkSignedUpdate) {
+    content.append(currentVersion)
+    return
+  }
   const state = element('p', 'update-state')
   state.setAttribute('role', 'status')
   const check = button(t('update.checkForUpdates'), 'button button-primary')
@@ -62,20 +66,27 @@ export function mountUpdateView(
   let offeredTag: string | undefined
   let installerTag: string | undefined
   let ignoredTag: string | undefined
+  let transition = false
 
   function present(result: UpdateResult) {
     state.classList.toggle('update-state-error', result.kind === 'failed')
     release.hidden = result.kind !== 'available'
     updateError.hidden = true
     bannerMessage.setAttribute('role', 'status')
+    transition = result.kind === 'available' && result.transition === true
+    releaseLink.hidden = transition
+    update.hidden = !transition && desktop?.canInstallUpdates === false
+    if (desktop) update.textContent = t(transition ? 'update.exportAndOpenTauri' : 'update.updateAndRestart')
     offeredTag = result.kind === 'available' ? result.tag : undefined
-    installerTag = result.kind === 'available' && (result.windows || result.macos) ? result.tag : undefined
+    installerTag = result.kind === 'available' && (result.windows || result.macos || result.transition) ? result.tag : undefined
     banner.hidden = !offeredTag || offeredTag === ignoredTag
     switch (result.kind) {
       case 'available':
         state.textContent = t('update.newVersionAvailable', [result.tag])
         bannerMessage.textContent = state.textContent
-        notes.textContent = result.notes || t('update.thisReleaseHasNoReleaseNotes')
+        notes.textContent = transition
+          ? [t('update.tauriHandoff'), result.notes].filter(Boolean).join('\n\n')
+          : result.notes || t('update.thisReleaseHasNoReleaseNotes')
         releaseLink.href = result.url
         break
       case 'current': state.textContent = t('update.youAreUsingTheLatestVersion'); break
@@ -135,6 +146,11 @@ export function mountUpdateView(
       }
       if (!desktop) {
         window.location.reload()
+        return
+      }
+      if (transition) {
+        if (!await desktop.openTauriTransition?.(tag!)) throw new Error(t('update.tauriExportFailed'))
+        updateStatus(t('update.tauriExportReady'))
         return
       }
       banner.hidden = false

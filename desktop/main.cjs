@@ -30,6 +30,7 @@ const { createWindowsUpdater, UpdateError } = require('./windows-update.cjs')
 const { createMacUpdater, MacUpdateError } = require('./macos-update.cjs')
 const { createMacInstaller } = require('./macos-install.cjs')
 const { releasePages, windowsReleaseList, mirrorLatest } = require('./windows-release.mjs')
+const { findTauriTransition } = require('./release.mjs')
 const { desktopFeedbackPlatform, feedbackLinks } = require('../shared/feedback.mjs')
 
 const appId = 'com.littleboylinlin.newworld'
@@ -82,6 +83,7 @@ async function serveApp(request) {
 }
 
 let exportMigration
+let tauriTransition
 let desktopUpdater
 let languages
 let macInstaller
@@ -202,6 +204,26 @@ ipcMain.handle('new-world:install-update', (event, tag) => performUpdate(event, 
   await desktopUpdater.install(tag)
   setImmediate(() => app.quit())
 }))
+
+ipcMain.handle('new-world:tauri-transition', async (event) => {
+  if (!trustedMainRenderer(event)) return null
+  const network = session.fromPartition('new-world-tauri-transition')
+  tauriTransition = await findTauriTransition((url, options) => network.fetch(url, options), app.getVersion(), process.platform, process.arch)
+  return tauriTransition ?? null
+})
+
+ipcMain.handle('new-world:open-tauri-transition', async (event, tag) => {
+  if (!trustedMainRenderer(event) || !exportMigration || !tauriTransition || tauriTransition.tag !== tag) return false
+  try {
+    await session.defaultSession.flushStorageData()
+    await exportMigration()
+    await shell.openExternal(tauriTransition.url)
+    return true
+  } catch (error) {
+    console.warn('New World migration handoff:', error.code || error.message)
+    return false
+  }
+})
 
 ipcMain.handle('new-world:save-pdf', async (event, name) => {
   const window = BrowserWindow.fromWebContents(event.sender)

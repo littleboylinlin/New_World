@@ -112,3 +112,39 @@ export async function findInstaller(request, tag, platform, arch) {
     && readInstaller(tag, release.assets, platform, arch)
   return installer ? { ...installer, mirror: mirrorInstallerUrl(tag, installer.name) } : undefined
 }
+
+export const bridgeTag = 'v0.32.1'
+export const firstTauriTag = 'v0.33.0'
+export const tauriTransitionUrl = mirrorBase + 'tauri-transition.json'
+export const tauriUpdateUrl = mirrorBase + 'tauri-update.json'
+
+export function tauriInstallerName(tag, platform, arch) {
+  if (!isStableTag(tag)) return
+  if (platform === 'win32' && arch === 'x64') return `New-World-Tauri-${tag.slice(1)}-windows-x64-setup.exe`
+  if (platform === 'darwin' && ['arm64', 'x64'].includes(arch)) return `New-World-Tauri-${tag.slice(1)}-macos-${arch}.dmg`
+}
+
+export function readTauriTransition(release, platform, arch) {
+  const tag = firstTauriTag
+  if (release?.tag_name !== tag || release.draft !== false || release.prerelease !== false || !Array.isArray(release.assets)) return
+  const name = tauriInstallerName(tag, platform, arch)
+  if (!name) return
+  const uploaded = (filename) => release.assets.some((item) => item?.name === filename && item.state === 'uploaded'
+    && item.browser_download_url === releasePages + 'download/' + tag + '/' + filename
+    && Number.isSafeInteger(item.size) && item.size > 0 && item.size <= maxInstallerBytes
+    && /^sha256:[a-f0-9]{64}$/i.test(item.digest ?? ''))
+  if (!uploaded(name) || !uploaded('tauri-update.json')) return
+  return { tag, notes: typeof release.body === 'string' ? release.body.slice(0, 12_000) : '', url: releasePages + 'tag/' + tag }
+}
+
+export async function findTauriTransition(request, version, platform, arch) {
+  if (!platformKey(platform, arch) || !isNewerTag(firstTauriTag, version)) return
+  for (const url of [tauriTransitionUrl, releaseEndpoint + '/tags/' + firstTauriTag]) {
+    try {
+      const response = await request(url, { credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(4500) })
+      if (!response.ok) continue
+      const release = readTauriTransition(await response.json(), platform, arch)
+      if (release) return release
+    } catch { /* Try the other official source. */ }
+  }
+}

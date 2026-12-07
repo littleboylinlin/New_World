@@ -1,6 +1,6 @@
 [package]
 name = "new-world"
-version = "0.32.1"
+version = "0.33.0"
 edition = "2021"
 
 [build-dependencies]
@@ -24,6 +24,7 @@ tauri-plugin-opener = "2"
 tauri-plugin-http = { version = "2", default-features = false, features = ["rustls-tls", "charset", "http2"] }
 tokio = { version = "1", features = ["sync", "time"] }
 tauri-plugin-single-instance = "2"
+tauri-plugin-updater = "2.14.1"
 tempfile = "3"
 uuid = { version = "1", features = ["v4", "serde"] }
 

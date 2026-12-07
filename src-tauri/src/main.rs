@@ -15,6 +15,7 @@ mod project;
 mod provider;
 mod secondary;
 mod shell;
+mod updates;
 mod vault;
 
 use profile::Paths;
@@ -170,6 +171,9 @@ async fn desktop_call(
             capture::refresh(window.app_handle()).map_err(error)?;
             Ok(pack)
         }
+        "checkSignedUpdate" | "downloadSignedUpdate" | "installSignedUpdate" if main => {
+            updates::call(&window, &method, arg).await
+        }
         "getStorageLocation" if main => Ok(window.state::<Paths>().storage()),
         "reportReady" => {
             shell::report_ready(&window);
@@ -225,6 +229,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_http::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             desktop_call,
             provider::provider_connect,
@@ -240,6 +245,7 @@ fn main() {
             app.manage(backup::Backups::default());
             app.manage(project::Projects::default());
             app.manage(secondary::Secondary::default());
+            app.manage(updates::Updates::default());
             app.manage(provider::Provider::default());
             app.manage(capture::Capture::new(app.handle(), &paths.app_data));
             app.manage(paths);
