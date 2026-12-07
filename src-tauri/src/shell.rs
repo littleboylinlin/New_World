@@ -299,10 +299,12 @@ pub fn window_event(window: &Window, event: &WindowEvent) {
     };
     match event {
         WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
             if !shell.commands.lock().unwrap().ready {
+                // The startup screen has no editor to save. Close the provider window and tray too.
+                window.app_handle().exit(0);
                 return;
             }
-            api.prevent_close();
             if !shell.force_quit.load(Ordering::Acquire)
                 && shell.behavior() == "background"
                 && crate::capture::tray_exists(window.app_handle())

@@ -43,6 +43,7 @@ async function driverAt(root, use) {
     return body.value
   }
   let id
+  let evaluate
   try {
     await expect.poll(async () => {
       try { return Boolean(await request('/status')) } catch { return false }
@@ -51,7 +52,7 @@ async function driverAt(root, use) {
       'webkitgtk:browserOptions': { binary: tauriBinary },
     } } })
     id = session.sessionId
-    function evaluate(fn, ...args) {
+    evaluate = (fn, ...args) => {
       const script = `const done = arguments[arguments.length - 1]; Promise.resolve().then(() => (${fn})(...Array.from(arguments).slice(0, -1))).then(value => done({value}), error => done({error:String(error)}));`
       return request(`/session/${id}/execute/async`, 'POST', { script, args }).then((result) => {
         if (result.error) throw new Error(result.error)
@@ -60,9 +61,23 @@ async function driverAt(root, use) {
     }
     await use(evaluate)
   } finally {
-    if (id) await request(`/session/${id}`, 'DELETE').catch(() => {})
-    driver.kill()
-    await ended
+    try {
+      if (evaluate) {
+        // Closing the WebDriver session can close the webview before its save-before-close handler
+        // replies. Ask the real shell to quit and verify the profile lock has been released first.
+        await evaluate(() => window.newWorldDesktop?.closeWindow()).catch(() => {})
+        await expect.poll(async () => {
+          try {
+            await execFile('flock', ['-n', join(root, 'NewWorld-tauri.lock'), 'true'])
+            return true
+          } catch { return false }
+        }, { timeout: 10_000 }).toBe(true)
+      }
+    } finally {
+      if (id) await request(`/session/${id}`, 'DELETE').catch(() => {})
+      driver.kill()
+      await ended
+    }
   }
 }
 
