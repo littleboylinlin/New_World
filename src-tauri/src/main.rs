@@ -115,6 +115,7 @@ async fn desktop_call(
         {
             provider::storage(&window, &method, arg)
         }
+        "openReferenceLink" if main => shell::open_reference(&window, arg),
         "openReadingWindow" | "openStorySettings" if main => secondary::call(&window, &method, arg),
         "openStoryEditor" | "newStoryWindow" | "reportStoryReady" if story => {
             secondary::call(&window, &method, arg)

@@ -57,10 +57,10 @@ export function keepFromWeb(kind: 'idea' | 'task', entry: WebPassage, work: { li
 const webAddress = /https?:\/\/[^\s<>"'，。；、）」』】]+/g
 
 /**
- * Text with its web addresses as links. On the desktop a link opens in a web pane (`open`); in a
- * browser it opens in a new tab.
+ * Use a web pane when it is available, or open the address in the browser.
  */
 export function linkedText(text: string, open?: (url: string) => void) {
+  const openReference = window.newWorldDesktop?.openReferenceLink
   const fragment = document.createDocumentFragment()
   let last = 0
   for (const match of text.matchAll(webAddress)) {
@@ -71,6 +71,10 @@ export function linkedText(text: string, open?: (url: string) => void) {
     link.target = '_blank'
     link.rel = 'noopener noreferrer'
     if (open) link.addEventListener('click', (event) => { event.preventDefault(); open(url) })
+    else if (openReference) link.addEventListener('click', (event) => {
+      event.preventDefault()
+      if (event.isTrusted) void openReference(link.href).catch(() => showNotice(t('web.failedTitle')))
+    })
     fragment.append(link)
     last = match.index + url.length
   }

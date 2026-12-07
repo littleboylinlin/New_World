@@ -124,6 +124,7 @@ interface Window {
     newStoryWindow?: (hash: string) => Promise<void>
     onStoryContext?: (listener: (hash: string) => void) => void
     /** Private web panes (main window only); see desktop/web-pane.cjs. */
+    openReferenceLink?: (url: string) => Promise<void>
     web?: (action: WebPaneAction, id: string, ...args: unknown[]) => Promise<any>
     onWebState?: (listener: (state: WebPaneState) => void) => void
     onWebKeep?: (listener: (entry: WebKeepEntry) => void) => void

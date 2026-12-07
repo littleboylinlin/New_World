@@ -92,6 +92,7 @@ export function installDesktopAdapter() {
       return id ? writeFile(id, bytes, 'finishProject') : false
     },
     onCommand: (listener) => on('command', listener),
+    openReferenceLink: (url) => call('openReferenceLink', url),
     openReadingWindow: (hash) => call('openReadingWindow', hash),
     openStorySettings: (hash) => call('openStorySettings', hash),
     openStoryEditor: (hash) => call('openStoryEditor', hash),

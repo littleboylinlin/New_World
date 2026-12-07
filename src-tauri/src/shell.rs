@@ -6,8 +6,8 @@ use std::sync::Mutex;
 use tauri::utils::config::Color;
 use tauri::webview::NewWindowResponse;
 use tauri::{
-    AppHandle, Emitter, Manager, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window,
-    WindowEvent,
+    AppHandle, Emitter, Manager, Theme, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    Window, WindowEvent,
 };
 use tauri_plugin_opener::OpenerExt;
 
@@ -137,6 +137,26 @@ pub fn builder<'a>(
         None => builder,
     };
     builder
+}
+
+pub fn open_reference(window: &WebviewWindow, value: &Value) -> Result<Value, String> {
+    let text = value
+        .as_str()
+        .filter(|text| text.len() <= 8192)
+        .ok_or("Invalid reference URL")?;
+    let url = Url::parse(text).map_err(error)?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.has_host()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err("Invalid reference URL".into());
+    }
+    window
+        .opener()
+        .open_url(url.as_str(), None::<&str>)
+        .map_err(error)?;
+    Ok(Value::Null)
 }
 
 pub fn open_main(app: &AppHandle, visible: bool) -> tauri::Result<WebviewWindow> {
