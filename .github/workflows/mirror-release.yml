@@ -45,11 +45,17 @@ jobs:
       - name: Pick the release
         id: release
         env:
-          REQUESTED: ${{ inputs.tag }}
+          REQUESTED: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
           latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
           tag=${REQUESTED:-$latest}
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > "$RUNNER_TEMP/release.json"
+          if jq -e 'any(.assets[]; .name == "tauri-update.json" and .state == "uploaded")' "$RUNNER_TEMP/release.json" > /dev/null; then
+            jq -e '.draft == false and .prerelease == false' "$RUNNER_TEMP/release.json" > /dev/null
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+            echo 'tauri=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           jq -e '.draft == false and .prerelease == false' "$RUNNER_TEMP/release.json" > /dev/null || { echo "$tag is not a published stable release."; exit 1; }
           mirrored=$(curl -fsS --max-time 10 --doh-url https://cloudflare-dns.com/dns-query "$MIRROR/latest.json" 2>/dev/null | jq -r .tag 2>/dev/null || true)
           echo "Release $tag, latest $latest, mirror ${mirrored:-empty}"
@@ -58,7 +64,7 @@ jobs:
           # An older tag can be mirrored for its files, but latest.json only ever names the latest release.
           if [[ "$tag" == "$latest" ]]; then echo 'latest=true' >> "$GITHUB_OUTPUT"; fi
       - name: Download and verify the release files
-        if: steps.release.outputs.skip != 'true'
+        if: steps.release.outputs.tauri != 'true' && steps.release.outputs.skip != 'true'
         env:
           TAG: ${{ steps.release.outputs.tag }}
         run: |
@@ -69,7 +75,7 @@ jobs:
           node desktop/mirror-manifest.mjs "$TAG" "$RUNNER_TEMP/files" "$(jq -r .published_at "$RUNNER_TEMP/release.json")" "$RUNNER_TEMP/notes.md" > "$RUNNER_TEMP/latest.json"
           jq '.assets | map_values({ name, size })' "$RUNNER_TEMP/latest.json"
       - name: Upload to R2
-        if: steps.release.outputs.skip != 'true'
+        if: steps.release.outputs.tauri != 'true' && steps.release.outputs.skip != 'true'
         env:
           TAG: ${{ steps.release.outputs.tag }}
           LATEST: ${{ steps.release.outputs.latest }}
@@ -84,7 +90,7 @@ jobs:
               --content-type 'application/json' --cache-control 'no-cache' --only-show-errors
           fi
       - name: Check the mirror
-        if: steps.release.outputs.skip != 'true'
+        if: steps.release.outputs.tauri != 'true' && steps.release.outputs.skip != 'true'
         env:
           TAG: ${{ steps.release.outputs.tag }}
           LATEST: ${{ steps.release.outputs.latest }}
@@ -104,3 +110,28 @@ jobs:
             echo "Mirror serves ${live:-nothing}, expected $TAG"
             exit 1
           fi
+      - name: Verify and publish Tauri update manifests
+        if: steps.release.outputs.tauri == 'true'
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/tauri"
+          gh release download "$TAG" --dir "$RUNNER_TEMP/tauri" --pattern 'New-World-Tauri-*' --pattern 'TAURI-SHA256SUMS.txt' --pattern 'tauri-update.json'
+          (cd "$RUNNER_TEMP/tauri" && sha256sum --check TAURI-SHA256SUMS.txt)
+          node scripts/tauri-release.mjs verify-published "$TAG" "$RUNNER_TEMP/tauri" "$RUNNER_TEMP/release.json"
+          # The old update client must still see the Electron bridge as its latest installer.
+          curl -fsS --max-time 20 "$MIRROR/latest.json" | jq -e '.tag == "v0.32.1" and (.assets | length == 3)' > /dev/null
+          live="$RUNNER_TEMP/tauri-previous.json"
+          status=$(curl -sS --max-time 20 -o "$live" -w '%{http_code}' "$MIRROR/tauri-update.json")
+          if [[ "$status" == 200 ]]; then
+            node scripts/tauri-release.mjs mirror-version "$TAG" "$live"
+          elif [[ "$status" != 404 ]]; then
+            echo "Tauri channel returned $status"; exit 1
+          fi
+          publish() {
+            aws s3 cp "$RUNNER_TEMP/tauri/$1" "s3://$BUCKET/$1" --endpoint-url "$R2_ENDPOINT" \
+              --content-type 'application/json' --cache-control 'no-cache' --only-show-errors
+            curl -fsS --max-time 20 "$MIRROR/$1?t=$GITHUB_RUN_ID" | cmp "$RUNNER_TEMP/tauri/$1"
+          }
+          publish tauri-update.json
+          if [[ -f "$RUNNER_TEMP/tauri/tauri-transition.json" ]]; then publish tauri-transition.json; fi

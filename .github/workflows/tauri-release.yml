@@ -1,0 +1,155 @@
+name: Prepare signed Tauri release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '要准备的正式 Tauri 标签，例如 v0.33.0'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+concurrency: tauri-release
+
+jobs:
+  plan:
+    if: github.repository == 'littleboylinlin/New_World' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED: ${{ inputs.release_tag }}
+        run: |
+          tag=$(node scripts/tauri-release.mjs version)
+          test "$REQUESTED" = "$tag"
+          test -f "docs/releases/$tag.md"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/v0.32.1" > "$RUNNER_TEMP/bridge.json"
+          jq -e '.draft == false and .prerelease == false and ([.assets[] | select(.state == "uploaded" and (.name | test("New-World-(Setup-0\\.32\\.1-x64\\.exe|0\\.32\\.1-macos-(x64|arm64)\\.dmg)$")))] | length == 3)' "$RUNNER_TEMP/bridge.json"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+  signed-packages:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            arch: windows-x64
+          - runner: macos-15
+            arch: macos-arm64
+          - runner: macos-15-intel
+            arch: macos-x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
+          WINDOWS_CERTIFICATE: ${{ secrets.TAURI_WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.TAURI_WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pfx = Join-Path $env:RUNNER_TEMP 'windows-signing.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          try {
+            $password = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+            $certificate = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password | Where-Object HasPrivateKey | Select-Object -First 1
+            if (!$certificate) { throw 'No Windows signing certificate was installed' }
+            $env:TAURI_WINDOWS_CERTIFICATE_THUMBPRINT = $certificate.Thumbprint
+            node scripts/tauri-release.mjs config "$env:RUNNER_TEMP/signed.json"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            npm run build:tauri -- --ci --config "$env:RUNNER_TEMP/signed.json" --bundles nsis
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            node scripts/tauri-release.mjs collect "$env:RELEASE_TAG" "$env:RUNNER_TEMP/assets"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $installer = Get-ChildItem "$env:RUNNER_TEMP/assets/*-setup.exe"
+            if ((Get-AuthenticodeSignature -FilePath $installer.FullName).Status -ne 'Valid') { throw 'NSIS installer signature is invalid' }
+          } finally {
+            Remove-Item $pfx -ErrorAction SilentlyContinue
+            if ($certificate) { Remove-Item "Cert:\CurrentUser\My\$($certificate.Thumbprint)" -ErrorAction SilentlyContinue }
+          }
+      - if: runner.os == 'macOS'
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          test -n "$APPLE_CERTIFICATE" && test -n "$APPLE_ID" && test -n "$APPLE_PASSWORD" && test -n "$APPLE_TEAM_ID"
+          node scripts/tauri-release.mjs config "$RUNNER_TEMP/signed.json"
+          npm run build:tauri -- --ci --config "$RUNNER_TEMP/signed.json" --bundles app,dmg
+          app='src-tauri/target/release/bundle/macos/New World Tauri.app'
+          codesign --verify --strict --deep "$app"
+          xcrun stapler validate "$app"
+          node scripts/tauri-release.mjs collect "$RELEASE_TAG" "$RUNNER_TEMP/assets"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: signed-${{ matrix.arch }}
+          path: ${{ runner.temp }}/assets/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  draft:
+    needs: [plan, signed-packages]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+      TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: signed-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/assets
+      - name: Verify every updater signature with the release public key
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y minisign
+          printf '%s' "$TAURI_UPDATER_PUBLIC_KEY" | base64 --decode > "$RUNNER_TEMP/updater.pub"
+          for signature in "$RUNNER_TEMP"/assets/*.sig; do
+            base64 --decode "$signature" > "$RUNNER_TEMP/package.minisig"
+            minisign -Vm "${signature%.sig}" -p "$RUNNER_TEMP/updater.pub" -x "$RUNNER_TEMP/package.minisig"
+          done
+      - name: Create the GitHub release draft
+        run: |
+          notes="docs/releases/$RELEASE_TAG.md"
+          node scripts/tauri-release.mjs assemble "$RELEASE_TAG" "$RUNNER_TEMP/assets" "$notes"
+          (cd "$RUNNER_TEMP/assets" && sha256sum -c TAURI-SHA256SUMS.txt)
+          gh release create "$RELEASE_TAG" "$RUNNER_TEMP"/assets/* --draft --latest=false \
+            --title "New World $RELEASE_TAG · Windows & macOS" --notes-file "$notes" --target "$GITHUB_SHA"

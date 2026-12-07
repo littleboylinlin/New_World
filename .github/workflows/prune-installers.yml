@@ -1,6 +1,6 @@
 name: Prune old installers
 
-# Run by hand: keeps only the latest stable release's files, on GitHub and on the R2 mirror.
+# Keep the Electron bridge and Tauri releases in addition to the latest Electron release.
 # Release pages, notes and tags stay; only the attached files of older releases go.
 on:
   workflow_dispatch:
@@ -45,7 +45,7 @@ jobs:
           KEEP: ${{ steps.latest.outputs.tag }}
         run: |
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            --jq ".[] | select(.tag_name != \"$KEEP\") | .assets[] | \"\(.id) \(.browser_download_url)\"" |
+            --jq ".[] | select(.tag_name != \"$KEEP\" and .tag_name != \"v0.32.1\" and (any(.assets[]; .name == \"tauri-update.json\") | not)) | .assets[] | \"\(.id) \(.browser_download_url)\"" |
           while read -r id url; do
             echo "delete $url"
             [[ "$DRY_RUN" == 'true' ]] || gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$id" > /dev/null
@@ -59,7 +59,7 @@ jobs:
           [[ "$live" == "$KEEP" ]] || { echo "Mirror serves ${live:-nothing}, not $KEEP; run Mirror release first."; exit 1; }
           aws s3 ls "s3://$BUCKET/" --endpoint-url "$R2_ENDPOINT" | awk '$1 == "PRE" { print $2 }' |
           while read -r prefix; do
-            [[ "$prefix" == "$KEEP/" ]] && continue
+            [[ "$prefix" == "$KEEP/" || "$prefix" == "v0.32.1/" ]] && continue
             echo "delete s3://$BUCKET/$prefix"
             [[ "$DRY_RUN" == 'true' ]] || aws s3 rm "s3://$BUCKET/$prefix" --recursive --endpoint-url "$R2_ENDPOINT" --only-show-errors
           done

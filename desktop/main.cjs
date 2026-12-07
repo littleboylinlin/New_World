@@ -213,11 +213,12 @@ ipcMain.handle('new-world:tauri-transition', async (event) => {
 })
 
 ipcMain.handle('new-world:open-tauri-transition', async (event, tag) => {
-  if (!trustedMainRenderer(event) || !exportMigration || !tauriTransition || tauriTransition.tag !== tag) return false
+  const offer = tauriTransition
+  if (!trustedMainRenderer(event) || !exportMigration || !offer || offer.tag !== tag) return false
   try {
     await session.defaultSession.flushStorageData()
     await exportMigration()
-    await shell.openExternal(tauriTransition.url)
+    await shell.openExternal(offer.url)
     return true
   } catch (error) {
     console.warn('New World migration handoff:', error.code || error.message)
