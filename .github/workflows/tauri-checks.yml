@@ -63,7 +63,7 @@ jobs:
             Stop-Process -ErrorAction Stop
           $uninstaller = Start-Process -FilePath (Join-Path $target 'uninstall.exe') -ArgumentList '/S' -Wait -PassThru
           if ($uninstaller.ExitCode -ne 0 -or (Test-Path $env:NEW_WORLD_TAURI_BINARY)) { throw 'Uninstall failed' }
-          if (Get-ItemPropertyValue -Path $startup -Name 'NewWorldBackground' -ErrorAction SilentlyContinue) { throw 'Uninstall kept the background startup entry' }
+          if ((Get-Item -Path $startup).GetValueNames() -contains 'NewWorldBackground') { throw 'Uninstall kept the background startup entry' }
           if ((Get-Content $original -Raw).Trim() -ne 'preserve this original') { throw 'The original library was modified' }
           'Playwright connected to the installed WebView2 via CDP and verified migration and PDF export.' >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v6
