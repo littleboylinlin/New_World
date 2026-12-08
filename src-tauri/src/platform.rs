@@ -1,5 +1,8 @@
 use tauri::AppHandle;
 
+#[cfg(windows)]
+mod windows;
+
 #[cfg(target_os = "macos")]
 pub fn menu(app: &AppHandle) -> tauri::Result<()> {
     use crate::language::Languages;
@@ -65,7 +68,13 @@ pub fn menu(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+pub fn menu(app: &AppHandle) -> tauri::Result<()> {
+    windows::refresh_task(app);
+    Ok(())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn menu(_app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }

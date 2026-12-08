@@ -38,11 +38,11 @@ async function start(profile) {
     const browser = await chromium.connectOverCDP(endpoint)
     const context = browser.contexts()[0]
     // The hidden provider host uses the same origin as the main window.
-    async function mainPage() {
+    async function mainPage(label = 'main') {
       let main
       await expect.poll(async () => {
         for (const page of context.pages()) {
-          if (await page.evaluate(() => window.__NEW_WORLD_TAURI__?.label === 'main' && !!window.newWorldDesktop).catch(() => false)) {
+          if (await page.evaluate((label) => window.__NEW_WORLD_TAURI__?.label === label && !!window.newWorldDesktop, label).catch(() => false)) {
             main = page
             return true
           }
@@ -164,5 +164,26 @@ test('Windows 同一账户迁移模型和备份凭据并保留旧密文', async 
       await fake.close()
       await rm(root, { recursive: true, force: true, maxRetries: 5 })
     }
+  }
+})
+
+test('Windows 速记启动参数打开现有应用的原生小窗', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'new-world-webview2-quick-note-'))
+  let app
+  try {
+    await settings(root)
+    app = await start(root)
+    const page = await app.firstWindow()
+    await expect(page.locator('#main')).toContainText('最近项目')
+    const launch = spawn(tauriBinary, ['--quick-note'], {
+      env: { ...process.env, NEW_WORLD_TAURI_TEST_APP_DATA: root },
+      stdio: ['ignore', 'inherit', 'inherit'],
+    })
+    const exited = once(launch, 'exit')
+    const capture = await app.firstWindow('capture')
+    await expect(capture.locator('.capture-panel textarea')).toBeVisible()
+    expect((await exited)[0]).toBe(0)
+  } finally {
+    try { await app?.close() } finally { await rm(root, { recursive: true, force: true, maxRetries: 5 }) }
   }
 })
