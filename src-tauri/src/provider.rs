@@ -5,7 +5,7 @@ use std::fs::File;
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{ipc::Channel, AppHandle, Manager, WebviewWindow};
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{oneshot, watch, Mutex as AsyncMutex};
 use uuid::Uuid;
 
 pub const LABEL: &str = "provider";
@@ -23,6 +23,7 @@ const METHODS: [&str; 9] = [
 
 pub struct Provider {
     host: watch::Sender<Option<Channel<Value>>>,
+    creating_host: AsyncMutex<()>,
     pending: Mutex<HashMap<Uuid, oneshot::Sender<Value>>>,
     state_file: Mutex<()>,
 }
@@ -31,13 +32,14 @@ impl Default for Provider {
     fn default() -> Self {
         Self {
             host: watch::channel(None).0,
+            creating_host: AsyncMutex::new(()),
             pending: Mutex::new(HashMap::new()),
             state_file: Mutex::new(()),
         }
     }
 }
 
-pub fn open_host(app: &AppHandle) -> tauri::Result<()> {
+fn open_host(app: &AppHandle) -> tauri::Result<()> {
     shell::builder(app, LABEL, "index.html")
         .visible(false)
         .skip_taskbar(true)
@@ -108,6 +110,15 @@ pub async fn dispatch(
 
     let provider = window.state::<Provider>();
     let mut host = provider.host.subscribe();
+    if host.borrow().is_none() {
+        if matches!(operation, "providerCancel" | "providerRelease") {
+            return Ok(Value::Null);
+        }
+        let _guard = provider.creating_host.lock().await;
+        if window.app_handle().get_webview_window(LABEL).is_none() {
+            open_host(window.app_handle()).map_err(error)?;
+        }
+    }
     let channel = tokio::time::timeout(Duration::from_secs(10), host.wait_for(Option::is_some))
         .await
         .map_err(|_| "Provider window did not start")?

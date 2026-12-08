@@ -277,7 +277,6 @@ fn main() {
                 app.set_dock_visibility(false);
             }
             shell::open_main(app.handle(), !background)?;
-            provider::open_host(app.handle())?;
             if std::env::args().any(|arg| arg == "--quick-note") {
                 let app = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
