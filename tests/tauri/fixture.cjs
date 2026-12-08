@@ -3,8 +3,11 @@ const { app, BrowserWindow, protocol, safeStorage } = require('electron')
 const { mkdirSync, readFileSync, writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 
-const profile = join(process.env.NEW_WORLD_ELECTRON_TEST_APP_DATA || app.getPath('appData'), 'NewWorld')
+const appData = process.env.NEW_WORLD_ELECTRON_TEST_APP_DATA || app.getPath('appData')
+const profile = join(appData, 'NewWorld')
 mkdirSync(profile, { recursive: true })
+app.setName(require('../../package.json').name)
+app.setPath('appData', appData)
 app.setPath('userData', profile)
 protocol.registerSchemesAsPrivileged([{ scheme: 'new-world', privileges: { standard: true, secure: true } }])
 
