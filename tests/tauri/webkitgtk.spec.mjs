@@ -127,7 +127,7 @@ test('缺失或损坏的导出可重试，重复导出和重启保留一份书�
       document.documentElement.dataset.migrationReload = 'scheduled'
       setTimeout(() => location.reload(), 0)
     })
-    await expect.poll(() => evaluate(() => document.documentElement?.dataset.migrationReload).catch(() => 'scheduled')).toBeUndefined()
+    await expect.poll(() => evaluate(() => document.documentElement?.dataset.migrationReload ?? null).catch(() => 'scheduled')).toBeNull()
     await isLibraryOpen(evaluate)
     // A reload must keep the copy because writes visible to this process may not reach disk.
     expect(JSON.parse(await readFile(markerPath(root), 'utf8'))).toHaveProperty('pendingPreferences')

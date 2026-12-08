@@ -106,7 +106,7 @@ Linux 和 Windows 的新 WebView 数据归档在所选书库根目录下。macOS
 
 ### 安装包变化
 
-Linux amd64 的同版本调试 deb 对照为 **135.96 → 17.84 MiB**，减少约 **118.12 MiB**。加入独立签名更新模块后的 v0.33.0 调试 deb 为 **19.11 MiB**。Windows NSIS 继续包含 WebView2 离线安装器，实际大小需以 Windows 构建产物为准。macOS 使用系统提供的 WKWebView。
+Linux amd64 的同版本调试 deb 对照为 **135.96 → 17.84 MiB**，减少约 **118.12 MiB**。包含签名更新和偏好恢复的 v0.33.0 调试 deb 为 **19.12 MiB**。Windows NSIS 继续包含 WebView2 离线安装器。macOS 使用系统提供的 WKWebView。
 
 ## 功能状态
 
@@ -163,3 +163,6 @@ Windows 与 macOS 的原生测试需用 `--debug --features native-smoke` 构建
 - PR 的 **Tauri installers** 在 Windows x64、Apple Silicon 和 Intel Mac 上构建并安装了调试包。Windows 在 WebView2 中通过 2 项原生用例，覆盖书稿对话、旧库迁移和分页 PDF；两种 macOS 各在 WKWebView 中通过 2 项原生用例，覆盖旧库迁移和两页 A4 PDF。两种 macOS 还各通过 8 项已有编辑场景。最终调试包为 Windows x64 **294.16 MiB**、Apple Silicon **17.46 MiB**、Intel **16.77 MiB**。[安装包与原生 Playwright](https://github.com/littleboylinlin/New_World/actions/runs/47857124488)
 - 同一提交的 Chromium 和 Electron 回归通过。浏览器 WebKit 两次全套各通过 64/65。`story-settings-touch.spec.mjs` 的手机连线功能断言通过，首次和重跑的最大帧间隔分别为 273 / 252 ms 和 277 / 261 ms，均超过 250 ms 阈值。在本分支和 `main` 基线单独运行该用例均通过。在 `main` 并发运行触控套件也复现同一断言，采样为 337 / 381 ms。[浏览器回归首轮](https://github.com/littleboylinlin/New_World/actions/runs/47857124595/attempts/1) · [单独重跑](https://github.com/littleboylinlin/New_World/actions/runs/47857124595/attempts/2)
 - 本地全套浏览器 WebKit 为 63/65，未通过的是手机连线帧间隔和触屏光标动画采样。两项针对性复测通过。
+- Apple Silicon 的安装包用例发现，导入后立即退出会在下一次启动时丢失外观偏好。`ae89044` 将临时偏好副本保留到另一次进程启动确认写入。修复后三个平台各通过 2 项原生用例，覆盖旧库、原稿、偏好和两页 A4 PDF。两种 macOS 还各通过 8 项现有浏览器编辑用例。[问题复现](https://github.com/littleboylinlin/New_World/actions/runs/47861061119/job/146774968854) · [修复后安装包](https://github.com/littleboylinlin/New_World/actions/runs/47982837080)
+- 修复后的 Linux amd64 调试 deb 通过 5 项原生用例。偏好用例模拟 WebView 写盘前退出，确认重启补回丢失的偏好、保留仍在的用户修改，并在后续启动确认保存后清理副本。
+- 浏览器 WebKit 的伏笔用例曾在等待「关联章节」时超时，整套为 64/65。本地针对该用例重复执行时，分支通过 2/3，`main` 基线通过 14/14。`ae89044` 的同一浏览器整套 65 项通过。[超时记录](https://github.com/littleboylinlin/New_World/actions/runs/47861061116/job/146774966240) · [修复后浏览器 WebKit](https://github.com/littleboylinlin/New_World/actions/runs/47982837097/job/147196027742)
