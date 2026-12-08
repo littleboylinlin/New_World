@@ -1,0 +1,62 @@
+name: Windows release benchmark
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/windows-release-benchmark.yml'
+      - 'src-tauri/**'
+      - 'tests/tauri/windows-benchmark.ps1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          cache-on-failure: true
+      - run: npm ci
+      - name: Build the offline release installer
+        shell: pwsh
+        run: |
+          npm run build:tauri -- --bundles nsis
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $out = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'new-world-benchmark')
+          $installer = Get-ChildItem 'src-tauri/target/release/bundle/nsis/*-setup.exe'
+          if (@($installer).Count -ne 1) { throw 'Expected one release NSIS installer' }
+          Copy-Item $installer.FullName (Join-Path $out.FullName 'tauri-offline.exe')
+      - name: Bundle the same release binary with the WebView2 bootstrapper
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'new-world-benchmark'
+          $config = Join-Path $out 'bootstrapper.json'
+          '{"bundle":{"windows":{"webviewInstallMode":{"type":"embedBootstrapper","silent":true}}}}' |
+            Set-Content $config -Encoding utf8
+          npx tauri bundle --bundles nsis --config $config
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installer = Get-ChildItem 'src-tauri/target/release/bundle/nsis/*-setup.exe'
+          if (@($installer).Count -ne 1) { throw 'Expected one release NSIS installer' }
+          Copy-Item $installer.FullName (Join-Path $out 'tauri-bootstrapper.exe')
+      - name: Compare with the published Electron v0.32.0 installer
+        shell: powershell
+        run: |
+          $benchmark = [scriptblock]::Create((Get-Content ./tests/tauri/windows-benchmark.ps1 -Raw -Encoding UTF8))
+          & $benchmark (Join-Path $env:RUNNER_TEMP 'new-world-benchmark')
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: windows-release-measurements
+          path: |
+            ${{ runner.temp }}/new-world-benchmark/*.json
+          retention-days: 14
