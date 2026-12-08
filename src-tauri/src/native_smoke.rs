@@ -25,8 +25,9 @@ pub fn run(webview: &Webview) {
         let print = include_str!("../../tests/tauri/print-probe.js").trim_start_matches("export ");
         let probe = include_str!("../../tests/tauri/native-probe.js");
         let pdf = std::env::var_os("NEW_WORLD_TAURI_PDF_SMOKE").is_some();
+        let local_api = std::env::var_os("NEW_WORLD_TAURI_API_SMOKE").is_some();
         let _ = webview.eval(format!(
-            "{{ {library}\n {print}\n const testPdf = {pdf};\n {probe}\n }}"
+            "{{ {library}\n {print}\n const testPdf = {pdf};\n const testLocalApi = {local_api};\n {probe}\n }}"
         ));
     }
 }

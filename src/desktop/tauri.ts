@@ -140,6 +140,25 @@ export function installDesktopAdapter() {
       const saved = await Promise.resolve().then(save).catch(() => false)
       send('closeResult', saved === true)
     }),
+    ...(host.label === 'main' ? {
+      getAiState: () => call<AiSettingsState>('getAiState'),
+      setAiEnabled: (enabled: boolean) => call<AiSettingsState>('setAiEnabled', enabled),
+      setAiPort: (port: number) => call<AiSettingsState>('setAiPort', port),
+      createAiClient: (input: Parameters<NonNullable<Desktop['createAiClient']>>[0]) =>
+        call<AiClientCreateResult>('createAiClient', input),
+      updateAiClient: (id: string, patch: Parameters<NonNullable<Desktop['updateAiClient']>>[1]) =>
+        call<{ state: AiSettingsState; client: AiClientSummary }>('updateAiClient', id, patch),
+      rotateAiToken: (id: string) => call<AiClientCreateResult>('rotateAiToken', id),
+      deleteAiClient: (id: string) => call<AiSettingsState>('deleteAiClient', id),
+      listAiAudit: (limit?: number) => call<AiAuditEntry[]>('listAiAudit', limit ?? 100),
+      clearAiAudit: () => call<AiAuditEntry[]>('clearAiAudit'),
+      onAiDispatch: (handler: (packet: AiDispatchPacket) => void) => on('ai-dispatch', handler),
+      sendAiDispatchResult: (id: string, result: unknown) => send('aiDispatchResult', id, result),
+      onAiConfirmOpen: (handler: (request: AiConfirmRequest) => void) => on('ai-confirm-open', handler),
+      onAiConfirmClose: (handler: (detail: { confirmationId: string; reason: string }) => void) => on('ai-confirm-close', handler),
+      sendAiConfirmDecision: (id: string, approved: boolean) =>
+        call<{ ok: boolean; status: string }>('aiConfirmDecision', id, approved),
+    } : {}),
     aiProvider: {
       call: <M extends keyof ProviderMethods>(method: M, ...args: Parameters<ProviderMethods[M]>) =>
         call('providerCall', method, args) as ReturnType<ProviderMethods[M]>,

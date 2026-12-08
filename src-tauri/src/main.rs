@@ -5,6 +5,7 @@ mod capture;
 mod files;
 mod language;
 mod legacy_credentials;
+mod local_api;
 mod location;
 mod migration;
 #[cfg(all(target_os = "macos", debug_assertions, feature = "native-smoke"))]
@@ -177,6 +178,11 @@ async fn desktop_call(
         "checkSignedUpdate" | "downloadSignedUpdate" | "installSignedUpdate" if main => {
             updates::call(&window, &method, arg).await
         }
+        "getAiState" | "setAiEnabled" | "setAiPort" | "createAiClient" | "updateAiClient"
+        | "rotateAiToken" | "deleteAiClient" | "listAiAudit" | "clearAiAudit"
+        | "aiDispatchResult" | "aiConfirmDecision" if main => {
+            local_api::LocalApi::call(&window, &method, &args).await
+        }
         #[cfg(any(windows, target_os = "macos"))]
         "savePdf" if main => pdf::save(&window, &args).await,
         "getStorageLocation" if main => Ok(window.state::<Paths>().storage()),
@@ -184,6 +190,7 @@ async fn desktop_call(
             shell::report_ready(&window);
             if main {
                 capture::after_ready(window.app_handle());
+                local_api::LocalApi::ready(&window).await;
             }
             Ok(Value::Null)
         }
@@ -256,6 +263,7 @@ fn main() {
             app.manage(updates::Updates::default());
             app.manage(provider::Provider::default());
             app.manage(capture::Capture::new(app.handle(), &paths.app_data));
+            app.manage(local_api::LocalApi::new(app.handle(), &paths.app_data));
             app.manage(paths);
             platform::menu(app.handle())?;
             if let Err(problem) = capture::setup_tray(app.handle()) {
@@ -299,6 +307,9 @@ fn main() {
             }
         })
         .on_page_load(|_webview, _payload| {
+            if _webview.label() == "main" && _payload.event() == tauri::webview::PageLoadEvent::Started {
+                local_api::LocalApi::reset(_webview.app_handle());
+            }
             #[cfg(all(target_os = "macos", debug_assertions, feature = "native-smoke"))]
             if _payload.event() == tauri::webview::PageLoadEvent::Finished {
                 native_smoke::run(_webview);
@@ -315,6 +326,9 @@ fn main() {
             capture::window_event(window, event);
             secondary::window_event(window, event);
             if matches!(event, tauri::WindowEvent::Destroyed) {
+                if window.label() == "main" {
+                    local_api::LocalApi::reset(window.app_handle());
+                }
                 provider::clear_owner(window.app_handle(), window.label());
             }
         })

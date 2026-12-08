@@ -4,17 +4,21 @@ import { access, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
+import { seedLocalApi, token } from './local-api.mjs'
 import { archivePath, expectedLibrary, exportElectron, markerPath, seedElectron } from './migration.mjs'
-import { settings, tauriBinary } from './native.mjs'
+import { freePort, settings, tauriBinary } from './native.mjs'
 import { verifyPdf } from './pdf.mjs'
 
 test.skip(process.platform !== 'darwin', 'Requires the actual WKWebView in the macOS installer.')
 
-async function run(root, pdf = false) {
+async function run(root, pdf = false, api = false) {
   const output = join(root, 'native-smoke.json')
   await unlink(output).catch((error) => { if (error.code !== 'ENOENT') throw error })
   const app = spawn(tauriBinary, [], {
-    env: { ...process.env, NEW_WORLD_TAURI_TEST_APP_DATA: root, NEW_WORLD_TAURI_NATIVE_SMOKE: '1', NEW_WORLD_DISABLE_INTRO: '1', ...(pdf ? { NEW_WORLD_TAURI_PDF_SMOKE: '1' } : {}) },
+    env: {
+      ...process.env, NEW_WORLD_TAURI_TEST_APP_DATA: root, NEW_WORLD_TAURI_NATIVE_SMOKE: '1', NEW_WORLD_DISABLE_INTRO: '1',
+      ...(pdf ? { NEW_WORLD_TAURI_PDF_SMOKE: '1' } : {}), ...(api ? { NEW_WORLD_TAURI_API_SMOKE: '1' } : {}),
+    },
     stdio: ['ignore', 'inherit', 'inherit'],
   })
   const exited = once(app, 'exit')
@@ -66,6 +70,33 @@ test('WKWebView 写出带正文的两页 A4 PDF', async () => {
     expect((await run(root, true)).library).toEqual(expectedLibrary)
     await verifyPdf(root)
   } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+test('WKWebView 本地 v1 拒绝通过脚本确认的删除请求', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'new-world-wkwebview-api-'))
+  let app
+  try {
+    await settings(root)
+    const port = await freePort()
+    await seedLocalApi(root, port)
+    const endpoint = `http://127.0.0.1:${port}/v1`
+    app = run(root, false, true)
+    void app.catch(() => {})
+    await expect.poll(async () => {
+      try { return (await fetch(endpoint + '/health')).status } catch { return 0 }
+    }).toBe(200)
+    const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' }
+    const made = await fetch(endpoint + '/ideas', { method: 'POST', headers, body: JSON.stringify({ text: 'WKWebView 协作验证' }) })
+    expect(made.status).toBe(201)
+    const { data } = await made.json()
+    const reply = await fetch(endpoint + '/ideas/' + data.idea.id + '?wait=1', { method: 'DELETE', headers })
+    expect(reply.status).toBe(403)
+    expect((await reply.json()).error.code).toBe('confirmation_rejected')
+    expect(await app).toMatchObject({ blockedSyntheticClick: true })
+  } finally {
+    await app?.catch(() => {})
     await rm(root, { recursive: true, force: true, maxRetries: 5 })
   }
 })

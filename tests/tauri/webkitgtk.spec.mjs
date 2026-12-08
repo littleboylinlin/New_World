@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { expect, test } from '@playwright/test'
 import { desktopProviderFlow } from '../desktop/provider-flow.mjs'
+import { seedLocalApi, verifyLocalApi } from './local-api.mjs'
 import { freePort, settings, tauriBinary } from './native.mjs'
 import { archivePath, expectedLibrary, exportElectron, importedLibrary, markerPath, seedElectron } from './migration.mjs'
 
@@ -56,7 +57,11 @@ async function driverAt(root, use) {
         return result.value
       })
     }
-    await use(evaluate)
+    const click = async (selector) => {
+      const element = await request(`/session/${id}/element`, 'POST', { using: 'css selector', value: selector })
+      await request(`/session/${id}/element/${element['element-6066-11e4-a52e-4f735466cecf']}/click`, 'POST', {})
+    }
+    await use(evaluate, click)
   } finally {
     try {
       if (evaluate) {
@@ -211,10 +216,19 @@ test('模型服务不受 CORS 限制，可取消正在传输的请求', async ()
   await writeFile(legacyConfig, config)
   await driverAt(root, async (evaluate) => {
     await isLibraryOpen(evaluate)
-    await desktopProviderFlow(evaluate, { supportsIncomingApi: false })
+    await desktopProviderFlow(evaluate, { supportsIncomingApi: true })
   })
   expect(await readFile(legacyConfig, 'utf8')).toBe(config)
   await access(join(profile, 'NewWorld-tauri-ai-providers.json'))
+}))
+
+test('本地 v1 保留旧令牌、人工确认、审计及停用行为', async () => profile(async (root) => {
+  const port = await freePort()
+  await seedLocalApi(root, port)
+  await driverAt(root, async (evaluate, click) => {
+    await isLibraryOpen(evaluate)
+    await verifyLocalApi(evaluate, click, root, port)
+  })
 }))
 
 test('只在首次发现旧凭据时提示重新录入，不改原密文', async () => profile(async (root) => {

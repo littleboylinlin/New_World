@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium, expect, test } from '@playwright/test'
 import { desktopBookChatFlow } from '../desktop/book-chat-flow.mjs'
+import { seedLocalApi, verifyLocalApi } from './local-api.mjs'
 import { freePort, settings, tauriBinary } from './native.mjs'
 import { printProbe } from './print-probe.js'
 import { verifyPdf } from './pdf.mjs'
@@ -106,6 +107,22 @@ test('WebView2 从 Electron 导出迁移，重启后只保留一份书库', asyn
     await verifyPdf(root)
     await access(archivePath(root))
     await access(join(root, 'NewWorld', 'IndexedDB'))
+  } finally {
+    try { await app?.close() } finally { await rm(root, { recursive: true, force: true, maxRetries: 5 }) }
+  }
+})
+
+test('WebView2 使用 Rust 本地 v1 服务和原有确认界面', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'new-world-webview2-api-'))
+  let app
+  try {
+    await settings(root)
+    const port = await freePort()
+    await seedLocalApi(root, port)
+    app = await start(root)
+    const page = await app.firstWindow()
+    await expect(page.locator('#main')).toContainText('最近项目')
+    await verifyLocalApi(page.evaluate.bind(page), (selector) => page.locator(selector).click(), root, port)
   } finally {
     try { await app?.close() } finally { await rm(root, { recursive: true, force: true, maxRetries: 5 }) }
   }

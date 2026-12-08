@@ -7,14 +7,18 @@ edition = "2021"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 base64 = "0.22"
 dirs = "6"
 fs2 = "0.4"
+getrandom = "0.3"
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+percent-encoding = "2"
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+subtle = "2"
 sys-locale = "0.3"
 tauri = { version = "2", features = ["image-png", "tray-icon"] }
 tauri-plugin-global-shortcut = "2"
@@ -22,7 +26,7 @@ tauri-plugin-autostart = "2"
 tauri-plugin-dialog = { version = "2", default-features = false, features = ["gtk3"] }
 tauri-plugin-opener = "2"
 tauri-plugin-http = { version = "2", default-features = false, features = ["rustls-tls", "charset", "http2"] }
-tokio = { version = "1", features = ["sync", "time"] }
+tokio = { version = "1", features = ["net", "sync", "time"] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2.14.1"
 tempfile = "3"
