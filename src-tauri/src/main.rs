@@ -135,6 +135,7 @@ async fn desktop_call(
             provider::storage(&window, &method, arg)
         }
         "openReferenceLink" if main => shell::open_reference(&window, arg),
+        "popupSelectionMenu" if main => capture::popup_selection_menu(&window, arg),
         #[cfg(any(windows, target_os = "linux"))]
         "getSpellingDictionaries"
         | "importSpellingDictionaries"

@@ -42,6 +42,7 @@ export function on<T>(event: string, listener: (payload: T) => void) {
 export function installDesktopAdapter() {
   const host = window.__NEW_WORLD_TAURI__
   if (window.newWorldDesktop || !host || !isTauri()) return
+  let selected: { ticket: string; text: string } | undefined
 
   async function update(method: string, tag: string) {
     try {
@@ -91,7 +92,15 @@ export function installDesktopAdapter() {
       const id = await call<string | null>('saveProject', name, bytes.length)
       return id ? writeFile(id, bytes, 'finishProject') : false
     },
-    onCommand: (listener) => on('command', listener),
+    onCommand: (listener) => {
+      on('command', listener)
+      if (host.label === 'main') on<string>('selection-idea', (ticket) => {
+        if (ticket !== selected?.ticket) return
+        const { text } = selected
+        selected = undefined
+        listener({ type: 'idea', text })
+      })
+    },
     openReferenceLink: (url) => call('openReferenceLink', url),
     ...(host.label === 'main' && host.platform !== 'darwin' ? {
       getSpellingDictionaries: () => call<SpellingState>('getSpellingDictionaries'),
@@ -186,6 +195,22 @@ export function installDesktopAdapter() {
       release: (id) => send('providerRelease', id),
     },
   }
+
+  if (host.label === 'main') document.addEventListener('contextmenu', (event) => {
+    if (!event.isTrusted || event.defaultPrevented || !(event.target instanceof Element)) return
+    const field = event.target.closest<HTMLInputElement | HTMLTextAreaElement>('input, textarea')
+    if (field instanceof HTMLInputElement && field.type === 'password') return
+    const text = (field && field.selectionStart !== null && field.selectionEnd !== null
+      ? field.value.slice(field.selectionStart, field.selectionEnd)
+      : window.getSelection()?.toString())?.trim()
+    if (!text) return
+    const editable = field ? !field.readOnly && !field.disabled
+      : Boolean(event.target.closest<HTMLElement>('[contenteditable]')?.isContentEditable)
+    const ticket = crypto.randomUUID()
+    selected = { ticket, text }
+    event.preventDefault()
+    void call('popupSelectionMenu', { ticket, editable, x: event.clientX, y: event.clientY }).catch(console.error)
+  })
 
   document.addEventListener('mousedown', (event) => {
     if (event.button !== 0 || !(event.target instanceof Element)) return
