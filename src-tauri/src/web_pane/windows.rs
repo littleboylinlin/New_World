@@ -100,12 +100,28 @@ impl NativePane {
                 })),
                 &mut token,
             )?;
+        let certificate = state.clone();
         webview
             .cast::<ICoreWebView2_14>()?
             .add_ServerCertificateErrorDetected(
-                &ServerCertificateErrorDetectedEventHandler::create(Box::new(|_, args| {
+                &ServerCertificateErrorDetectedEventHandler::create(Box::new(move |_, args| {
                     if let Some(args) = args {
                         args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL)?;
+                        let url = string(|out| args.RequestUri(out))?;
+                        let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+                        args.ErrorStatus(&mut status)?;
+                        let mut page = certificate.page.borrow_mut();
+                        if web_url(&url) == web_url(&page.url) && web_url(&url).is_some() {
+                            page.error = Some(Failure {
+                                kind: "certificate",
+                                code: status.0,
+                                description: format!("WebView2 ({})", status.0),
+                                url,
+                            });
+                            page.loading = false;
+                            drop(page);
+                            certificate.report(None);
+                        }
                     }
                     Ok(())
                 })),
@@ -304,7 +320,10 @@ unsafe fn navigation(view: &ICoreWebView2, state: &Rc<PaneState>) -> windows::co
             args.WebErrorStatus(&mut status)?;
             let mut page = completed.page.borrow_mut();
             page.loading = false;
-            if !success.as_bool() && status != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
+            if page.error.is_none()
+                && !success.as_bool()
+                && status != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED
+            {
                 let certificate = matches!(
                     status,
                     COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_COMMON_NAME_IS_INCORRECT

@@ -162,10 +162,15 @@ export function webPane(options: WebPaneOptions) {
     const target = addressFor(input)
     if (!target) return
     if ('blocked' in target) { showNotice(t('web.blocked')); address.value = state.url ?? ''; return }
-    await ensure()
-    start.hidden = true
-    address.value = target.url
-    await call('navigate', target.url)
+    try {
+      await ensure()
+      start.hidden = true
+      address.value = target.url
+      await call('navigate', target.url)
+    } catch (problem) {
+      if (created) await created.catch(() => { created = undefined })
+      update({ id, url: target.url, loading: false, error: { kind: 'failed', code: -1, description: String(problem), url: target.url } })
+    }
   }
   form.addEventListener('submit', (event) => { event.preventDefault(); void go(address.value); address.blur() })
   address.addEventListener('focus', () => address.select())
