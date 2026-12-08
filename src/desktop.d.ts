@@ -144,6 +144,11 @@ interface Window {
     importSpellingDictionaries?: () => Promise<SpellingResult>
     downloadSpellingDictionary?: (link: string) => Promise<SpellingResult>
     removeSpellingDictionary?: (language: string) => Promise<SpellingState>
+    checkSpellingWords?: (words: string[]) => Promise<string[]>
+    learnSpellingWord?: (word: string) => Promise<void>
+    chooseSpellingSuggestion?: (word: string, ticket: string, x: number, y: number) => Promise<void>
+    onSpellingChanged?: (listener: () => void) => () => void
+    onSpellingChoice?: (listener: (choice: { ticket: string; suggestion?: string }) => void) => () => void
     aiProvider: import('../shared/ai-provider/types.mjs').AiProviderDesktopBridge
     getAiState?: () => Promise<AiSettingsState>
     setAiEnabled?: (enabled: boolean) => Promise<AiSettingsState>

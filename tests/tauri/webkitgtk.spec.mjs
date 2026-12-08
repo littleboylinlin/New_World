@@ -231,6 +231,21 @@ test('本地 v1 保留旧令牌、人工确认、审计及停用行为', async (
   })
 }))
 
+test('离线词典识别词形并保留学习的词', async () => profile(async (root) => {
+  await driverAt(root, async (evaluate) => {
+    await isLibraryOpen(evaluate)
+    expect(await evaluate(() => window.newWorldDesktop.getSpellingDictionaries()))
+      .toEqual({ supported: true, bundled: ['en-US', 'en-GB'], added: [] })
+    expect(await evaluate(() => window.newWorldDesktop.checkSpellingWords(['teh', 'adventuring', 'colour', 'zqplk'])))
+      .toEqual(['teh', 'zqplk'])
+    await evaluate(() => window.newWorldDesktop.learnSpellingWord('zqplk'))
+  })
+  await driverAt(root, async (evaluate) => {
+    await isLibraryOpen(evaluate)
+    expect(await evaluate(() => window.newWorldDesktop.checkSpellingWords(['zqplk', 'teh']))).toEqual(['teh'])
+  })
+}))
+
 test('只在首次发现旧凭据时提示重新录入，不改原密文', async () => profile(async (root) => {
   const home = join(root, 'NewWorld')
   await mkdir(home)

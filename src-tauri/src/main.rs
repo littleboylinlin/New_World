@@ -20,6 +20,8 @@ mod project;
 mod provider;
 mod secondary;
 mod shell;
+#[cfg(any(windows, target_os = "linux"))]
+mod spelling;
 mod updates;
 mod vault;
 #[cfg(any(windows, target_os = "macos"))]
@@ -133,6 +135,18 @@ async fn desktop_call(
             provider::storage(&window, &method, arg)
         }
         "openReferenceLink" if main => shell::open_reference(&window, arg),
+        #[cfg(any(windows, target_os = "linux"))]
+        "getSpellingDictionaries"
+        | "importSpellingDictionaries"
+        | "downloadSpellingDictionary"
+        | "removeSpellingDictionary"
+        | "checkSpellingWords"
+        | "learnSpellingWord"
+        | "chooseSpellingSuggestion"
+            if main =>
+        {
+            spelling::call(&window, &method, arg).await
+        }
         #[cfg(any(windows, target_os = "macos"))]
         "webPane" if main => web_pane::call(&window, args).await,
         "openReadingWindow" | "openStorySettings" if main => secondary::call(&window, &method, arg),
@@ -285,6 +299,8 @@ fn main() {
             app.manage(secondary::Secondary::default());
             app.manage(updates::Updates::default());
             app.manage(provider::Provider::default());
+            #[cfg(any(windows, target_os = "linux"))]
+            app.manage(spelling::Spelling::default());
             app.manage(capture::Capture::new(app.handle(), &paths.app_data));
             app.manage(local_api::LocalApi::new(app.handle(), &paths.app_data));
             app.manage(paths);
@@ -319,7 +335,11 @@ fn main() {
             );
             Ok(())
         })
-        .on_menu_event(capture::menu_event)
+        .on_menu_event(|app, event| {
+            #[cfg(any(windows, target_os = "linux"))]
+            spelling::menu_event(app, &event);
+            capture::menu_event(app, event);
+        })
         .on_permission_request(|webview, kind| {
             use tauri::webview::{PermissionKind, PermissionResponse};
             if webview.label() == "main" && matches!(kind, PermissionKind::Notifications) {

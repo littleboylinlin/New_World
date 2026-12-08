@@ -17,6 +17,11 @@
   },
   "bundle": {
     "active": true,
+    "resources": {
+      "../desktop/dictionaries/licenses/": "licenses/dictionaries/",
+      "../desktop/dictionaries/README.md": "licenses/dictionaries/README.md",
+      "licenses/hunspell/": "licenses/hunspell/"
+    },
     "icon": [
       "../desktop/icon.png",
       "../desktop/icon.icns",

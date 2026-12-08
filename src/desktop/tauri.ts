@@ -93,6 +93,18 @@ export function installDesktopAdapter() {
     },
     onCommand: (listener) => on('command', listener),
     openReferenceLink: (url) => call('openReferenceLink', url),
+    ...(host.label === 'main' && host.platform !== 'darwin' ? {
+      getSpellingDictionaries: () => call<SpellingState>('getSpellingDictionaries'),
+      importSpellingDictionaries: () => call<SpellingResult>('importSpellingDictionaries'),
+      downloadSpellingDictionary: (link: string) => call<SpellingResult>('downloadSpellingDictionary', link),
+      removeSpellingDictionary: (language: string) => call<SpellingState>('removeSpellingDictionary', language),
+      checkSpellingWords: (words: string[]) => call<string[]>('checkSpellingWords', words),
+      learnSpellingWord: (word: string) => call<void>('learnSpellingWord', word),
+      chooseSpellingSuggestion: (word: string, ticket: string, x: number, y: number) =>
+        call<void>('chooseSpellingSuggestion', { word, ticket, x, y }),
+      onSpellingChanged: (listener: () => void) => on('spelling-changed', listener),
+      onSpellingChoice: (listener: (choice: { ticket: string; suggestion?: string }) => void) => on('spelling-choice', listener),
+    } : {}),
     ...(host.webPanes ? {
       web: (action: WebPaneAction, id: string, ...args: unknown[]) => call('webPane', action, id,
         ...(action === 'place' ? [...args, devicePixelRatio] : args)),

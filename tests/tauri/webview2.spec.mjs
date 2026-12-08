@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { access, mkdtemp, readFile, rm, unlink } from 'node:fs/promises'
+import { access, copyFile, mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -244,6 +244,63 @@ test('Windows 继承旧版启动项并遵守系统禁用状态', async () => {
       await Promise.all([reg('delete', run, '/v', name, '/f'), reg('delete', approvals, '/v', name, '/f'), reg('delete', legacy, '/v', backup, '/f')].map((job) => job.catch(() => {})))
       await rm(root, { recursive: true, force: true, maxRetries: 5 })
     }
+  }
+})
+
+test('WebView2 保留旧词典、正文拼写检查和原生更正菜单', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'new-world-webview2-spelling-'))
+  const profile = join(root, 'NewWorld')
+  const dictionaries = join(profile, 'Dictionaries')
+  const personal = join(profile, 'Custom Dictionary.txt')
+  const oldWord = 'qzNewWorld\n'
+  let app
+  try {
+    await settings(root)
+    await mkdir(dictionaries, { recursive: true })
+    await copyFile('desktop/dictionaries/en-US-10-2.bdic', join(dictionaries, 'en-AU-10-2.bdic'))
+    await writeFile(personal, `${oldWord}checksum_v1 = ${createHash('md5').update(oldWord).digest('hex')}`)
+    app = await start(root)
+    const page = await app.firstWindow()
+    await expect(page.locator('#main')).toContainText('最近项目')
+    await page.getByRole('link', { name: '设置', exact: true }).click()
+    await page.locator('.settings-nav-item[data-category="appearance"]').click()
+    const list = page.getByRole('list', { name: '拼写词典' })
+    await expect(list.getByRole('listitem')).toHaveCount(3)
+    await expect(list).toContainText('en-AU')
+    await list.getByRole('listitem').filter({ hasText: 'en-AU' }).getByRole('button').click()
+    await expect(list.getByRole('listitem')).toHaveCount(2)
+    await expect(access(join(dictionaries, 'en-AU-10-2.bdic'))).rejects.toMatchObject({ code: 'ENOENT' })
+
+    await page.locator('#writing-link').click()
+    await page.locator('[data-filter="original"]').click()
+    await startWork(page)
+    await page.getByRole('textbox', { name: '作品名' }).fill('拼写检查')
+    await page.getByRole('button', { name: '创建小说' }).click()
+    const manuscript = page.getByRole('textbox', { name: '章节正文' })
+    await expect(manuscript).toBeVisible()
+    await page.getByRole('button', { name: '外观', exact: true }).click()
+    const spelling = page.getByRole('group', { name: '外观' }).getByRole('checkbox', { name: '拼写检查' })
+    await spelling.check()
+    await page.keyboard.press('Escape')
+    await manuscript.click()
+    await page.keyboard.insertText('teh adventuring colour qzNewWorld 中文')
+    const marked = manuscript.locator('.misspelled-word')
+    await expect(marked).toHaveText(['teh'])
+    await marked.click({ button: 'right' })
+    await execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      "Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.SendKeys]::SendWait('{HOME}{ENTER}')"], { timeout: 10_000 })
+    await expect(manuscript).toHaveText('the adventuring colour qzNewWorld 中文')
+    await expect(marked).toHaveCount(0)
+
+    await page.evaluate(() => window.newWorldDesktop.learnSpellingWord('zqplk'))
+    await app.close()
+    app = await start(root)
+    const restarted = await app.firstWindow()
+    expect(await restarted.evaluate(() => window.newWorldDesktop.checkSpellingWords(['qzNewWorld', 'zqplk', 'teh'])))
+      .toEqual(['teh'])
+    expect(await readFile(personal, 'utf8')).toContain(`${oldWord}zqplk\n`)
+  } finally {
+    try { await app?.close() } finally { await rm(root, { recursive: true, force: true, maxRetries: 5 }) }
   }
 })
 

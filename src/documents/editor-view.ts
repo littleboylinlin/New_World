@@ -53,6 +53,7 @@ import './editor.css'
 import { createLinkedTask, takeTaskJump } from '../tasks/links'
 import { hashDocumentContent } from '../confirm-state'
 import { writingMotion } from './writing-motion'
+import { DesktopSpelling } from './spelling'
 import { applyPlace, measurePlace } from './place'
 import { isWebPane, mountSplitEditor } from './split-editor'
 import { canBrowse } from './web-pane'
@@ -428,8 +429,9 @@ export async function renderEdition(
 
   const scroller = element('div', 'editor-scroll')
   const paper = element('div', 'editor-paper')
+  const desktopSpelling = Boolean(window.newWorldDesktop?.checkSpellingWords)
   // The text inherits spell checking from here; the rest of the page never checks spelling.
-  paper.spellcheck = appearance().spellcheck
+  paper.spellcheck = !desktopSpelling && appearance().spellcheck
   scroller.append(paper)
   const mainPaneNode = element('section', 'main-pane')
   mainPaneNode.setAttribute('aria-label', t('editor.chapterText'))
@@ -953,7 +955,9 @@ export async function renderEdition(
     status.textContent = t('editor.saved')
     error.hidden = saveActions.hidden = true
     editor = new Editor({
-      element: paper, extensions: [...documentExtensions, SearchHighlight, AnnotationDecorations, AiSuggestions], content: next.content, editable: editing,
+      element: paper,
+      extensions: [...documentExtensions, SearchHighlight, AnnotationDecorations, AiSuggestions, ...(desktopSpelling ? [DesktopSpelling] : [])],
+      content: next.content, editable: editing,
       editorProps: {
         handleScrollToSelection: () => caret?.handlesScroll() ?? false,
         attributes: { class: 'novel-body', 'aria-label': t('editor.chapterText'), 'aria-multiline': 'true', ...(turn ? { 'data-turn': turn } : {}) },
@@ -1311,7 +1315,7 @@ export async function renderEdition(
   document.addEventListener('visibilitychange', () => { if (document.hidden) { capturePlace(); void flush() } }, { signal })
   window.addEventListener('pagehide', () => { capturePlace(); void flush() }, { signal })
   coarse.addEventListener('change', () => bar.layout(), { signal })
-  const stopFollowing = onAppearanceChange((value) => { paper.spellcheck = value.spellcheck; bar.layout() })
+  const stopFollowing = onAppearanceChange((value) => { paper.spellcheck = !desktopSpelling && value.spellcheck; bar.layout() })
   const session: ActiveEditionSession = {
     library: edition.library,
     bookId: edition.bookId,
