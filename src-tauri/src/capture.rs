@@ -369,7 +369,11 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 }
 
 pub fn menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
-    match event.id().as_ref() {
+    menu_action(app, event.id().as_ref());
+}
+
+pub fn menu_action(app: &AppHandle, action: &str) {
+    match action {
         "tray-capture" => {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {

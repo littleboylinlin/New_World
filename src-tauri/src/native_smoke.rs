@@ -26,10 +26,54 @@ pub fn run(webview: &Webview) {
         let probe = include_str!("../../tests/tauri/native-probe.js");
         let pdf = std::env::var_os("NEW_WORLD_TAURI_PDF_SMOKE").is_some();
         let local_api = std::env::var_os("NEW_WORLD_TAURI_API_SMOKE").is_some();
+        let dock = std::env::var_os("NEW_WORLD_TAURI_DOCK_SMOKE").is_some();
         let _ = webview.eval(format!(
-            "{{ {library}\n {print}\n const testPdf = {pdf};\n const testLocalApi = {local_api};\n {probe}\n }}"
+            "{{ {library}\n {print}\n const testPdf = {pdf};\n const testLocalApi = {local_api};\n const testDock = {dock};\n {probe}\n }}"
         ));
     }
+}
+
+pub async fn dock(window: &WebviewWindow, activate: bool) -> Result<Value, String> {
+    use objc2::{runtime::NSObjectProtocol, sel, MainThreadMarker};
+    use objc2_app_kit::{NSApplication, NSApplicationDelegate};
+    use serde_json::json;
+
+    if !enabled() || window.label() != "main" {
+        return Err("Native smoke fixture is disabled".into());
+    }
+    let app = window.app_handle().clone();
+    let (send, received) = tokio::sync::oneshot::channel();
+    window
+        .run_on_main_thread(move || {
+            let read = || -> Result<Value, String> {
+                let main = MainThreadMarker::new().ok_or("AppKit main thread is unavailable")?;
+                let application = NSApplication::sharedApplication(main);
+                let delegate = application
+                    .delegate()
+                    .ok_or("No AppKit application delegate")?;
+                if !delegate.respondsToSelector(sel!(applicationDockMenu:)) {
+                    return Err("The native Dock menu callback is missing".into());
+                }
+                let menu = delegate
+                    .applicationDockMenu(&application)
+                    .ok_or("No native Dock menu")?;
+                let titles: Vec<_> = (0..menu.numberOfItems())
+                    .filter_map(|index| {
+                        menu.itemAtIndex(index).map(|item| item.title().to_string())
+                    })
+                    .collect();
+                if activate && !titles.is_empty() {
+                    menu.performActionForItemAtIndex(0);
+                }
+                let capture = app
+                    .get_webview_window("capture")
+                    .is_some_and(|window| window.is_visible().unwrap_or(false));
+                Ok(json!({ "titles": titles, "capture": capture }))
+            };
+            let _ = send.send(read());
+        })
+        .map_err(crate::error)?;
+    received.await.map_err(crate::error)?
 }
 
 pub fn result(window: &WebviewWindow, value: &Value) -> Result<Value, String> {

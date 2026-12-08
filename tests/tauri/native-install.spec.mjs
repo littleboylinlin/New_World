@@ -11,13 +11,14 @@ import { verifyPdf } from './pdf.mjs'
 
 test.skip(process.platform !== 'darwin', 'Requires the actual WKWebView in the macOS installer.')
 
-async function run(root, pdf = false, api = false) {
+async function run(root, pdf = false, api = false, dock = false) {
   const output = join(root, 'native-smoke.json')
   await unlink(output).catch((error) => { if (error.code !== 'ENOENT') throw error })
   const app = spawn(tauriBinary, [], {
     env: {
       ...process.env, NEW_WORLD_TAURI_TEST_APP_DATA: root, NEW_WORLD_TAURI_NATIVE_SMOKE: '1', NEW_WORLD_DISABLE_INTRO: '1',
       ...(pdf ? { NEW_WORLD_TAURI_PDF_SMOKE: '1' } : {}), ...(api ? { NEW_WORLD_TAURI_API_SMOKE: '1' } : {}),
+      ...(dock ? { NEW_WORLD_TAURI_DOCK_SMOKE: '1' } : {}),
     },
     stdio: ['ignore', 'inherit', 'inherit'],
   })
@@ -55,6 +56,16 @@ test('WKWebView 校验桥接版导出并保留原稿和偏好', async () => {
     expect((await run(root)).library).toEqual(expectedLibrary)
     await access(archivePath(root))
     await access(join(root, 'NewWorld', 'IndexedDB'))
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+test('AppKit Dock 菜单保留原有入口并打开速记窗口', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'new-world-macos-dock-'))
+  try {
+    await settings(root)
+    expect((await run(root, false, false, true)).dockMenu).toEqual(['快速记录', '新建小说', '灵感'])
   } finally {
     await rm(root, { recursive: true, force: true, maxRetries: 5 })
   }

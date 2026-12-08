@@ -1,5 +1,7 @@
 use tauri::AppHandle;
 
+#[cfg(target_os = "macos")]
+pub mod macos;
 #[cfg(windows)]
 mod windows;
 
@@ -65,7 +67,7 @@ pub fn menu(app: &AppHandle) -> tauri::Result<()> {
         ],
     )?;
     app.set_menu(Menu::with_items(app, &[&application, &edit, &view])?)?;
-    Ok(())
+    macos::refresh_dock(app)
 }
 
 #[cfg(windows)]

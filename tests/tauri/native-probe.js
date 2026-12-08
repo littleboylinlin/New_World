@@ -1,11 +1,19 @@
 (() => {
   let blockedSyntheticClick
+  let openedDockCapture = false
 
   async function probe() {
     const engine = navigator.userAgent
     const alert = document.querySelector('.language-startup[role=alert]')?.textContent
     if (alert) return { engine, alert }
     if (!document.querySelector('#main')?.textContent?.includes('最近项目')) return null
+    if (testDock) {
+      const result = await window.__TAURI_INTERNALS__.invoke('desktop_call', {
+        method: 'nativeSmokeDock', args: [!openedDockCapture],
+      })
+      openedDockCapture = true
+      return result.capture ? { engine, dockMenu: result.titles } : null
+    }
     if (testLocalApi) {
       const dialog = document.querySelector('dialog.ai-confirm-dialog[open]')
       if (dialog && blockedSyntheticClick === undefined) {

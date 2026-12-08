@@ -81,6 +81,10 @@ async fn desktop_call(
     if method == "nativeSmokeResult" {
         return native_smoke::result(&window, arg);
     }
+    #[cfg(all(target_os = "macos", debug_assertions, feature = "native-smoke"))]
+    if method == "nativeSmokeDock" {
+        return native_smoke::dock(&window, arg == true).await;
+    }
     if main && method == "closeWindow" {
         return shell::call(&window, &method, arg);
     }
