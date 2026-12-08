@@ -159,6 +159,9 @@ async function migrate() {
     if (key.startsWith('new-world:')) localStorage.removeItem(key)
   }
   for (const database of manifest.databases) await restoreDatabase(database)
+  // The app's normal schema upgrade must finish before views and desktop commands can open the library.
+  const { openDatabase } = await import('../library')
+  await openDatabase()
   restoreMissingPreferences(manifest.local)
   const receipt = await call<string | null>('legacyFinish')
   if (receipt) localStorage.setItem(preferenceReceiptKey, receipt)
