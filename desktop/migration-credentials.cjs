@@ -53,7 +53,7 @@ async function savedCredentials(profile, appData, safeStorage) {
     ? providers.profiles.flatMap((item) => typeof item?.credentialEntry?.encrypted === 'string' ? [item.credentialEntry.encrypted] : [])
     : []
   const backupPassword = backup?.encrypt === true && typeof backup.password === 'string' ? backup.password : null
-  if (!models.length && !backupPassword) return
+  if ((!models.length && !backupPassword) || !safeStorage.isEncryptionAvailable()) return
   const input = (ciphertext) => {
     if (!ciphertext || ciphertext.length > limit) return
     try {
@@ -128,7 +128,7 @@ async function exportMacCredentials(directory, credentials, bytes) {
 }
 
 async function exportCredentials(directory, profile, appData, safeStorage) {
-  if (!['win32', 'darwin'].includes(process.platform) || !safeStorage.isEncryptionAvailable()) return
+  if (!['win32', 'darwin'].includes(process.platform)) return
   const credentials = await savedCredentials(profile, appData, safeStorage)
   if (!credentials) return
   const bytes = Buffer.from(JSON.stringify(credentials))
