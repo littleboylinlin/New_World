@@ -2,7 +2,7 @@ const { WebContentsView, ipcMain } = require('electron')
 const { createHash } = require('node:crypto')
 const { mkdir, open, readFile, rename, rm } = require('node:fs/promises')
 const { join } = require('node:path')
-const { exportWindowsCredentials } = require('./migration-credentials.cjs')
+const { exportCredentials } = require('./migration-credentials.cjs')
 
 const migrationPage = 'new-world://app/__migration__'
 const databases = ['new-world-library', 'new-world-ai-providers']
@@ -24,9 +24,9 @@ async function exportProfile(profile, version, session, appData, safeStorage) {
   const temp = join(directory, '.library.ndjson.tmp')
   await mkdir(directory, { recursive: true, mode: 0o700 })
   try {
-    await exportWindowsCredentials(directory, profile, appData, safeStorage)
+    await exportCredentials(directory, profile, appData, safeStorage)
   } catch {
-    console.warn('New World could not export credentials using Windows data protection.')
+    console.warn('New World could not export credentials using the system key store.')
   }
   // The single Electron instance owns this file. It may remain after a forced shutdown.
   await rm(temp, { force: true })

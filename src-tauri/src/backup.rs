@@ -61,7 +61,7 @@ pub(crate) fn has_legacy_password(app: &AppHandle) -> bool {
         .is_some_and(vault::is_legacy)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub(crate) fn recover_credentials<'a>(app: &AppHandle, recover: impl Fn(&str) -> Option<&'a str>) -> Result<(), String> {
     let backups = app.state::<Backups>();
     let _guard = backups.0.lock().unwrap();

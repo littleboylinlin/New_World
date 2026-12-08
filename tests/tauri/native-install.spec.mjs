@@ -1,8 +1,9 @@
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { access, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
 import { expect, test } from '@playwright/test'
 import { seedLocalApi, token } from './local-api.mjs'
 import { archivePath, expectedLibrary, exportElectron, markerPath, seedElectron } from './migration.mjs'
@@ -10,6 +11,8 @@ import { freePort, settings, tauriBinary } from './native.mjs'
 import { verifyPdf } from './pdf.mjs'
 
 test.skip(process.platform !== 'darwin', 'Requires the actual WKWebView in the macOS installer.')
+
+const security = promisify(execFile)
 
 async function run(root, pdf = false, api = false, dock = false) {
   const output = join(root, 'native-smoke.json')
@@ -67,6 +70,35 @@ test('AppKit Dock 菜单保留原有入口并打开速记窗口', async () => {
     await settings(root)
     expect((await run(root, false, false, true)).dockMenu).toEqual(['快速记录', '新建小说', '灵感'])
   } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+test('macOS 过渡版加密导出旧凭据，重复导出重用钥匙串条目', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'new-world-macos-keychain-'))
+  const service = 'com.littleboylinlin.newworld.migration'
+  const account = (id) => ['-s', service, '-a', id]
+  let envelope
+  try {
+    await settings(root)
+    await seedElectron(root, 'https://model.example.invalid/v1')
+    const backup = join(root, 'NewWorld-backup.json')
+    const provider = join(root, 'NewWorld', 'NewWorld-ai-providers.json')
+    const original = await Promise.all([readFile(backup, 'utf8'), readFile(provider, 'utf8')])
+    const bundle = join(root, 'NewWorld', 'NewWorld-migration', 'macos-credentials.json')
+    await exportElectron(root)
+    const bytes = await readFile(bundle, 'utf8')
+    envelope = JSON.parse(bytes)
+    expect(envelope).toMatchObject({ version: 1, keyId: expect.stringMatching(/^[a-f0-9-]{36}$/), encrypted: expect.any(String) })
+    expect(bytes).not.toContain('migration-fixture-')
+    await security('/usr/bin/security', ['find-generic-password', ...account(envelope.keyId)], { timeout: 5000 })
+    await exportElectron(root)
+    expect(await readFile(bundle, 'utf8')).toBe(bytes)
+    expect(await Promise.all([readFile(backup, 'utf8'), readFile(provider, 'utf8')])).toEqual(original)
+  } finally {
+    if (envelope?.keyId) {
+      await security('/usr/bin/security', ['delete-generic-password', ...account(envelope.keyId)], { timeout: 5000 }).catch(() => {})
+    }
     await rm(root, { recursive: true, force: true, maxRetries: 5 })
   }
 })

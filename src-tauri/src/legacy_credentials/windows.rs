@@ -1,7 +1,7 @@
-use crate::{backup, error, provider, Paths};
+use super::transfer::{Credentials, MAX_ENVELOPE};
+use crate::{error, Paths};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use std::{fs::File, io::Read, ptr};
 use tauri::{AppHandle, Manager};
 use windows_sys::Win32::{
@@ -11,37 +11,11 @@ use windows_sys::Win32::{
 use zeroize::Zeroize;
 
 const CONTEXT: &[u8] = b"NewWorld Windows credential migration v1";
-const MAX_ENVELOPE: u64 = 1024 * 1024;
 
 #[derive(Deserialize)]
 struct Envelope {
     version: u8,
     encrypted: String,
-}
-
-#[derive(Deserialize)]
-struct Credentials {
-    models: Vec<Credential>,
-    backup: Option<Credential>,
-}
-
-#[derive(Deserialize)]
-struct Credential {
-    fingerprint: String,
-    secret: String,
-}
-
-impl Credential {
-    fn for_reference(&self, reference: &str) -> Option<&str> {
-        let digest = format!("{:x}", Sha256::digest(reference.as_bytes()));
-        (self.fingerprint == digest && !self.secret.is_empty()).then_some(self.secret.as_str())
-    }
-}
-
-impl Drop for Credential {
-    fn drop(&mut self) {
-        self.secret.zeroize();
-    }
 }
 
 fn blob(bytes: &mut [u8]) -> CRYPT_INTEGER_BLOB {
@@ -103,13 +77,5 @@ pub fn recover(app: &AppHandle) {
     let Ok(saved) = decrypt(&mut encrypted) else {
         return;
     };
-    if let Some(password) = saved.backup.as_ref() {
-        let _ = backup::recover_credentials(app, |reference| password.for_reference(reference));
-    }
-    let _ = provider::recover_credentials(app, |reference| {
-        saved
-            .models
-            .iter()
-            .find_map(|model| model.for_reference(reference))
-    });
+    let _ = saved.restore(app);
 }

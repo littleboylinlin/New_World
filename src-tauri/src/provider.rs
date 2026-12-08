@@ -203,7 +203,7 @@ pub(crate) fn has_legacy_credentials(paths: &Paths) -> bool {
         .is_ok_and(|state| saved_secrets(&state).into_iter().any(vault::is_legacy))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub(crate) fn recover_credentials<'a>(app: &AppHandle, recover: impl Fn(&str) -> Option<&'a str>) -> Result<(), String> {
     let provider = app.state::<Provider>();
     let _guard = provider.state_file.lock().unwrap();

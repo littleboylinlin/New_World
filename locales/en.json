@@ -276,7 +276,7 @@
   "settings.updates": "Help and updates",
   "settings.browserManaged": "Managed by browser",
   "migration.credentialsTitle": "Re-enter saved credentials",
-  "migration.credentialsExplanation": "The Electron version protected these credentials using the system keychain. Tauri uses its own keychain entries, so the saved credentials have to be entered again.",
+  "migration.credentialsExplanation": "The Electron version protected these credentials using the system keychain. Re-enter the credentials that the system could not authorize New World to read.",
   "migration.credentialsModel": "In Settings → AI integration, re-enter the model API keys and secret headers you saved.",
   "migration.credentialsBackup": "In Settings → Backup & restore, re-enter the automatic backup password. The original password still opens your existing encrypted backups.",
   "migration.credentialsAcknowledge": "Got it",
