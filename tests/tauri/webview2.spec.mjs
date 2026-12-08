@@ -7,7 +7,9 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { chromium, expect, test } from '@playwright/test'
 import { desktopBookChatFlow } from '../desktop/book-chat-flow.mjs'
+import { openWebPane, partitionFiles, startSite } from '../desktop/web-helpers.mjs'
 import { fakeAiService } from '../helpers/fake-ai.mjs'
+import { startWork } from '../navigation-helpers.mjs'
 import { seedLocalApi, verifyLocalApi } from './local-api.mjs'
 import { freePort, settings, tauriBinary } from './native.mjs'
 import { printProbe } from './print-probe.js'
@@ -240,6 +242,64 @@ test('Windows 继承旧版启动项并遵守系统禁用状态', async () => {
   } finally {
     try { await app?.close() } finally {
       await Promise.all([reg('delete', run, '/v', name, '/f'), reg('delete', approvals, '/v', name, '/f'), reg('delete', legacy, '/v', backup, '/f')].map((job) => job.catch(() => {})))
+      await rm(root, { recursive: true, force: true, maxRetries: 5 })
+    }
+  }
+})
+
+test('WebView2 网页块在原有分屏内无痕浏览和截屏', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'new-world-webview2-web-pane-'))
+  let app
+  let site
+  try {
+    await settings(root)
+    site = await startSite({ secure: true })
+    app = await start(root)
+    const page = await app.firstWindow()
+    await expect(page.locator('#main')).toContainText('最近项目')
+    await page.evaluate(() => { location.hash = '#/writing' })
+    await expect(page.locator('.shelf-content')).toBeVisible()
+    await startWork(page)
+    await page.getByRole('textbox', { name: '作品名', exact: true }).fill('WebView2 网页参考')
+    await page.getByRole('button', { name: '创建小说', exact: true }).click()
+    await expect(page.getByRole('textbox', { name: '章节正文', exact: true })).toBeVisible()
+
+    async function usePane(pane) {
+      const id = await pane.evaluate((node) => node.closest('.split-pane')?.dataset.pane)
+      expect(id).toBeTruthy()
+      return (action, ...args) => page.evaluate(({ id, action, args }) => window.newWorldDesktop.web(action, id, ...args), { id, action, args })
+    }
+
+    let pane = await openWebPane(page, `${site.url}/set`)
+    let web = await usePane(pane)
+    const title = async () => (await web('state')).title
+    await expect.poll(title, { timeout: 15_000 }).toBe('set')
+    await web('navigate', `${site.url}/read`)
+    const storage = async () => {
+      try { return JSON.parse(await title()) } catch { return null }
+    }
+    await expect.poll(storage).toMatchObject({ cookie: expect.stringContaining('server=1'), local: 1, idb: 1 })
+    await expect.poll(storage).toMatchObject({ cookie: expect.stringContaining('script=1') })
+    await pane.getByRole('button', { name: '关闭网页' }).click()
+
+    pane = await openWebPane(page, `${site.url}/read`)
+    web = await usePane(pane)
+    await expect.poll(storage).toEqual({ cookie: '', local: 0, idb: 0 })
+    expect(await web('navigate', 'file:///C:/Windows/win.ini')).toBe(false)
+    expect(await web('navigate', 'javascript:document.title="ran"')).toBe(false)
+    expect((await web('state')).url).toBe(`${site.url}/read`)
+    await web('navigate', `${site.url}/page?title=网页正文`)
+    await expect.poll(title).toBe('网页正文')
+    expect(await web('pageText')).toMatchObject({ text: expect.stringContaining('海边的灯塔在雾里一圈一圈地转。'), title: '网页正文' })
+    await expect.poll(async () => (await web('capture')).split(',')[0]).toBe('data:image/png;base64')
+    await web('navigate', `${site.secureUrl}/page?title=private`)
+    await expect(pane.getByRole('heading', { name: '无法安全连接到这个网站' })).toBeVisible()
+    expect(await title()).not.toBe('private')
+    await pane.getByRole('button', { name: '关闭网页' }).click()
+    expect(await partitionFiles(join(root, 'NewWorld'))).toEqual([])
+  } finally {
+    try { await app?.close() } finally {
+      await site?.close()
       await rm(root, { recursive: true, force: true, maxRetries: 5 })
     }
   }

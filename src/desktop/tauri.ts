@@ -4,7 +4,7 @@ import { listen } from '@tauri-apps/api/event'
 import { readFile, writeFile } from './file-transfer'
 
 type Desktop = NonNullable<Window['newWorldDesktop']>
-type Host = Pick<Desktop, 'platform' | 'arch'> & { label: string; version: string; signedUpdates: boolean }
+type Host = Pick<Desktop, 'platform' | 'arch'> & { label: string; version: string; signedUpdates: boolean; webPanes: boolean }
 
 declare global {
   interface Window {
@@ -93,6 +93,12 @@ export function installDesktopAdapter() {
     },
     onCommand: (listener) => on('command', listener),
     openReferenceLink: (url) => call('openReferenceLink', url),
+    ...(host.webPanes ? {
+      web: (action: WebPaneAction, id: string, ...args: unknown[]) => call('webPane', action, id,
+        ...(action === 'place' ? [...args, devicePixelRatio] : args)),
+      onWebState: (listener: (state: WebPaneState) => void) => on('web-state', listener),
+      onWebKeep: (listener: (entry: WebKeepEntry) => void) => on('web-keep', listener),
+    } : {}),
     openReadingWindow: (hash) => call('openReadingWindow', hash),
     openStorySettings: (hash) => call('openStorySettings', hash),
     openStoryEditor: (hash) => call('openStoryEditor', hash),

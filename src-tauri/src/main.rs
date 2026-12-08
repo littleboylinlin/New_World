@@ -22,6 +22,8 @@ mod secondary;
 mod shell;
 mod updates;
 mod vault;
+#[cfg(windows)]
+mod web_pane;
 
 use profile::Paths;
 use serde_json::{json, Value};
@@ -131,6 +133,8 @@ async fn desktop_call(
             provider::storage(&window, &method, arg)
         }
         "openReferenceLink" if main => shell::open_reference(&window, arg),
+        #[cfg(windows)]
+        "webPane" if main => web_pane::call(&window, args).await,
         "openReadingWindow" | "openStorySettings" if main => secondary::call(&window, &method, arg),
         "openStoryEditor" | "newStoryWindow" | "reportStoryReady" if story => {
             secondary::call(&window, &method, arg)
@@ -327,6 +331,8 @@ fn main() {
         .on_page_load(|_webview, _payload| {
             if _webview.label() == "main" && _payload.event() == tauri::webview::PageLoadEvent::Started {
                 local_api::LocalApi::reset(_webview.app_handle());
+                #[cfg(windows)]
+                web_pane::close_all();
             }
             #[cfg(all(target_os = "macos", debug_assertions, feature = "native-smoke"))]
             if _payload.event() == tauri::webview::PageLoadEvent::Finished {
@@ -346,6 +352,8 @@ fn main() {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 if window.label() == "main" {
                     local_api::LocalApi::reset(window.app_handle());
+                    #[cfg(windows)]
+                    web_pane::close_all();
                 }
                 provider::clear_owner(window.app_handle(), window.label());
             }
@@ -353,6 +361,10 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("could not launch New World");
     app.run(|_app, _event| {
+        #[cfg(windows)]
+        if matches!(_event, tauri::RunEvent::Exit) {
+            web_pane::close_all();
+        }
         #[cfg(target_os = "macos")]
         match _event {
             tauri::RunEvent::Opened { urls } => project::queue(
