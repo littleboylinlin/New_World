@@ -4,7 +4,9 @@ import { listen } from '@tauri-apps/api/event'
 import { readFile, writeFile } from './file-transfer'
 
 type Desktop = NonNullable<Window['newWorldDesktop']>
-type Host = Pick<Desktop, 'platform' | 'arch'> & { label: string; version: string; signedUpdates: boolean; webPanes: boolean }
+type Host = Pick<Desktop, 'platform' | 'arch'> & {
+  label: string; version: string; signedUpdates: boolean; webPanes: boolean; updatedApp: boolean; restoredApp: boolean
+}
 
 declare global {
   interface Window {

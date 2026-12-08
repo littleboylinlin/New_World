@@ -1,8 +1,8 @@
 import './styles.css'
-import { initializeLanguage } from './i18n'
+import { initializeLanguage, t } from './i18n'
 import { introReady } from './intro'
 import { storyRoutePrefix } from './story-settings/route'
-import { installDesktopAdapter } from './desktop/tauri'
+import { call, installDesktopAdapter } from './desktop/tauri'
 
 async function start() {
   if (window.__NEW_WORLD_TAURI__?.label === 'provider') {
@@ -43,6 +43,15 @@ async function start() {
   else if (location.hash.startsWith(storyRoutePrefix)) await import('./story-settings/window')
   else {
     await import('./app')
+    if (window.__NEW_WORLD_TAURI__?.updatedApp) {
+      const { openDatabase } = await import('./library')
+      await openDatabase()
+      await call('confirmUpdatedAppReady')
+    }
+    if (window.__NEW_WORLD_TAURI__?.restoredApp) {
+      const { showNotice } = await import('./undo')
+      showNotice(t('macUpdate.restoredOldVersion'))
+    }
     if (window.__NEW_WORLD_TAURI__?.label === 'main') {
       const { showLegacyCredentialNotice } = await import('./desktop/legacy-credentials')
       await showLegacyCredentialNotice().catch(console.error)

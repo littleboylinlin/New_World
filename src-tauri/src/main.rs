@@ -234,6 +234,11 @@ async fn desktop_call(
             }
             Ok(Value::Null)
         }
+        #[cfg(target_os = "macos")]
+        "confirmUpdatedAppReady" if main => {
+            updates::macos::confirm_ready()?;
+            Ok(Value::Null)
+        }
         "getCloseBehavior"
         | "startDragging"
         | "setCloseBehavior"
@@ -254,6 +259,14 @@ async fn desktop_call(
 }
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    if let Some(result) = updates::macos::worker() {
+        if let Err(problem) = result {
+            eprintln!("New World update: {problem}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             if args.iter().any(|arg| arg == "--background-login") {

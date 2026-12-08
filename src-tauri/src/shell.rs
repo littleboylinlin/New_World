@@ -97,6 +97,8 @@ pub fn builder<'a>(
         "version": app.package_info().version.to_string(),
         "signedUpdates": crate::updates::enabled(app),
         "webPanes": cfg!(any(windows, target_os = "macos")) && label == "main",
+        "updatedApp": cfg!(target_os = "macos") && label == "main" && std::env::args().any(|arg| arg == "--confirm-new-world-update"),
+        "restoredApp": cfg!(target_os = "macos") && label == "main" && std::env::args().any(|arg| arg == "--new-world-update-restored"),
     });
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
         .title("New World")

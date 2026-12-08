@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+pub mod macos;
 mod transfer;
 
 use crate::{error, Paths};
@@ -248,12 +250,20 @@ pub async fn call(window: &WebviewWindow, method: &str, arg: &Value) -> Result<V
                 .ok_or("Download and verify the update before installing")?;
             let update = job.update.clone();
             tauri::async_runtime::spawn_blocking(move || {
-                update
-                    .install(transfer::read_package(&path)?)
-                    .map_err(error)
+                let package = transfer::read_package(&path)?;
+                #[cfg(target_os = "macos")]
+                {
+                    update.verify(&package).map_err(error)?;
+                    macos::prepare(&update.version, &package)
+                }
+                #[cfg(not(target_os = "macos"))]
+                update.install(package).map_err(error)
             })
             .await
             .map_err(error)??;
+            #[cfg(target_os = "macos")]
+            window.app_handle().exit(0);
+            #[cfg(not(target_os = "macos"))]
             window.app_handle().request_restart();
         }
         _ => return Err("Invalid update request".into()),

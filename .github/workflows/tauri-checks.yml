@@ -131,6 +131,8 @@ jobs:
           echo 'Playwright verified the bridge migration in the installed app using a WKWebView probe.' >> "$GITHUB_STEP_SUMMARY"
       - name: Verify the macOS credential envelope
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol legacy_credentials::macos::tests
+      - name: Verify macOS update rollback
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol updates::macos::tests
       - name: Run existing editor Playwright cases in WebKit
         run: |
           npx playwright install webkit
