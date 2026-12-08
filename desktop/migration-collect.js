@@ -40,7 +40,7 @@ async (allowedDatabases) => {
 
   const databases = []
   let records = 0
-  for (const { name, version } of await indexedDB.databases()) {
+  for (const { name } of await indexedDB.databases()) {
     if (!allowedDatabases.includes(name)) continue
     const db = await requestResult(indexedDB.open(name))
     const stores = []
@@ -85,7 +85,8 @@ async (allowedDatabases) => {
         }
         await done
       }
-      databases.push({ name, version, stores })
+      // The normal renderer can upgrade the schema after databases() and before open().
+      databases.push({ name, version: db.version, stores })
     } finally {
       db.close()
     }
