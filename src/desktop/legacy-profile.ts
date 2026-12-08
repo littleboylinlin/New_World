@@ -13,13 +13,15 @@ interface Store {
 interface Snapshot {
   databases: { name: string; version: number; stores: Store[] }[]
   records: number
-  local: [string, string][]
+  local: Preferences
 }
 
-type Migration = { status: 'ready' } | { status: 'staged' | 'importing'; manifest: Snapshot }
+type Preferences = [string, string][]
+type Migration = { status: 'ready'; preferenceReceipt?: string | null } | { status: 'staged' | 'importing'; manifest: Snapshot }
 
 const names = ['new-world-library', 'new-world-ai-providers']
 const chunkSize = 256 * 1024
+const preferenceReceiptKey = 'tauri:legacy-preferences'
 
 function request<T>(operation: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -101,7 +103,7 @@ async function restoreDatabase({ name, version, stores }: Snapshot['databases'][
         const [encodedKey, encodedValue] = await call<[unknown, unknown]>('legacyRecord', index)
         const key = await decode(encodedKey) as IDBValidKey
         const value = await decode(encodedValue)
-        const tx = db.transaction(name, 'readwrite')
+        const tx = db.transaction(name, 'readwrite', { durability: 'strict' })
         const finished = new Promise<void>((resolve, reject) => {
           tx.oncomplete = () => resolve()
           tx.onabort = () => reject(tx.error)
@@ -117,9 +119,27 @@ async function restoreDatabase({ name, version, stores }: Snapshot['databases'][
   }
 }
 
+function restoreMissingPreferences(preferences: Preferences) {
+  for (const [key, value] of preferences) {
+    if (key.startsWith('new-world:') && typeof value === 'string' && localStorage.getItem(key) === null) {
+      localStorage.setItem(key, value)
+    }
+  }
+}
+
 async function migrate() {
   const migration = await call<Migration>('legacyStatus')
-  if (migration.status === 'ready') return
+  if (migration.status === 'ready') {
+    const receipt = migration.preferenceReceipt
+    if (receipt) {
+      const preferences = await call<Preferences | null>('legacyPreferences', localStorage.getItem(preferenceReceiptKey) === receipt)
+      if (preferences) {
+        restoreMissingPreferences(preferences)
+        localStorage.setItem(preferenceReceiptKey, receipt)
+      }
+    }
+    return
+  }
   const { manifest } = migration
   validate(manifest)
   if (migration.status === 'staged') {
@@ -139,10 +159,9 @@ async function migrate() {
     if (key.startsWith('new-world:')) localStorage.removeItem(key)
   }
   for (const database of manifest.databases) await restoreDatabase(database)
-  for (const [key, value] of manifest.local) {
-    if (key.startsWith('new-world:') && typeof value === 'string') localStorage.setItem(key, value)
-  }
-  await call('legacyFinish')
+  restoreMissingPreferences(manifest.local)
+  const receipt = await call<string | null>('legacyFinish')
+  if (receipt) localStorage.setItem(preferenceReceiptKey, receipt)
 }
 
 export async function prepareLegacyProfile(): Promise<boolean> {

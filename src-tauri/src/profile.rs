@@ -18,6 +18,7 @@ pub struct Paths {
     location_problem: Option<String>,
     pending_in_electron: bool,
     migration: Mutex<Option<Snapshot>>,
+    preference_writer: String,
     _lock: File,
 }
 
@@ -78,6 +79,7 @@ impl Paths {
             location_problem,
             pending_in_electron,
             migration: Mutex::new(None),
+            preference_writer: uuid::Uuid::new_v4().to_string(),
             _lock: lock,
         })
     }
@@ -99,7 +101,7 @@ impl Paths {
     pub fn migration_call(&self, method: &str, args: &[Value]) -> Result<Value, String> {
         let mut snapshot = self.migration.lock().map_err(error)?;
         let marker = self.native.join(MARKER);
-        let state = load_json(&marker);
+        let mut state = load_json(&marker);
         if self.pending_in_electron {
             return Err("pending-location".into());
         }
@@ -108,7 +110,10 @@ impl Paths {
             match state["status"].as_str() {
                 Some("ready") => {
                     location::remember_initial(&self.app_data, &self.selection)?;
-                    return Ok(json!({ "status": "ready" }));
+                    return Ok(json!({
+                        "status": "ready",
+                        "preferenceReceipt": state.get("pendingPreferences").map(|_| &state["importedSha256"]),
+                    }));
                 }
                 Some("importing") => {}
                 _ if marker.exists() => return Err("profile-marker".into()),
@@ -140,6 +145,29 @@ impl Paths {
             return Ok(result);
         }
 
+        if let ("legacyPreferences", [Value::Bool(has_receipt)]) = (method, args) {
+            let Some(preferences) = state.get_mut("pendingPreferences") else {
+                return Ok(Value::Null);
+            };
+            // A reload can see Local Storage writes before the WebView has committed them to disk.
+            let from_previous_process = preferences["writer"] != self.preference_writer;
+            if *has_receipt {
+                if from_previous_process {
+                    state
+                        .as_object_mut()
+                        .ok_or("Invalid migration marker")?
+                        .remove("pendingPreferences");
+                    write_json(&marker, &state)?;
+                }
+                return Ok(Value::Null);
+            }
+            if from_previous_process {
+                preferences["writer"] = json!(self.preference_writer);
+                write_json(&marker, &state)?;
+            }
+            return Ok(state["pendingPreferences"]["entries"].take());
+        }
+
         let verified = snapshot
             .as_mut()
             .ok_or("Migration export has not been verified")?;
@@ -165,12 +193,22 @@ impl Paths {
             }
             ("legacyFinish", []) => {
                 location::remember_initial(&self.app_data, &self.selection)?;
-                write_json(
-                    &marker,
-                    &json!({ "status": "ready", "importedSha256": verified.checksum }),
-                )?;
+                let mut ready = json!({ "status": "ready", "importedSha256": verified.checksum });
+                let receipt = if verified.manifest["local"]
+                    .as_array()
+                    .is_some_and(|entries| !entries.is_empty())
+                {
+                    ready["pendingPreferences"] = json!({
+                        "writer": self.preference_writer,
+                        "entries": verified.manifest["local"],
+                    });
+                    json!(verified.checksum)
+                } else {
+                    Value::Null
+                };
+                write_json(&marker, &ready)?;
                 *snapshot = None;
-                Ok(Value::Null)
+                Ok(receipt)
             }
             _ => Err("Invalid migration request".into()),
         }

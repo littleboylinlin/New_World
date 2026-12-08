@@ -14,6 +14,7 @@ void app.whenReady().then(async () => {
   await window.loadURL('new-world://app/')
   await window.webContents.executeJavaScript(`new Promise((resolve, reject) => {
     localStorage.setItem('new-world:appearance', JSON.stringify({ theme: 'beige' }))
+    localStorage.setItem('new-world:preference-migration-test', 'from Electron')
     const request = indexedDB.open('new-world-library', 1)
     const id = 'a0000000-0000-4000-a000-000000000001'
     request.onupgradeneeded = () => {

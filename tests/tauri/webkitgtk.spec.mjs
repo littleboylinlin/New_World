@@ -123,6 +123,19 @@ test('缺失或损坏的导出可重试，重复导出和重启保留一份书�
     expect(await evaluate(importedLibrary)).toEqual(expectedLibrary)
     expect(await evaluate(() => localStorage.getItem('new-world:partial-import'))).toBeNull()
     expect(await evaluate(() => window.newWorldDesktop.getStorageLocation())).toMatchObject({ path: join(root, 'NewWorld'), custom: false })
+    await evaluate(() => {
+      document.documentElement.dataset.migrationReload = 'scheduled'
+      setTimeout(() => location.reload(), 0)
+    })
+    await expect.poll(() => evaluate(() => document.documentElement?.dataset.migrationReload).catch(() => 'scheduled')).toBeUndefined()
+    await isLibraryOpen(evaluate)
+    // A reload must keep the copy because writes visible to this process may not reach disk.
+    expect(JSON.parse(await readFile(markerPath(root), 'utf8'))).toHaveProperty('pendingPreferences')
+    await evaluate(() => {
+      localStorage.setItem('new-world:preference-migration-test', 'edited in Tauri')
+      localStorage.removeItem('new-world:appearance')
+      localStorage.removeItem('tauri:legacy-preferences')
+    })
   })
   expect(JSON.parse(await readFile(markerPath(root), 'utf8'))).toMatchObject({ status: 'ready', importedSha256: checksum })
   await exportElectron(root)
@@ -130,7 +143,13 @@ test('缺失或损坏的导出可重试，重复导出和重启保留一份书�
   await driverAt(root, async (evaluate) => {
     await isLibraryOpen(evaluate)
     expect(await evaluate(importedLibrary)).toEqual(expectedLibrary)
+    expect(await evaluate(() => localStorage.getItem('new-world:preference-migration-test'))).toBe('edited in Tauri')
     expect(await evaluate(() => window.newWorldDesktop.getStorageLocation())).toMatchObject({ path: join(root, 'NewWorld') })
+  })
+  await driverAt(root, async (evaluate) => {
+    await isLibraryOpen(evaluate)
+    expect(await evaluate(importedLibrary)).toEqual(expectedLibrary)
+    expect(JSON.parse(await readFile(markerPath(root), 'utf8'))).toEqual({ status: 'ready', importedSha256: checksum })
   })
   await access(archivePath(root))
   await access(join(root, 'NewWorld', 'IndexedDB'))

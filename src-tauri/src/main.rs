@@ -66,7 +66,7 @@ async fn desktop_call(
     if main
         && matches!(
             method.as_str(),
-            "legacyStatus" | "legacyBegin" | "legacyRecord" | "legacyBytes" | "legacyFinish"
+            "legacyStatus" | "legacyBegin" | "legacyRecord" | "legacyBytes" | "legacyFinish" | "legacyPreferences"
         )
     {
         let app = window.app_handle().clone();

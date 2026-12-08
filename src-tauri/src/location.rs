@@ -125,7 +125,8 @@ fn copy_tree(source: &Path, target: &Path) -> std::io::Result<()> {
 fn copy_profile(current: &Selection, next: &Selection) -> Result<(), String> {
     let source = current.native();
     let destination = next.native();
-    if next.snapshot.is_none() || load_json(&source.join(MARKER))["status"] != "ready" {
+    let marker = load_json(&source.join(MARKER));
+    if next.snapshot.is_none() || marker["status"] != "ready" {
         return Err("Invalid profile move".into());
     }
     if load_json(&destination.join(MARKER))["status"] == "ready" {
@@ -148,7 +149,7 @@ fn copy_profile(current: &Selection, next: &Selection) -> Result<(), String> {
             fs::copy(source.join(name), stage.path().join(name)).map_err(error)?;
         }
     }
-    write_json(&stage.path().join(MARKER), &json!({ "status": "ready" }))?;
+    write_json(&stage.path().join(MARKER), &marker)?;
     fs::rename(stage.path(), destination).map_err(error)?;
     Ok(())
 }
