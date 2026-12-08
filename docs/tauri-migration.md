@@ -97,7 +97,7 @@ npm run build:tauri -- --debug --no-bundle
 ## 旧书库导入
 
 1. 从 Electron 的原有更新渠道升级到 v0.32.1。打开应用后会自动导出。若旧版有待处理的自选存储位置切换，先在 Electron 完成。
-2. 准备切换时，在 Electron 更新页选择「导出书库并打开新版下载页」。应用先等待稿件保存，再生成最新导出，成功后才打开 GitHub 发布页。安装对应平台的 Tauri 版。迁移前请退出 Electron，避免在两套独立的 WebView 书库中继续交替写作。
+2. 准备切换时，在 Electron 更新页选择「下载并安装新版」。应用优先从 R2 下载对应平台的安装包，必要时切换至 GitHub。校验安装包后，再保存稿件并导出书库，最后打开安装器。安装新版前请退出 Electron，避免交替向两套 WebView 书库写入。
 3. 首次打开 Tauri 时会校验并导入。若只找到旧版数据目录，会显示「请先打开一次旧版完成导出」和重试按钮。校验失败也可回 Electron 重做导出。全新安装可以直接创建书库。
 
 导出文件为原选定书库根目录下的 `NewWorld-migration/library.ndjson`。头部记录 `schema` 和 Electron 版本，正文保存两个应用数据库的对象存储、索引、原始记录、Blob、File 和 `new-world:` 偏好。末行的 SHA-256 覆盖此前所有行和换行字节。Electron 先写同目录临时文件并同步，再替换上一次导出。Tauri 验证完成才开启导入，中断的部分库可从头重建。导入成功会记录摘要，以后的开机或重新导出不会把记录追加一遍。如果应用在 WebView 将偏好写入磁盘前退出，下次启动会补回尚未保存的偏好。确认另一次启动已读到保存标记后，Tauri 删除这份临时偏好副本。原 Electron 数据、导出文件及备份都保留。
@@ -123,7 +123,7 @@ Linux amd64 的同版本调试 deb 对照为 **135.96 → 17.84 MiB**，减少�
 
 1. 合并后手动运行 **Checks**，输入 `v0.32.1`。过渡版沿用原来的安装包名称、GitHub Latest 和 R2 的 `latest.json`。请等 Windows x64、macOS Intel 及 Apple Silicon 安装包都上线，并确认旧版更新页能看到过渡版。
 2. 在 `main` 运行 **Prepare signed Tauri release**，输入 `v0.33.0`。工作流要求独立的 Tauri 签名密钥和各平台发行证书，创建 GitHub 草稿并验证三份 updater 签名。单独保存密钥和密码，之后沿用同一公钥签名。Windows 需要 `TAURI_WINDOWS_CERTIFICATE`、`TAURI_WINDOWS_CERTIFICATE_PASSWORD`；macOS 需要 `APPLE_CERTIFICATE`、`APPLE_CERTIFICATE_PASSWORD`、`APPLE_ID`、`APPLE_PASSWORD` 及 `APPLE_SIGNING_IDENTITY`、`APPLE_TEAM_ID`。Updater 使用仓库变量 `TAURI_UPDATER_PUBLIC_KEY` 和机密 `TAURI_SIGNING_PRIVATE_KEY`、`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。
-3. 完成真机验证后发布草稿，保留 Electron v0.32.1 为 GitHub Latest，可以用 `gh release edit v0.33.0 --draft=false --latest=false`。**Mirror release** 校验附件后发布 `tauri-transition.json` 和独立的 `tauri-update.json`。过渡版通过镜像或 GitHub 识别安装包，保存并重新导出后打开官方下载页。两个更新客户端各自识别自己的安装包。
+3. 完成真机验证后发布草稿，保留 Electron v0.32.1 为 GitHub Latest，可以用 `gh release edit v0.33.0 --draft=false --latest=false`。**Mirror release** 校验 GitHub 附件，上传安装器、签名更新包、签名和校验清单至 R2 的版本目录，检查镜像文件大小后发布 `tauri-transition.json`、`tauri-installers.json` 和独立的 `tauri-update.json`。官网沿用按地区选择镜像或 GitHub 的规则，仍可手动选择来源。Tauri 优先请求 R2 清单和安装包，失败时使用 GitHub 的稳定版本元数据或对应签名包，下载后沿用同一版本绑定的签名校验。
 4. 后续 Tauri 稳定版继续更新 `tauri-update.json`。保留 Electron v0.32.1 和首个 Tauri 版附件，未迁移用户仍可按上述顺序升级。
 
 签名和公证需要正式证书。本分支的 CI 测试包用于验证功能。发布前仍需用正式包在 Windows 和 macOS 真机完成 v0.32.0 → v0.32.1 → v0.33.0、Tauri → 下一签名版本，以及 WebView2 首装、文件关联、登录项和快捷键、卸载重装、PDF 的文件对话框、中文字体与输入法验证。

@@ -70,6 +70,10 @@ export function readMirrorRelease(payload) {
 export const mirrorInstallerUrl = (tag, name) => mirrorBase + tag + '/' + name
 export const readMacInstaller = (tag, assets, arch) => readInstaller(tag, assets, 'darwin', arch)
 
+function isReleaseAssetCdn(url) {
+  return cdnHosts.has(url.hostname) && /^\/github-production-release-asset(?:-[a-z0-9]+)?\//.test(url.pathname)
+}
+
 export function isInstallerUrl(address, platform, arch) {
   let url
   try { url = new URL(address) } catch { return false }
@@ -87,7 +91,7 @@ export function isInstallerUrl(address, platform, arch) {
     const [tag, name, extra] = url.pathname.slice(1).split('/')
     return extra === undefined && !url.search && Boolean(name) && installerName(tag, platform, arch) === name
   }
-  return cdnHosts.has(url.hostname) && /^\/github-production-release-asset(?:-[a-z0-9]+)?\//.test(url.pathname)
+  return isReleaseAssetCdn(url)
 }
 
 export const isWindowsUpdateUrl = (address) => isInstallerUrl(address, 'win32', 'x64')
@@ -117,6 +121,7 @@ export const bridgeTag = 'v0.32.1'
 export const firstTauriTag = 'v0.33.0'
 export const tauriTransitionUrl = mirrorBase + 'tauri-transition.json'
 export const tauriUpdateUrl = mirrorBase + 'tauri-update.json'
+export const tauriInstallersUrl = mirrorBase + 'tauri-installers.json'
 
 export function tauriInstallerName(tag, platform, arch) {
   if (!isStableTag(tag)) return
@@ -124,16 +129,28 @@ export function tauriInstallerName(tag, platform, arch) {
   if (platform === 'darwin' && ['arm64', 'x64'].includes(arch)) return `New-World-Tauri-${tag.slice(1)}-macos-${arch}.dmg`
 }
 
+function tauriAsset(release, name) {
+  if (!name || !Array.isArray(release.assets)) return
+  const tag = release.tag_name
+  const url = releasePages + 'download/' + tag + '/' + name
+  const item = release.assets.find((asset) => asset?.name === name && asset.state === 'uploaded'
+    && asset.browser_download_url === url && Number.isSafeInteger(asset.size) && asset.size > 0
+    && asset.size <= maxInstallerBytes && /^sha256:[a-f0-9]{64}$/i.test(asset.digest ?? ''))
+  if (!item) return
+  return { tag, name, url, mirror: mirrorInstallerUrl(tag, name), size: item.size, sha256: item.digest.slice(7).toLowerCase() }
+}
+
+export function readTauriInstaller(release, platform, arch) {
+  const tag = release?.tag_name
+  if (!isStableTag(tag) || isNewerTag(firstTauriTag, tag.slice(1))
+    || release.draft !== false || release.prerelease !== false
+    || !tauriAsset(release, 'tauri-update.json')) return
+  return tauriAsset(release, tauriInstallerName(tag, platform, arch))
+}
+
 export function readTauriTransition(release, platform, arch) {
   const tag = firstTauriTag
-  if (release?.tag_name !== tag || release.draft !== false || release.prerelease !== false || !Array.isArray(release.assets)) return
-  const name = tauriInstallerName(tag, platform, arch)
-  if (!name) return
-  const uploaded = (filename) => release.assets.some((item) => item?.name === filename && item.state === 'uploaded'
-    && item.browser_download_url === releasePages + 'download/' + tag + '/' + filename
-    && Number.isSafeInteger(item.size) && item.size > 0 && item.size <= maxInstallerBytes
-    && /^sha256:[a-f0-9]{64}$/i.test(item.digest ?? ''))
-  if (!uploaded(name) || !uploaded('tauri-update.json')) return
+  if (release?.tag_name !== tag || !readTauriInstaller(release, platform, arch)) return
   return { tag, notes: typeof release.body === 'string' ? release.body.slice(0, 12_000) : '', url: releasePages + 'tag/' + tag }
 }
 
@@ -143,8 +160,16 @@ export async function findTauriTransition(request, version, platform, arch) {
     try {
       const response = await request(url, { credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(4500) })
       if (!response.ok) continue
-      const release = readTauriTransition(await response.json(), platform, arch)
-      if (release) return release
+      const published = await response.json()
+      const release = readTauriTransition(published, platform, arch)
+      if (release) return { ...release, installer: readTauriInstaller(published, platform, arch) }
     } catch { /* Try the other official source. */ }
   }
+}
+
+export function isTauriDownloadUrl(address, installer) {
+  if (address === installer.mirror || address === installer.url) return true
+  let url
+  try { url = new URL(address) } catch { return false }
+  return url.protocol === 'https:' && !url.username && !url.password && !url.port && !url.hash && isReleaseAssetCdn(url)
 }

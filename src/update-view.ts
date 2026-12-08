@@ -148,11 +148,6 @@ export function mountUpdateView(
         window.location.reload()
         return
       }
-      if (transition) {
-        if (!await desktop.openTauriTransition?.(tag!)) throw new Error(t('update.tauriExportFailed'))
-        updateStatus(t('update.tauriExportReady'))
-        return
-      }
       banner.hidden = false
       progress.hidden = false
       progress.removeAttribute('value')
@@ -167,6 +162,11 @@ export function mountUpdateView(
       updateStatus(t(macos ? 'macUpdate.verified' : 'update.installerVerifiedSavingTextAndInstalling'))
       if (!await saveBeforeLeaving()) throw new Error(t('update.theCurrentTextIsNotSavedTheInstaller'))
       openHelp()
+      if (transition) {
+        if (!await desktop.openTauriTransition?.(tag!)) throw new Error(t('update.tauriExportFailed'))
+        updateStatus(t('update.tauriExportReady'))
+        return
+      }
       const installed = await desktop.installUpdate(tag!)
       if (!installed.ok) throw new Error(installed.message)
       restarting = true

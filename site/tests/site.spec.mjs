@@ -322,6 +322,20 @@ test.describe('download routes', () => {
     expect((await visit('/download/windows/', 'US')).headers.get('Location')).toBe(GITHUB + files.windows)
   })
 
+  test('Tauri installers and Electron language packs retain their own release directories', async () => {
+    const installer = 'New-World-Tauri-10.1.0-windows-x64-setup.exe'
+    const env = envWith({ ...latest, tag: 'v10.1.0', assets: {
+      'windows-x64': { name: installer },
+      'lang-en': { ...latest.assets['lang-en'], tag: latest.tag },
+    } })
+    const visit = async (path) => worker.fetch(new Request('https://writenewworld.com' + path), env)
+    expect((await visit('/download/windows?from=mirror')).headers.get('Location'))
+      .toBe('https://dl.writenewworld.com/v10.1.0/' + installer)
+    expect((await visit('/download/windows?from=github')).headers.get('Location'))
+      .toBe('https://github.com/littleboylinlin/New_World/releases/download/v10.1.0/' + installer)
+    expect((await visit('/download/lang-en?from=mirror')).headers.get('Location')).toBe(MIRROR + files['lang-en'])
+  })
+
   test('a platform missing from latest.json gets a friendly 404', async () => {
     const { ['macos-x64']: _missing, ...assets } = latest.assets
     const response = await worker.fetch(Object.defineProperty(new Request('https://writenewworld.com/download/macos-x64'), 'cf', { value: { country: 'CN' } }), envWith({ ...latest, assets }))

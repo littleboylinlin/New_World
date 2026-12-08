@@ -30,7 +30,9 @@ const { createWindowsUpdater, UpdateError } = require('./windows-update.cjs')
 const { createMacUpdater, MacUpdateError } = require('./macos-update.cjs')
 const { createMacInstaller } = require('./macos-install.cjs')
 const { releasePages, windowsReleaseList, mirrorLatest } = require('./windows-release.mjs')
-const { findTauriTransition } = require('./release.mjs')
+const { findTauriTransition, isTauriDownloadUrl } = require('./release.mjs')
+const { downloadDirectory } = require('./cleanup.cjs')
+const { downloadVerified, installerRequest, matchesInstaller } = require('./update-download.cjs')
 const { desktopFeedbackPlatform, feedbackLinks } = require('../shared/feedback.mjs')
 
 const appId = 'com.littleboylinlin.newworld'
@@ -85,6 +87,7 @@ async function serveApp(request) {
 let exportMigration
 let migrationStarted = false
 let tauriTransition
+let tauriDownload
 let desktopUpdater
 let languages
 let macInstaller
@@ -198,11 +201,29 @@ async function performUpdate(event, action) {
   }
 }
 
-ipcMain.handle('new-world:download-update', (event, tag) => performUpdate(event, () => (
-  desktopUpdater.download(tag, (received, total, bytesPerSecond) => {
+ipcMain.handle('new-world:download-update', async (event, tag) => {
+  if (!trustedMainRenderer(event)) throw new Error(t('main.invalidUpdateRequest'))
+  const report = (received, total, bytesPerSecond) => {
     if (!event.sender.isDestroyed()) event.sender.send('new-world:update-progress', { tag, received, total, bytesPerSecond })
-  })
-)))
+  }
+  const installer = tauriTransition?.installer
+  if (!installer || installer.tag !== tag) return performUpdate(event, () => desktopUpdater.download(tag, report))
+  if (tauriDownload?.running) return { ok: false, message: t('windowsUpdate.anotherUpdateIsInProgressPleaseWait') }
+  tauriDownload = { running: true }
+  try {
+    const connection = (slot) => session.fromPartition(`new-world-tauri-installer-${slot}`)
+    const request = installerRequest(connection(0), (url) => isTauriDownloadUrl(url, installer), connection)
+    const directory = await downloadDirectory(join(appData, 'NewWorld-updates', 'tauri-transition'), tag)
+    const path = join(directory, installer.name)
+    await downloadVerified({ request, sources: [installer.mirror, installer.url], size: installer.size, sha256: installer.sha256, path, progress: report })
+    tauriDownload = { installer, path }
+    return { ok: true }
+  } catch (error) {
+    tauriDownload = undefined
+    return { ok: false, message: t(error?.kind === 'invalid'
+      ? 'windowsUpdate.theInstallerSizeOrSha256ChecksumDoes' : 'update.theUpdateFailedTryAgainLater') }
+  }
+})
 
 ipcMain.handle('new-world:install-update', (event, tag) => performUpdate(event, async () => {
   await session.defaultSession.flushStorageData()
@@ -218,13 +239,15 @@ ipcMain.handle('new-world:tauri-transition', async (event) => {
 })
 
 ipcMain.handle('new-world:open-tauri-transition', async (event, tag) => {
-  const offer = tauriTransition
-  if (!trustedMainRenderer(event) || !exportMigration || !offer || offer.tag !== tag) return false
+  const download = tauriDownload
+  const installer = download?.installer
+  if (!trustedMainRenderer(event) || !exportMigration || !installer || installer.tag !== tag
+    || tauriTransition?.installer?.sha256 !== installer.sha256) return false
   try {
     await session.defaultSession.flushStorageData()
     await exportMigration()
-    await shell.openExternal(offer.url)
-    return true
+    if (!await matchesInstaller(download.path, installer.size, installer.sha256)) return false
+    return !(await shell.openPath(download.path))
   } catch (error) {
     console.warn('New World migration handoff:', error.code || error.message)
     return false

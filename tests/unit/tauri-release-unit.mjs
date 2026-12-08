@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { findTauriTransition, readTauriTransition, releaseEndpoint, releasePages, tauriInstallerName, tauriTransitionUrl } from '../../desktop/release.mjs'
+import { findTauriTransition, isTauriDownloadUrl, mirrorInstallerUrl, readTauriTransition, releaseEndpoint, releasePages, tauriInstallerName, tauriTransitionUrl } from '../../desktop/release.mjs'
 import { manifestFor, releaseFiles } from '../../scripts/tauri-release.mjs'
 
 const tag = 'v0.33.0'
@@ -28,6 +28,13 @@ test('Electron can fall back to GitHub without treating the Tauri installer as a
     return url === tauriTransitionUrl ? new Response(null, { status: 404 }) : Response.json(release)
   }, '0.32.1', 'win32', 'x64')
   assert.equal(offer.tag, tag)
+  assert.equal(offer.installer.mirror, mirrorInstallerUrl(tag, windows))
+  assert.equal(offer.installer.url, releasePages + 'download/' + tag + '/' + windows)
+  assert.ok(isTauriDownloadUrl(offer.installer.mirror, offer.installer))
+  assert.ok(isTauriDownloadUrl(offer.installer.url, offer.installer))
+  assert.ok(isTauriDownloadUrl('https://release-assets.githubusercontent.com/github-production-release-asset/asset', offer.installer))
+  assert.ok(!isTauriDownloadUrl('https://example.com/github-production-release-asset/asset', offer.installer))
+  assert.ok(!isTauriDownloadUrl(offer.installer.mirror.replace(tag, 'v0.34.0'), offer.installer))
   assert.deepEqual(requests, [tauriTransitionUrl, releaseEndpoint + '/tags/' + tag])
 })
 
@@ -39,6 +46,11 @@ test('Tauri release manifest points to an NSIS installer and the two signed app 
   assert.match(manifest.platforms['windows-x86_64'].url, /windows-x64-setup\.exe$/)
   assert.match(manifest.platforms['darwin-aarch64'].url, /macos-arm64\.app\.tar\.gz$/)
   assert.match(manifest.platforms['darwin-x86_64'].url, /macos-x64\.app\.tar\.gz$/)
+  const mirror = manifestFor(tag, '', manifest.pub_date, signatures, mirrorInstallerUrl)
+  for (const [platform, value] of Object.entries(mirror.platforms)) {
+    assert.equal(value.signature, manifest.platforms[platform].signature)
+    assert.equal(value.url, mirrorInstallerUrl(tag, new URL(manifest.platforms[platform].url).pathname.split('/').at(-1)))
+  }
   assert.throws(() => manifestFor(tag, '', manifest.pub_date, {}), /signature/)
   assert.throws(() => manifestFor('v0.34.0', '', manifest.pub_date,
     Object.fromEntries(Object.entries(signatures).map(([name, value]) => [name.replace('0.33.0', '0.34.0'), value]))), /Signature version/)

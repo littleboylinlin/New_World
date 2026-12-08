@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { REPO } from '../config.mjs'
+import { isNewerTag, readTauriInstaller, releasePages, tauriInstallersUrl } from '../../desktop/release.mjs'
 
 const INSTALLERS = {
   'windows-x64': /^New-World-Setup-.+-x64\.exe$/,
@@ -11,13 +12,47 @@ const LANGUAGE_PACKS = {
   'lang-zh-CN': /^New-World-lang-zh-CN\.json$/,
   'lang-en': /^New-World-lang-en\.json$/,
 }
+const targets = [
+  ['windows-x64', 'win32', 'x64'],
+  ['macos-arm64', 'darwin', 'arm64'],
+  ['macos-x64', 'darwin', 'x64'],
+]
 
 async function github(path) {
   const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'new-world-site' }
   if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`
-  const response = await fetch(`https://api.github.com/repos/${REPO}${path}`, { headers })
+  const response = await fetch(`https://api.github.com/repos/${REPO}${path}`, { headers, signal: AbortSignal.timeout(10_000) })
   if (!response.ok) throw new Error(`GitHub ${path}: ${response.status} ${response.statusText}`)
   return response.json()
+}
+
+function tauriInstallers(release) {
+  const assets = {}
+  for (const [key, platform, arch] of targets) {
+    const installer = readTauriInstaller(release, platform, arch)
+    if (!installer) return
+    const { name, url, size, sha256 } = installer
+    assets[key] = { name, url, size, sha256 }
+  }
+  const tag = release.tag_name
+  return { tag, version: tag.slice(1), publishedAt: release.published_at, releaseUrl: releasePages + 'tag/' + tag, assets }
+}
+
+async function latestTauri() {
+  try {
+    const response = await fetch(tauriInstallersUrl, { redirect: 'error', signal: AbortSignal.timeout(5_000) })
+    const latest = response.ok && tauriInstallers(await response.json())
+    if (latest) return latest
+  } catch { /* A published GitHub release also carries the platform installers. */ }
+  try {
+    const releases = await github('/releases?per_page=30')
+    let latest
+    for (const release of releases) {
+      const candidate = tauriInstallers(release)
+      if (candidate && (!latest || isNewerTag(candidate.tag, latest.version))) latest = candidate
+    }
+    return latest
+  } catch { /* Keep the Electron downloads available while the Tauri channel is unavailable. */ }
 }
 
 async function checksums(release) {
@@ -46,6 +81,13 @@ export async function latestRelease() {
     assets[platform] = { name: asset.name, url: asset.browser_download_url, sha256, size: asset.size }
   }
   if (!Object.keys(INSTALLERS).some((platform) => assets[platform])) throw new Error(`${release.tag_name} has no installer`)
+  const tauri = await latestTauri()
+  if (tauri && isNewerTag(tauri.tag, release.tag_name.slice(1))) {
+    for (const key of Object.keys(LANGUAGE_PACKS)) {
+      if (assets[key]) tauri.assets[key] = { ...assets[key], tag: release.tag_name }
+    }
+    return tauri
+  }
   return {
     version: release.tag_name.replace(/^v/, ''),
     tag: release.tag_name,

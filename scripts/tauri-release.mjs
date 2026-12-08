@@ -3,7 +3,7 @@ import { createReadStream } from 'node:fs'
 import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { firstTauriTag, isNewerTag, isStableTag, readTauriTransition, releasePages, tauriInstallerName, tauriUpdateUrl } from '../desktop/release.mjs'
+import { firstTauriTag, isNewerTag, isStableTag, mirrorInstallerUrl, readTauriTransition, releasePages, tauriInstallerName, tauriUpdateUrl } from '../desktop/release.mjs'
 
 const platforms = [
   { key: 'windows-x86_64', os: 'win32', arch: 'x64', folder: 'nsis', installer: '-setup.exe' },
@@ -22,7 +22,7 @@ export function releaseFiles(tag) {
   return [...new Set(platforms.flatMap((platform) => Object.values(filesFor(tag, platform))))].sort()
 }
 
-export function manifestFor(tag, notes, date, signatures) {
+export function manifestFor(tag, notes, date, signatures, assetUrl = (tag, name) => releasePages + 'download/' + tag + '/' + name) {
   if (!isStableTag(tag)) throw new Error('Expected a stable Tauri release tag')
   return {
     version: tag.slice(1),
@@ -38,7 +38,7 @@ export function manifestFor(tag, notes, date, signatures) {
         .find((line) => line.startsWith('trusted comment:'))
         ?.split('\t').find((field) => field.startsWith('version:'))
       if (signedVersion !== 'version:' + tag.slice(1)) throw new Error('Signature version does not match ' + tag)
-      return [platform.key, { url: releasePages + 'download/' + tag + '/' + archive, signature: signed }]
+      return [platform.key, { url: assetUrl(tag, archive), signature: signed }]
     })),
   }
 }
@@ -95,16 +95,23 @@ async function verifyPublished(tag, destination, releaseFile) {
     if (!asset || asset.digest !== 'sha256:' + await sha256(join(destination, name))) throw new Error('GitHub asset checksum mismatch for ' + name)
   }
   const manifest = JSON.parse(await readFile(join(destination, 'tauri-update.json'), 'utf8'))
-  const expected = manifestFor(tag, manifest.notes, manifest.pub_date, await readSignatures(tag, destination))
+  const signatures = await readSignatures(tag, destination)
+  const expected = manifestFor(tag, manifest.notes, manifest.pub_date, signatures)
   if (manifest.version !== expected.version
     || JSON.stringify(manifest.platforms) !== JSON.stringify(expected.platforms)) throw new Error('Published updater manifest does not match the signed assets')
+  const mirrored = manifestFor(tag, manifest.notes, manifest.pub_date, signatures, mirrorInstallerUrl)
+  await writeFile(join(destination, 'tauri-update-mirror.json'), JSON.stringify(mirrored) + '\n')
+  const { tag_name, draft, prerelease, body, published_at, assets } = release
+  const shipped = new Set([...releaseFiles(tag), 'tauri-update.json', 'TAURI-SHA256SUMS.txt'])
+  const reduced = assets.filter(({ name }) => shipped.has(name))
+    .map(({ name, state, size, digest, browser_download_url }) => ({ name, state, size, digest, browser_download_url }))
+  const installers = JSON.stringify({ tag_name, draft, prerelease, body, published_at, assets: reduced }) + '\n'
+  await writeFile(join(destination, 'tauri-installers.json'), installers)
   if (tag === firstTauriTag) {
     for (const { os, arch } of platforms) {
       if (!readTauriTransition(release, os, arch)) throw new Error('One platform is missing from the bridge release')
     }
-    const { tag_name, draft, prerelease, body, assets } = release
-    const reduced = assets.map(({ name, state, size, digest, browser_download_url }) => ({ name, state, size, digest, browser_download_url }))
-    await writeFile(join(destination, 'tauri-transition.json'), JSON.stringify({ tag_name, draft, prerelease, body, assets: reduced }) + '\n')
+    await writeFile(join(destination, 'tauri-transition.json'), installers)
   }
 }
 

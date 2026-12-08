@@ -110,7 +110,7 @@ jobs:
             echo "Mirror serves ${live:-nothing}, expected $TAG"
             exit 1
           fi
-      - name: Verify and publish Tauri update manifests
+      - name: Verify and mirror Tauri installers and updates
         if: steps.release.outputs.tauri == 'true'
         env:
           TAG: ${{ steps.release.outputs.tag }}
@@ -128,10 +128,22 @@ jobs:
           elif [[ "$status" != 404 ]]; then
             echo "Tauri channel returned $status"; exit 1
           fi
+          cd "$RUNNER_TEMP/tauri"
+          mapfile -t files < <(awk '{print $2}' TAURI-SHA256SUMS.txt)
+          files+=(TAURI-SHA256SUMS.txt)
+          for name in "${files[@]}"; do
+            aws s3 cp "$name" "s3://$BUCKET/$TAG/$name" --endpoint-url "$R2_ENDPOINT" \
+              --cache-control 'public, max-age=31536000, immutable' --only-show-errors
+            expected=$(stat -c %s "$name")
+            size=$(curl -fsSI --retry 3 --max-time 30 "$MIRROR/$TAG/$name" | tr -d '\r' |
+              awk 'tolower($1) == "content-length:" { print $2 }')
+            [[ "$size" == "$expected" ]] || { echo "$name: mirror has ${size:-nothing}, expected $expected"; exit 1; }
+          done
           publish() {
-            aws s3 cp "$RUNNER_TEMP/tauri/$1" "s3://$BUCKET/$1" --endpoint-url "$R2_ENDPOINT" \
+            aws s3 cp "$2" "s3://$BUCKET/$1" --endpoint-url "$R2_ENDPOINT" \
               --content-type 'application/json' --cache-control 'no-cache' --only-show-errors
-            curl -fsS --max-time 20 "$MIRROR/$1?t=$GITHUB_RUN_ID" | cmp "$RUNNER_TEMP/tauri/$1"
+            curl -fsS --max-time 20 "$MIRROR/$1?t=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" | cmp "$2"
           }
-          publish tauri-update.json
-          if [[ -f "$RUNNER_TEMP/tauri/tauri-transition.json" ]]; then publish tauri-transition.json; fi
+          publish tauri-update.json tauri-update-mirror.json
+          publish tauri-installers.json tauri-installers.json
+          if [[ -f tauri-transition.json ]]; then publish tauri-transition.json tauri-transition.json; fi
