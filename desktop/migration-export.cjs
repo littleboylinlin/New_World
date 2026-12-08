@@ -69,17 +69,17 @@ async function exportProfile(profile, version, session, appData, safeStorage) {
     await write({ kind: 'checksum', sha256: digest.digest('hex') }, false)
     await file.sync()
     await file.close()
+    try {
+      await exportCredentials(directory, profile, appData, safeStorage)
+    } catch {
+      console.warn('New World could not export credentials using the system key store.')
+    }
     await rename(temp, target)
   } finally {
     if (listening) ipcMain.removeHandler(channel)
     if (reader && !reader.webContents.isDestroyed()) reader.webContents.close()
     await file.close()
     await rm(temp, { force: true })
-  }
-  try {
-    await exportCredentials(directory, profile, appData, safeStorage)
-  } catch {
-    console.warn('New World could not export credentials using the system key store.')
   }
 }
 
