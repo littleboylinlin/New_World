@@ -137,7 +137,7 @@ try {
     $electron = Invoke-Install $baseline $electronDirectory 'New World.exe'
     $tauri = Invoke-Install $candidate $tauriDirectory 'new-world.exe'
     node --input-type=module -e "import { settings } from './tests/tauri/native.mjs'; await settings(process.env.APPDATA)"
-    if ($LASTEXITCODE -ne 0) { throw 'Unable to align the installed applications’ settings' }
+    if ($LASTEXITCODE -ne 0) { throw 'Unable to apply the same settings to both installations' }
     $report.installedBytes.electron = Measure-Directory $electronDirectory
     $report.installedBytes.tauri = Measure-Directory $tauriDirectory
     $null = Measure-Launch $electron
