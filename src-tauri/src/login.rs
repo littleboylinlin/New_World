@@ -45,7 +45,8 @@ fn configured(name: &str) -> Result<Option<HSTRING>, String> {
 }
 
 fn application(command: &HSTRING) -> Option<OsString> {
-    let line = command.as_wide().strip_prefix(&[b'"' as u16])?;
+    let command: &[u16] = command;
+    let line = command.strip_prefix(&[b'"' as u16])?;
     let end = line.iter().position(|&part| part == b'"' as u16)?;
     let rest = String::from_utf16(&line[end + 1..]).ok()?;
     (rest.trim() == FLAG).then(|| OsString::from_wide(&line[..end]))
