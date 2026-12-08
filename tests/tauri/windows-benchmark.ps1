@@ -48,6 +48,7 @@ function Measure-Memory([int] $RootId) {
 }
 
 function Measure-Launch([string] $File) {
+    Write-Host "Measuring $File"
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $app = Start-Process -FilePath $File -PassThru
     try {
@@ -55,8 +56,8 @@ function Measure-Launch([string] $File) {
             $app.Refresh()
             if ($app.HasExited) { throw "$File exited at startup" }
             if ($app.MainWindowHandle -ne 0) {
-                $current = $element::FromHandle($app.MainWindowHandle)
-                if (Find-Control $current '最近项目') { return $current }
+                $view = $element::FromHandle($app.MainWindowHandle)
+                if (Find-Control $view '最近项目') { return $view }
             }
         } 'the library homepage'
         $startup = $timer.Elapsed.TotalMilliseconds
@@ -73,6 +74,15 @@ function Measure-Launch([string] $File) {
             openWritingMs = [math]::Round($timer.Elapsed.TotalMilliseconds, 1)
             idle = $memory
         }
+    } catch {
+        $app.Refresh()
+        if (!$app.HasExited -and $app.MainWindowHandle -ne 0) {
+            $current = $element::FromHandle($app.MainWindowHandle)
+            $names = $current.FindAll($scope::Descendants, [Windows.Automation.Condition]::TrueCondition) |
+                ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Select-Object -First 20
+            Write-Host "Window $($app.MainWindowTitle) controls: $($names -join ' · ')"
+        }
+        throw
     } finally {
         if (!$app.HasExited) {
             [void] $app.CloseMainWindow()
@@ -126,6 +136,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Unable to prepare the benchmark library' }
     $electron = Invoke-Install $baseline $electronDirectory 'New World.exe'
     $tauri = Invoke-Install $candidate $tauriDirectory 'new-world.exe'
+    node --input-type=module -e "import { settings } from './tests/tauri/native.mjs'; await settings(process.env.APPDATA)"
+    if ($LASTEXITCODE -ne 0) { throw 'Unable to align the installed applications’ settings' }
     $report.installedBytes.electron = Measure-Directory $electronDirectory
     $report.installedBytes.tauri = Measure-Directory $tauriDirectory
     $null = Measure-Launch $electron
