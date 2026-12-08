@@ -1,6 +1,12 @@
-use crate::error;
+mod transfer;
+
+use crate::{error, Paths};
 use serde_json::{json, Value};
-use std::time::{Duration, Instant};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use tauri_plugin_http::reqwest::{redirect, Client, Url};
 use tauri_plugin_updater::{Update, Updater, UpdaterExt};
@@ -11,7 +17,6 @@ const MIRROR: &str = "https://dl.writenewworld.com";
 const RELEASES: &str = "https://github.com/littleboylinlin/New_World/releases";
 const RELEASE_LIST: &str =
     "https://api.github.com/repos/littleboylinlin/New_World/releases?per_page=30";
-const MAX_PACKAGE: usize = 1024 * 1024 * 1024;
 
 #[derive(Default)]
 pub struct Updates(Mutex<Option<Pending>>);
@@ -19,7 +24,7 @@ pub struct Updates(Mutex<Option<Pending>>);
 struct Pending {
     update: Update,
     tag: String,
-    bytes: Option<Vec<u8>>,
+    path: Option<PathBuf>,
 }
 
 pub fn enabled(app: &AppHandle) -> bool {
@@ -61,6 +66,24 @@ fn source_urls(version: &str) -> Option<[String; 2]> {
         format!("{MIRROR}/v{version}/{archive}"),
         format!("{RELEASES}/download/v{version}/{archive}"),
     ])
+}
+
+fn clean_old_downloads(root: &Path, version: &str) {
+    let Some(current) = stable_version(version) else {
+        return;
+    };
+    for entry in fs::read_dir(root).into_iter().flatten().flatten() {
+        let tag = entry.file_name();
+        let number = tag
+            .to_str()
+            .and_then(|tag| tag.strip_prefix('v'))
+            .and_then(stable_version);
+        if number.is_some_and(|number| number <= current)
+            && entry.file_type().is_ok_and(|kind| kind.is_dir())
+        {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 fn release_redirect(url: &Url) -> bool {
@@ -164,58 +187,23 @@ async fn check(client: &Client, updater: &Updater) -> Result<Option<Update>, Str
     read_update(updater, manifest)
 }
 
-async fn download(
-    client: &Client,
-    update: &Update,
-    url: &str,
-    mut progress: impl FnMut(u64, u64, f64),
-) -> Result<Vec<u8>, String> {
-    let mut response = client
-        .get(url)
-        .send()
-        .await
-        .and_then(|response| response.error_for_status())
-        .map_err(error)?;
-    let total = response.content_length();
-    if total.is_some_and(|size| size > MAX_PACKAGE as u64) {
-        return Err("Update package is too large".into());
-    }
-    let start = Instant::now();
-    let mut last = start;
-    let mut bytes = Vec::new();
-    if let Some(size) = total {
-        progress(0, size, 0.0);
-    }
-    while let Some(chunk) = response.chunk().await.map_err(error)? {
-        if chunk.len() > MAX_PACKAGE - bytes.len() {
-            return Err("Update package is too large".into());
-        }
-        bytes.extend_from_slice(&chunk);
-        if let Some(total) = total {
-            let now = Instant::now();
-            let received = bytes.len() as u64;
-            if now.duration_since(last) >= Duration::from_millis(150) || received == total {
-                last = now;
-                progress(
-                    received,
-                    total,
-                    received as f64 / start.elapsed().as_secs_f64().max(0.1),
-                );
-            }
-        }
-    }
-    update.verify(&bytes).map_err(error)?;
-    Ok(bytes)
-}
-
 pub async fn call(window: &WebviewWindow, method: &str, arg: &Value) -> Result<Value, String> {
     if !enabled(window.app_handle()) {
         return Err("Signed updates are not configured".into());
     }
     let state = window.state::<Updates>();
     let mut pending = state.0.lock().await;
+    let cache = window
+        .state::<Paths>()
+        .app_data
+        .join("NewWorld-updates")
+        .join("tauri");
     if method == "checkSignedUpdate" {
         *pending = None;
+        clean_old_downloads(
+            &cache,
+            &window.app_handle().package_info().version.to_string(),
+        );
         let updater = window.updater_builder().build().map_err(error)?;
         let Some(update) = check(&client()?, &updater).await? else {
             return Ok(Value::Null);
@@ -229,7 +217,7 @@ pub async fn call(window: &WebviewWindow, method: &str, arg: &Value) -> Result<V
         *pending = Some(Pending {
             update,
             tag,
-            bytes: None,
+            path: None,
         });
         return Ok(offer);
     }
@@ -240,31 +228,32 @@ pub async fn call(window: &WebviewWindow, method: &str, arg: &Value) -> Result<V
         .ok_or("Check for this version before updating")?;
     match method {
         "downloadSignedUpdate" => {
-            job.bytes = None;
-            let [mirror, github] =
+            job.path = None;
+            let sources =
                 source_urls(&job.update.version).ok_or("Invalid signed update version")?;
+            let directory = cache.join(&job.tag);
             let client = client()?;
             let report = |received, total, speed| {
                 let _ = window.emit_to("main", "new-world:update-progress", json!({
                     "tag": job.tag, "received": received, "total": total, "bytesPerSecond": speed,
                 }));
             };
-            let bytes = match download(&client, &job.update, &mirror, report).await {
-                Ok(bytes) => bytes,
-                Err(_) => download(&client, &job.update, &github, report).await?,
-            };
-            job.bytes = Some(bytes);
+            job.path =
+                Some(transfer::download(&client, &job.update, sources, &directory, report).await?);
         }
         "installSignedUpdate" => {
-            let bytes = job
-                .bytes
+            let path = job
+                .path
                 .take()
                 .ok_or("Download and verify the update before installing")?;
             let update = job.update.clone();
-            tauri::async_runtime::spawn_blocking(move || update.install(bytes))
-                .await
-                .map_err(error)?
-                .map_err(error)?;
+            tauri::async_runtime::spawn_blocking(move || {
+                update
+                    .install(transfer::read_package(&path)?)
+                    .map_err(error)
+            })
+            .await
+            .map_err(error)??;
             window.app_handle().request_restart();
         }
         _ => return Err("Invalid update request".into()),
