@@ -2,7 +2,7 @@ use crate::language::Languages;
 use std::path::Path;
 use tauri::{AppHandle, Manager};
 use windows::{
-    core::{w, Interface, HSTRING, PWSTR},
+    core::{w, Interface, HSTRING},
     Win32::{
         Storage::EnhancedStorage::PKEY_Title,
         System::{
@@ -17,7 +17,7 @@ use windows::{
             Common::{IObjectArray, IObjectCollection},
             DestinationList, EnumerableObjectCollection, ICustomDestinationList, IShellLinkW,
             PropertiesSystem::IPropertyStore,
-            SetCurrentProcessExplicitAppUserModelID, ShellLink,
+            SHStrDupW, SetCurrentProcessExplicitAppUserModelID, ShellLink,
         },
     },
 };
@@ -57,11 +57,11 @@ fn set_task(
         link.SetIconLocation(&path, 0)?;
         let properties: IPropertyStore = link.cast()?;
         let mut caption = PROPVARIANT::default();
-        // SetValue copies the string. Keep its HSTRING alive until the property store has committed it.
+        // PROPVARIANT frees VT_LPWSTR with the COM allocator.
         caption.Anonymous.Anonymous = std::mem::ManuallyDrop::new(PROPVARIANT_0_0 {
             vt: VT_LPWSTR,
             Anonymous: PROPVARIANT_0_0_0 {
-                pwszVal: PWSTR(title.as_ptr().cast_mut()),
+                pwszVal: SHStrDupW(&title)?,
             },
             ..Default::default()
         });
