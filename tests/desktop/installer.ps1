@@ -154,10 +154,15 @@ try {
     if (!$app.CloseMainWindow() -or !$app.WaitForExit(20000)) { throw 'New World did not close after the smoke test' }
     Write-Output 'Installer UI passed: selected directory, optional desktop shortcut, and optional launch.'
 } catch {
+    $failure = $_
     $setup.Refresh()
-    if ($setup.MainWindowHandle -ne 0) { Write-Output ([InstallerWindow]::Describe($setup.MainWindowHandle)) }
+    if ($setup.HasExited) {
+        Write-Output "Installer exited with code $($setup.ExitCode)"
+    } elseif ($setup.MainWindowHandle) {
+        Write-Output ([InstallerWindow]::Describe($setup.MainWindowHandle))
+    }
     Write-Output "Application exists at chosen path: $(Test-Path -LiteralPath (Join-Path $Directory 'New World.exe'))"
-    throw
+    throw $failure
 } finally {
     if (!$setup.HasExited) { $setup.Kill() }
 }
