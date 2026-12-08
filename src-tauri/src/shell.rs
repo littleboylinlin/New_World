@@ -96,7 +96,7 @@ pub fn builder<'a>(
         "platform": platform(), "arch": arch(), "label": label,
         "version": app.package_info().version.to_string(),
         "signedUpdates": crate::updates::enabled(app),
-        "webPanes": cfg!(windows) && label == "main",
+        "webPanes": cfg!(any(windows, target_os = "macos")) && label == "main",
     });
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
         .title("New World")

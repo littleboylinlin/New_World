@@ -24,11 +24,16 @@ pub fn run(webview: &Webview) {
             include_str!("../../tests/tauri/migration-browser.js").trim_start_matches("export ");
         let print = include_str!("../../tests/tauri/print-probe.js").trim_start_matches("export ");
         let probe = include_str!("../../tests/tauri/native-probe.js");
+        let web_panes = include_str!("../../tests/tauri/web-panes-probe.js");
         let pdf = std::env::var_os("NEW_WORLD_TAURI_PDF_SMOKE").is_some();
         let local_api = std::env::var_os("NEW_WORLD_TAURI_API_SMOKE").is_some();
         let dock = std::env::var_os("NEW_WORLD_TAURI_DOCK_SMOKE").is_some();
+        let web_site = std::env::var("NEW_WORLD_TAURI_WEB_SMOKE_SITE")
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .unwrap_or(Value::Null);
         let _ = webview.eval(format!(
-            "{{ {library}\n {print}\n const testPdf = {pdf};\n const testLocalApi = {local_api};\n const testDock = {dock};\n {probe}\n }}"
+            "{{ {library}\n {print}\n {web_panes}\n const testPdf = {pdf};\n const testLocalApi = {local_api};\n const testDock = {dock};\n const webSite = {web_site};\n {probe}\n }}"
         ));
     }
 }

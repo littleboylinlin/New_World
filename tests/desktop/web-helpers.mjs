@@ -41,6 +41,15 @@ const routes = {
   '/popup': () => page('popup', `<p><a id="blank" target="_blank" href="/page?title=blank-target">新标签链接</a></p>
     <p><button id="open" onclick="window.open('/page?title=opened-window')">window.open</button></p>`),
   '/local-link': () => page('local-link', '<p><a id="file" href="file:///etc/hostname">本地文件</a></p>'),
+  '/isolation': () => page('isolation', '<p>网页与书库隔离</p>', `
+    async function inspect() {
+      const clipboard = await navigator.clipboard?.readText().then(() => false, () => true) ?? true
+      document.title = JSON.stringify({
+        app: typeof window.newWorldDesktop, invoke: typeof window.__TAURI_INTERNALS__, node: typeof window.require,
+        clipboard,
+      })
+    }
+    void inspect()`),
 }
 
 /** A local site over http, and (when asked) an https one whose certificate nobody trusts. */

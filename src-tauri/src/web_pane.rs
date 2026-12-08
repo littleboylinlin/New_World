@@ -1,4 +1,12 @@
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(windows)]
 mod windows;
+
+#[cfg(target_os = "macos")]
+use macos::NativePane;
+#[cfg(windows)]
+use windows::NativePane;
 
 use crate::error;
 use serde::Serialize;
@@ -19,7 +27,7 @@ type Reply = Box<dyn FnOnce(Result)>;
 type DownloadReply = Box<dyn FnOnce(Option<PathBuf>)>;
 
 struct Pane {
-    native: windows::NativePane,
+    native: NativePane,
     state: Rc<PaneState>,
 }
 
@@ -120,7 +128,7 @@ fn create(window: &WebviewWindow, id: &str) -> Result {
         page: RefCell::new(Page::default()),
     });
     // A raw child WebView has no app protocol, initialization script or invoke handler.
-    let native = windows::NativePane::new(window, state.clone())?;
+    let native = NativePane::new(window, state.clone())?;
     PANES.with_borrow_mut(|panes| panes.insert(id.into(), Rc::new(Pane { native, state })));
     Ok(json!({ "partition": id }))
 }

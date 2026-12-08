@@ -7,6 +7,7 @@
     const alert = document.querySelector('.language-startup[role=alert]')?.textContent
     if (alert) return { engine, alert }
     if (!document.querySelector('#main')?.textContent?.includes('最近项目')) return null
+    if (webSite) return { engine, webPanes: await webPanesProbe(webSite) }
     if (testDock) {
       const result = await window.__TAURI_INTERNALS__.invoke('desktop_call', {
         method: 'nativeSmokeDock', args: [!openedDockCapture],
