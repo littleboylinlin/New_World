@@ -190,6 +190,7 @@ export async function prepareLegacyProfile(): Promise<boolean> {
       'existing-tauri-library': '检测到已有 Tauri 书库，已暂停导入。 / A Tauri library already exists. Import is paused.',
     }
     const reason = error instanceof Error ? error.message : ''
+    if (!Object.hasOwn(explanation, reason)) console.error('New World library startup:', error)
     message.textContent = explanation[reason] ?? '无法读取迁移数据。 / Could not read migration data.'
     const retry = document.createElement('button')
     retry.type = 'button'

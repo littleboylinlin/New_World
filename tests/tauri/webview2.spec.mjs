@@ -37,6 +37,15 @@ async function start(profile) {
     ])
     const browser = await chromium.connectOverCDP(endpoint)
     const context = browser.contexts()[0]
+    function reportStartupError(page) {
+      page.on('console', (message) => {
+        if (message.type() === 'error' && message.text().startsWith('New World library startup:')) {
+          console.error(message.text())
+        }
+      })
+    }
+    for (const page of context.pages()) reportStartupError(page)
+    context.on('page', reportStartupError)
     // The hidden provider host uses the same origin as the main window.
     async function mainPage(label = 'main') {
       let main
@@ -76,7 +85,16 @@ test('书稿对话走原生网络且重开保留，共用原有桌面 Playwright
   const profile = await mkdtemp(join(tmpdir(), 'new-world-webview2-'))
   try {
     await settings(profile)
-    await desktopBookChatFlow(() => start(profile), (app) => app.close(), 'Tauri 对话保留验证')
+    await desktopBookChatFlow(async () => {
+      const app = await start(profile)
+      try {
+        await expect((await app.firstWindow()).locator('#main')).toContainText('最近项目')
+        return app
+      } catch (error) {
+        await app.close()
+        throw error
+      }
+    }, (app) => app.close(), 'Tauri 对话保留验证')
   } finally {
     await rm(profile, { recursive: true, force: true, maxRetries: 5 })
   }
