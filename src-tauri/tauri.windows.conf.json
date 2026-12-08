@@ -9,6 +9,7 @@
       },
       "nsis": {
         "installMode": "currentUser",
+        "installerHooks": "installer.nsh",
         "installerIcon": "../desktop/icon.ico",
         "languages": ["English", "SimpChinese"]
       }

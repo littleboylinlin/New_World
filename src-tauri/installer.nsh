@@ -1,0 +1,43 @@
+LangString nwInvalidDirectory 1033 "Choose a new or empty installation folder, or keep the current installation location. Do not select your library data folder."
+LangString nwInvalidDirectory 2052 "请选择新建或空的安装文件夹，或保留当前安装位置。请勿选择书库数据目录。"
+
+!macro NSIS_HOOK_PREINSTALL
+  Push $0
+  Push $1
+  GetFullPathName $INSTDIR "$INSTDIR"
+  StrCmp $INSTDIR "" nwInvalid
+  StrCpy $0 "$INSTDIR"
+  nwCheckProfile:
+    StrCmp $0 "$APPDATA\NewWorld" nwInvalid
+    ${GetParent} "$0" $1
+    StrCmp $1 "" nwCheckContents
+    StrCmp $1 $0 nwCheckContents
+    StrCpy $0 $1
+    Goto nwCheckProfile
+
+  nwCheckContents:
+    ReadRegStr $0 SHCTX "${UNINSTKEY}" "InstallLocation"
+    StrCmp $0 '$\"$INSTDIR$\"' nwDone
+    StrCmp $0 "$INSTDIR" nwDone
+    IfFileExists "$INSTDIR\*" 0 nwDone
+    FindFirst $0 $1 "$INSTDIR\*"
+  nwCheckEntry:
+    StrCmp $1 "" nwEmpty
+    StrCmp $1 "." nwNextEntry
+    StrCmp $1 ".." nwNextEntry
+    FindClose $0
+    Goto nwInvalid
+  nwNextEntry:
+    FindNext $0 $1
+    Goto nwCheckEntry
+  nwEmpty:
+    FindClose $0
+    Goto nwDone
+  nwInvalid:
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(nwInvalidDirectory)" /SD IDOK
+    SetErrorLevel 2
+    Quit
+  nwDone:
+  Pop $1
+  Pop $0
+!macroend

@@ -34,6 +34,14 @@ jobs:
         run: |
           $installer = Get-ChildItem 'src-tauri/target/debug/bundle/nsis/*-setup.exe'
           if (@($installer).Count -ne 1) { throw 'Expected one NSIS installer' }
+          $library = Join-Path $env:APPDATA 'NewWorld'
+          $original = Join-Path $library 'original-book.txt'
+          New-Item -ItemType Directory -Force $library | Out-Null
+          'preserve this original' | Set-Content $original
+          $refused = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$library" -Wait -PassThru
+          if ($refused.ExitCode -ne 2 -or (Test-Path (Join-Path $library 'new-world.exe'))) {
+            throw 'The installer did not protect the original library directory'
+          }
           $target = Join-Path $env:RUNNER_TEMP 'New World Tauri'
           $process = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$target" -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "NSIS returned $($process.ExitCode)" }
@@ -44,6 +52,14 @@ jobs:
           "NSIS: $($installer.Length) bytes" >> $env:GITHUB_STEP_SUMMARY
           npm run test:tauri
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $replacement = Start-Process -FilePath $installer.FullName -ArgumentList '/S /UPDATE' -Wait -PassThru
+          if ($replacement.ExitCode -ne 0 -or !(Test-Path $env:NEW_WORLD_TAURI_BINARY)) { throw 'In-place update failed' }
+          Get-Process -Name 'new-world' -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -eq $env:NEW_WORLD_TAURI_BINARY } |
+            Stop-Process -ErrorAction Stop
+          $uninstaller = Start-Process -FilePath (Join-Path $target 'uninstall.exe') -ArgumentList '/S' -Wait -PassThru
+          if ($uninstaller.ExitCode -ne 0 -or (Test-Path $env:NEW_WORLD_TAURI_BINARY)) { throw 'Uninstall failed' }
+          if ((Get-Content $original -Raw).Trim() -ne 'preserve this original') { throw 'The original library was modified' }
           'Playwright connected to the installed WebView2 via CDP and verified migration and PDF export.' >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v6
         if: always()
@@ -85,7 +101,7 @@ jobs:
             if npx tauri bundle --debug --bundles dmg --features native-smoke 2>&1 | tee "$RUNNER_TEMP/dmg-build.log"; then
               exit 0
             fi
-            if [[ "$attempt" == 3 ]] || ! grep -Fq 'hdiutil: create failed - Resource busy' "$RUNNER_TEMP/dmg-build.log"; then
+            if [[ "$attempt" == 3 ]] || ! grep -Eq 'hdiutil: .*Resource busy' "$RUNNER_TEMP/dmg-build.log"; then
               exit 1
             fi
             sleep 8
