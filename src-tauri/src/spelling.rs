@@ -560,15 +560,9 @@ async fn menu(window: &WebviewWindow, request: &Value) -> Result<Value> {
         .map_err(error)?,
     )
     .map_err(error)?;
-    menu.append_items(&[
-        &PredefinedMenuItem::separator(window).map_err(error)?,
-        &PredefinedMenuItem::cut(window, Some(&language.message("main.cut"))).map_err(error)?,
-        &PredefinedMenuItem::copy(window, Some(&language.message("main.copy"))).map_err(error)?,
-        &PredefinedMenuItem::paste(window, Some(&language.message("main.paste"))).map_err(error)?,
-        &PredefinedMenuItem::select_all(window, Some(&language.message("common.selectAll")))
-            .map_err(error)?,
-    ])
-    .map_err(error)?;
+    menu.append(&PredefinedMenuItem::separator(window).map_err(error)?)
+        .map_err(error)?;
+    crate::capture::append_text_actions(window, &menu, true).map_err(error)?;
     window.popup_menu_at(&menu, position).map_err(error)?;
     Ok(Value::Null)
 }

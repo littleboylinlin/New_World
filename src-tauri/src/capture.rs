@@ -369,7 +369,69 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 }
 
 pub fn menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
+    if let Some(ticket) = event.id().as_ref().strip_prefix("selection-idea:") {
+        let _ = app.emit_to("main", "new-world:selection-idea", ticket);
+        return;
+    }
     menu_action(app, event.id().as_ref());
+}
+
+pub fn append_text_actions(
+    window: &WebviewWindow,
+    menu: &Menu,
+    editable: bool,
+) -> tauri::Result<()> {
+    let language = window.state::<Languages>();
+    if editable {
+        menu.append(&PredefinedMenuItem::cut(
+            window,
+            Some(&language.message("main.cut")),
+        )?)?;
+    }
+    menu.append(&PredefinedMenuItem::copy(
+        window,
+        Some(&language.message("main.copy")),
+    )?)?;
+    if editable {
+        menu.append_items(&[
+            &PredefinedMenuItem::paste(window, Some(&language.message("main.paste")))?,
+            &PredefinedMenuItem::select_all(window, Some(&language.message("common.selectAll")))?,
+        ])?;
+    }
+    Ok(())
+}
+
+pub fn popup_selection_menu(window: &WebviewWindow, request: &Value) -> Result<Value, String> {
+    let ticket = request["ticket"]
+        .as_str()
+        .and_then(|id| uuid::Uuid::parse_str(id).ok())
+        .ok_or("Invalid selection request")?;
+    let position = tauri::LogicalPosition::new(
+        request["x"].as_f64().ok_or("Invalid menu position")?,
+        request["y"].as_f64().ok_or("Invalid menu position")?,
+    );
+    let menu = Menu::new(window).map_err(error)?;
+    append_text_actions(
+        window,
+        &menu,
+        request["editable"].as_bool().unwrap_or(false),
+    )
+    .map_err(error)?;
+    let language = window.state::<Languages>();
+    menu.append_items(&[
+        &PredefinedMenuItem::separator(window).map_err(error)?,
+        &MenuItem::with_id(
+            window,
+            format!("selection-idea:{ticket}"),
+            language.message("ideas.saveSelection"),
+            true,
+            None::<&str>,
+        )
+        .map_err(error)?,
+    ])
+    .map_err(error)?;
+    window.popup_menu_at(&menu, position).map_err(error)?;
+    Ok(Value::Null)
 }
 
 pub fn menu_action(app: &AppHandle, action: &str) {

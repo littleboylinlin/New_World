@@ -4,6 +4,7 @@ import { once } from 'node:events'
 import { access, copyFile, mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { chromium, expect, test } from '@playwright/test'
 import { desktopBookChatFlow } from '../desktop/book-chat-flow.mjs'
@@ -19,6 +20,8 @@ import { archivePath, expectedLibrary, exportElectron, importedLibrary, markerPa
 test.skip(process.platform !== 'win32', 'This suite connects to a real WebView2 instance via CDP.')
 
 const execute = promisify(execFile)
+const chooseMenuItem = (pid, label) => execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
+  fileURLToPath(new URL('./windows-menu.ps1', import.meta.url)), '-AppProcessId', String(pid), '-Item', label], { timeout: 15_000 })
 
 async function start(profile) {
   const port = await freePort()
@@ -67,6 +70,7 @@ async function start(profile) {
       return main
     }
     return {
+      pid: child.pid,
       firstWindow: mainPage,
       async close() {
         try {
@@ -287,8 +291,7 @@ test('WebView2 保留旧词典、正文拼写检查和原生更正菜单', async
     const marked = manuscript.locator('.misspelled-word')
     await expect(marked).toHaveText(['teh'])
     await marked.click({ button: 'right' })
-    await execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-      "Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.SendKeys]::SendWait('{HOME}{ENTER}')"], { timeout: 10_000 })
+    await chooseMenuItem(app.pid, 'the')
     await expect(manuscript).toHaveText('the adventuring colour qzNewWorld 中文')
     await expect(marked).toHaveCount(0)
 
@@ -299,6 +302,32 @@ test('WebView2 保留旧词典、正文拼写检查和原生更正菜单', async
     expect(await restarted.evaluate(() => window.newWorldDesktop.checkSpellingWords(['qzNewWorld', 'zqplk', 'teh'])))
       .toEqual(['teh'])
     expect(await readFile(personal, 'utf8')).toContain(`${oldWord}zqplk\n`)
+  } finally {
+    try { await app?.close() } finally { await rm(root, { recursive: true, force: true, maxRetries: 5 }) }
+  }
+})
+
+test('WebView2 从选区原生菜单保存灵感', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'new-world-webview2-selection-'))
+  let app
+  try {
+    await settings(root)
+    app = await start(root)
+    const page = await app.firstWindow()
+    const recent = page.locator('#main').getByText('最近项目', { exact: true })
+    await expect(recent).toBeVisible()
+    await recent.evaluate((node) => {
+      const selection = window.getSelection()
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      selection.removeAllRanges()
+      selection.addRange(range)
+    })
+    await recent.click({ button: 'right' })
+    await chooseMenuItem(app.pid, '存为灵感')
+    await expect(page.locator('.undo-toast')).toContainText('已存为灵感')
+    await page.evaluate(() => { location.hash = '#/notes/ideas' })
+    await expect(page.locator('#main')).toContainText('最近项目')
   } finally {
     try { await app?.close() } finally { await rm(root, { recursive: true, force: true, maxRetries: 5 }) }
   }
