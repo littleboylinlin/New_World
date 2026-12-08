@@ -378,7 +378,7 @@ pub fn menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
 
 pub fn append_text_actions(
     window: &WebviewWindow,
-    menu: &Menu,
+    menu: &Menu<tauri::Wry>,
     editable: bool,
 ) -> tauri::Result<()> {
     let language = window.state::<Languages>();
