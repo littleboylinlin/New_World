@@ -7,6 +7,8 @@ mod language;
 mod legacy_credentials;
 mod local_api;
 mod location;
+#[cfg(windows)]
+mod login;
 mod migration;
 #[cfg(all(target_os = "macos", debug_assertions, feature = "native-smoke"))]
 mod native_smoke;
@@ -26,6 +28,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::path::Path;
 use tauri::{Manager, WebviewWindow};
+#[cfg(not(windows))]
 use tauri_plugin_autostart::ManagerExt;
 
 fn load_json(path: &Path) -> Value {
@@ -142,6 +145,9 @@ async fn desktop_call(
                 capture::call(&window, &method, arg)
             }
         }
+        #[cfg(windows)]
+        "getLoginItem" | "setLoginItem" if main => login::call(&window, &method, arg),
+        #[cfg(not(windows))]
         "getLoginItem" | "setLoginItem" if main => {
             let login = window.autolaunch();
             if method == "setLoginItem" {
@@ -200,6 +206,10 @@ async fn desktop_call(
         "reportReady" => {
             shell::report_ready(&window);
             if main {
+                #[cfg(windows)]
+                if let Err(problem) = login::adopt(window.app_handle()) {
+                    eprintln!("New World startup setting: {problem}");
+                }
                 capture::after_ready(window.app_handle());
                 local_api::LocalApi::ready(&window).await;
             }
@@ -225,7 +235,7 @@ async fn desktop_call(
 }
 
 fn main() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             if args.iter().any(|arg| arg == "--background-login") {
                 return;
@@ -243,12 +253,10 @@ fn main() {
                 shell::show(app);
             }
         }))
-        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .plugin(
-            tauri_plugin_autostart::Builder::new()
-                .args(["--background-login"])
-                .build(),
-        )
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build());
+    #[cfg(not(windows))]
+    let builder = builder.plugin(tauri_plugin_autostart::Builder::new().args(["--background-login"]).build());
+    let app = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_http::init())

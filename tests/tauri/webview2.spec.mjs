@@ -1,8 +1,10 @@
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { access, mkdtemp, readFile, rm, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
 import { chromium, expect, test } from '@playwright/test'
 import { desktopBookChatFlow } from '../desktop/book-chat-flow.mjs'
 import { fakeAiService } from '../helpers/fake-ai.mjs'
@@ -13,6 +15,8 @@ import { verifyPdf } from './pdf.mjs'
 import { archivePath, expectedLibrary, exportElectron, importedLibrary, markerPath, seedElectron } from './migration.mjs'
 
 test.skip(process.platform !== 'win32', 'This suite connects to a real WebView2 instance via CDP.')
+
+const execute = promisify(execFile)
 
 async function start(profile) {
   const port = await freePort()
@@ -203,5 +207,40 @@ test('Windows 速记启动参数打开现有应用的原生小窗', async () => 
     expect((await exited)[0]).toBe(0)
   } finally {
     try { await app?.close() } finally { await rm(root, { recursive: true, force: true, maxRetries: 5 }) }
+  }
+})
+
+test('Windows 继承旧版启动项并遵守系统禁用状态', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'new-world-webview2-login-'))
+  const suffix = createHash('sha256').update(root).digest('hex').slice(0, 16)
+  const name = `NewWorldBackground-${suffix}`
+  const backup = `ElectronBackgroundCommand-${suffix}`
+  const registry = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion'
+  const run = registry + '\\Run'
+  const approvals = registry + '\\Explorer\\StartupApproved\\Run'
+  const legacy = 'HKCU\\Software\\littleboylinlin\\NewWorld'
+  const reg = (...args) => execute('reg.exe', args, { windowsHide: true, timeout: 5000 })
+  const older = `"${join(root, 'New World.exe')}" --background-login`
+  let app
+  try {
+    await settings(root)
+    await seedElectron(root)
+    await exportElectron(root)
+    await reg('add', run, '/v', name, '/t', 'REG_SZ', '/d', older, '/f')
+    await reg('add', approvals, '/v', name, '/t', 'REG_BINARY', '/d', '030000000000000000000000', '/f')
+    app = await start(root)
+    const page = await app.firstWindow()
+    await expect(page.locator('#main')).toContainText('最近项目')
+    expect(await page.evaluate(() => window.newWorldDesktop.getLoginItem())).toBe('off')
+    expect((await reg('query', run, '/v', name)).stdout).toContain(`"${tauriBinary}" --background-login`)
+    expect((await reg('query', legacy, '/v', backup)).stdout).toContain(older)
+    expect(await page.evaluate(() => window.newWorldDesktop.setLoginItem(true))).toBe('on')
+    expect(await page.evaluate(() => window.newWorldDesktop.setLoginItem(false))).toBe('off')
+    await expect(reg('query', run, '/v', name)).rejects.toMatchObject({ code: 1 })
+  } finally {
+    try { await app?.close() } finally {
+      await Promise.all([reg('delete', run, '/v', name, '/f'), reg('delete', approvals, '/v', name, '/f'), reg('delete', legacy, '/v', backup, '/f')].map((job) => job.catch(() => {})))
+      await rm(root, { recursive: true, force: true, maxRetries: 5 })
+    }
   }
 })

@@ -52,13 +52,18 @@ jobs:
           "NSIS: $($installer.Length) bytes" >> $env:GITHUB_STEP_SUMMARY
           npm run test:tauri
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $startup = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          $command = '"{0}" --background-login' -f $env:NEW_WORLD_TAURI_BINARY
+          Set-ItemProperty -Path $startup -Name 'NewWorldBackground' -Value $command
           $replacement = Start-Process -FilePath $installer.FullName -ArgumentList '/S /UPDATE' -Wait -PassThru
           if ($replacement.ExitCode -ne 0 -or !(Test-Path $env:NEW_WORLD_TAURI_BINARY)) { throw 'In-place update failed' }
+          if ((Get-ItemPropertyValue -Path $startup -Name 'NewWorldBackground') -ne $command) { throw 'Update disabled background startup' }
           Get-Process -Name 'new-world' -ErrorAction SilentlyContinue |
             Where-Object { $_.Path -eq $env:NEW_WORLD_TAURI_BINARY } |
             Stop-Process -ErrorAction Stop
           $uninstaller = Start-Process -FilePath (Join-Path $target 'uninstall.exe') -ArgumentList '/S' -Wait -PassThru
           if ($uninstaller.ExitCode -ne 0 -or (Test-Path $env:NEW_WORLD_TAURI_BINARY)) { throw 'Uninstall failed' }
+          if (Get-ItemPropertyValue -Path $startup -Name 'NewWorldBackground' -ErrorAction SilentlyContinue) { throw 'Uninstall kept the background startup entry' }
           if ((Get-Content $original -Raw).Trim() -ne 'preserve this original') { throw 'The original library was modified' }
           'Playwright connected to the installed WebView2 via CDP and verified migration and PDF export.' >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v6

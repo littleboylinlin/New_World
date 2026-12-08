@@ -41,3 +41,15 @@ LangString nwInvalidDirectory 2052 "请选择新建或空的安装文件夹，�
   Pop $1
   Pop $0
 !macroend
+
+!macro NSIS_HOOK_PREUNINSTALL
+  ${If} $UpdateMode <> 1
+    Push $0
+    ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "NewWorldBackground"
+    ${If} $0 == '$\"$INSTDIR\new-world.exe$\" --background-login'
+      DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "NewWorldBackground"
+      DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "NewWorldBackground"
+    ${EndIf}
+    Pop $0
+  ${EndIf}
+!macroend
