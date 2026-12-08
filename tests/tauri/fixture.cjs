@@ -1,6 +1,6 @@
 // Seed the real Electron origin in its original Chromium profile using the version 1 schema.
-const { app, BrowserWindow, protocol } = require('electron')
-const { mkdirSync } = require('node:fs')
+const { app, BrowserWindow, protocol, safeStorage } = require('electron')
+const { mkdirSync, writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 
 const profile = join(process.env.NEW_WORLD_ELECTRON_TEST_APP_DATA || app.getPath('appData'), 'NewWorld')
@@ -31,6 +31,19 @@ void app.whenReady().then(async () => {
     request.onerror = () => reject(request.error)
   })`)
   await window.webContents.session.flushStorageData()
+  if (process.platform === 'win32' && process.env.NEW_WORLD_TEST_CREDENTIALS === '1') {
+    const { createDesktopProviderStore } = require('../../desktop/ai-provider-store.cjs')
+    const { createProviderService } = require('../../shared/ai-provider/service.mjs')
+    const service = createProviderService(createDesktopProviderStore(profile, safeStorage))
+    const saved = await service.saveProfile({
+      config: { name: '旧版模型', baseUrl: process.env.NEW_WORLD_TEST_PROVIDER_URL, protocol: 'openai-chat', auth: { kind: 'bearer' }, model: 'example' },
+      credentials: { apiKey: 'migration-fixture-model-key' },
+      rememberCredentials: true,
+    })
+    if (!saved.ok) throw new Error('Unable to seed the legacy provider credential')
+    const password = safeStorage.encryptString('migration-fixture-backup-password').toString('base64')
+    writeFileSync(join(profile, '..', 'NewWorld-backup.json'), JSON.stringify({ frequency: 'off', encrypt: true, password }))
+  }
   app.quit()
 }).catch((error) => {
   console.error(error)

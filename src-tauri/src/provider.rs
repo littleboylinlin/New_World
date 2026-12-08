@@ -203,6 +203,38 @@ pub(crate) fn has_legacy_credentials(paths: &Paths) -> bool {
         .is_ok_and(|state| saved_secrets(&state).into_iter().any(vault::is_legacy))
 }
 
+#[cfg(windows)]
+pub(crate) fn recover_credentials<'a>(app: &AppHandle, recover: impl Fn(&str) -> Option<&'a str>) -> Result<(), String> {
+    let provider = app.state::<Provider>();
+    let _guard = provider.state_file.lock().unwrap();
+    let paths = app.state::<Paths>();
+    let profile = &paths.native;
+    let path = profile.join("NewWorld-tauri-ai-providers.json");
+    let mut state = load_config(profile, &path)?;
+    let mut sealed = Vec::new();
+    for profile in state["profiles"].as_array_mut().into_iter().flatten() {
+        let Some(reference) = profile.get_mut("credentialEntry").and_then(|entry| entry.get_mut("encrypted")) else {
+            continue;
+        };
+        let Some(secret) = reference.as_str().filter(|value| vault::is_legacy(value)).and_then(&recover) else {
+            continue;
+        };
+        if let Ok(new_reference) = vault::save(secret) {
+            *reference = json!(new_reference);
+            sealed.push(new_reference);
+        }
+    }
+    if !sealed.is_empty() {
+        if let Err(problem) = write_json(&path, &state) {
+            for reference in sealed {
+                vault::remove(&reference);
+            }
+            return Err(problem);
+        }
+    }
+    Ok(())
+}
+
 pub fn storage(window: &WebviewWindow, method: &str, arg: &Value) -> Result<Value, String> {
     let provider = window.state::<Provider>();
     let _guard = provider.state_file.lock().unwrap();

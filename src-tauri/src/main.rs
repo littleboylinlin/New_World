@@ -90,6 +90,13 @@ async fn desktop_call(
     let story = window.label().starts_with("story-")
         && secondary::active(window.app_handle(), window.label());
     match method.as_str() {
+        #[cfg(windows)]
+        "legacyRecoverCredentials" if main => {
+            let app = window.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || legacy_credentials::recover(&app))
+                .await.map_err(error)?;
+            Ok(Value::Null)
+        }
         "legacyCredentialNotice" if main => Ok(legacy_credentials::notice(window.app_handle())),
         "acknowledgeLegacyCredentialNotice" if main => {
             legacy_credentials::acknowledge(window.app_handle())

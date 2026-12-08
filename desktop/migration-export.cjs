@@ -2,26 +2,32 @@ const { WebContentsView, ipcMain } = require('electron')
 const { createHash } = require('node:crypto')
 const { mkdir, open, readFile, rename, rm } = require('node:fs/promises')
 const { join } = require('node:path')
+const { exportWindowsCredentials } = require('./migration-credentials.cjs')
 
 const migrationPage = 'new-world://app/__migration__'
 const databases = ['new-world-library', 'new-world-ai-providers']
 const channel = 'tauri-migration:write'
 const chunkSize = 256 * 1024
 
-function createMigrationExporter(profile, version, session) {
+function createMigrationExporter(profile, version, session, appData, safeStorage) {
   let previous = Promise.resolve()
   return () => {
-    const job = previous.then(() => exportProfile(profile, version, session))
+    const job = previous.then(() => exportProfile(profile, version, session, appData, safeStorage))
     previous = job.catch(() => {})
     return job
   }
 }
 
-async function exportProfile(profile, version, session) {
+async function exportProfile(profile, version, session, appData, safeStorage) {
   const directory = join(profile, 'NewWorld-migration')
   const target = join(directory, 'library.ndjson')
   const temp = join(directory, '.library.ndjson.tmp')
   await mkdir(directory, { recursive: true, mode: 0o700 })
+  try {
+    await exportWindowsCredentials(directory, profile, appData, safeStorage)
+  } catch {
+    console.warn('New World could not export credentials using Windows data protection.')
+  }
   // The single Electron instance owns this file. It may remain after a forced shutdown.
   await rm(temp, { force: true })
   const file = await open(temp, 'wx', 0o600)

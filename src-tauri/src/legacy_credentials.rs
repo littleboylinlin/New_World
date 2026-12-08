@@ -2,6 +2,11 @@ use crate::{backup, load_json, provider, write_json, Paths};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::recover;
+
 pub fn notice(app: &AppHandle) -> Value {
     let paths = app.state::<Paths>();
     let seen = load_json(&paths.app_data.join("NewWorld-tauri-credential-notice.json"));

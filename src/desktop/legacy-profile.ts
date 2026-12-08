@@ -176,6 +176,7 @@ export async function prepareLegacyProfile(): Promise<boolean> {
   const introTimer = window.setTimeout(introReady, 600)
   try {
     await migrate()
+    if (window.newWorldDesktop?.platform === 'win32') await call('legacyRecoverCredentials').catch(console.error)
     return true
   } catch (error) {
     const panel = document.createElement('main')

@@ -1,10 +1,11 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { access, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { access, mkdtemp, readFile, rm, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium, expect, test } from '@playwright/test'
 import { desktopBookChatFlow } from '../desktop/book-chat-flow.mjs'
+import { fakeAiService } from '../helpers/fake-ai.mjs'
 import { seedLocalApi, verifyLocalApi } from './local-api.mjs'
 import { freePort, settings, tauriBinary } from './native.mjs'
 import { printProbe } from './print-probe.js'
@@ -125,5 +126,43 @@ test('WebView2 使用 Rust 本地 v1 服务和原有确认界面', async () => {
     await verifyLocalApi(page.evaluate.bind(page), (selector) => page.locator(selector).click(), root, port)
   } finally {
     try { await app?.close() } finally { await rm(root, { recursive: true, force: true, maxRetries: 5 }) }
+  }
+})
+
+test('Windows 同一账户迁移模型和备份凭据并保留旧密文', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'new-world-webview2-keychain-'))
+  const fake = await fakeAiService()
+  let app
+  try {
+    await settings(root)
+    await seedElectron(root, fake.url + '/cors/v1')
+    const providerFile = join(root, 'NewWorld', 'NewWorld-ai-providers.json')
+    const backupFile = join(root, 'NewWorld-backup.json')
+    const [providerBefore, backupBefore] = await Promise.all([readFile(providerFile, 'utf8'), readFile(backupFile, 'utf8')])
+    const id = JSON.parse(providerBefore).profiles[0].id
+    const transfer = join(root, 'NewWorld', 'NewWorld-migration', 'windows-credentials.json')
+    await exportElectron(root)
+    const envelope = await readFile(transfer, 'utf8')
+    expect(JSON.parse(envelope)).toMatchObject({ version: 1, encrypted: expect.any(String) })
+    expect(envelope).not.toMatch(/migration-fixture-/)
+    for (let launch = 0; launch < 2; launch += 1) {
+      app = await start(root)
+      const page = await app.firstWindow()
+      await expect(page.locator('#main')).toContainText('最近项目')
+      expect(await page.evaluate(() => window.newWorldDesktop.getBackupPassword())).toBe('migration-fixture-backup-password')
+      expect(await page.evaluate((id) => window.newWorldDesktop.aiProvider.call('testConnection', { profileId: id }), id))
+        .toMatchObject({ ok: true, httpStatus: 200 })
+      expect(fake.requests.at(-1)?.headers.authorization).toBe('Bearer migration-fixture-model-key')
+      await app.close()
+      app = undefined
+      if (launch === 0) await unlink(transfer)
+    }
+    expect(await readFile(providerFile, 'utf8')).toBe(providerBefore)
+    expect(await readFile(backupFile, 'utf8')).toBe(backupBefore)
+  } finally {
+    try { await app?.close() } finally {
+      await fake.close()
+      await rm(root, { recursive: true, force: true, maxRetries: 5 })
+    }
   }
 })

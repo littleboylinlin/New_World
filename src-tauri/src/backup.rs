@@ -61,6 +61,26 @@ pub(crate) fn has_legacy_password(app: &AppHandle) -> bool {
         .is_some_and(vault::is_legacy)
 }
 
+#[cfg(windows)]
+pub(crate) fn recover_credentials<'a>(app: &AppHandle, recover: impl Fn(&str) -> Option<&'a str>) -> Result<(), String> {
+    let backups = app.state::<Backups>();
+    let _guard = backups.0.lock().unwrap();
+    let file = password_file(app);
+    if file.exists() {
+        return Ok(());
+    }
+    let password = active_password(app, &config(app));
+    let Some(secret) = password.as_deref().filter(|value| vault::is_legacy(value)).and_then(recover) else {
+        return Ok(());
+    };
+    let reference = vault::save(secret)?;
+    if let Err(problem) = write_json(&file, &json!({ "password": reference })) {
+        vault::remove(&reference);
+        return Err(problem);
+    }
+    Ok(())
+}
+
 fn folder(config: &Value) -> Result<PathBuf, String> {
     match config["folder"].as_str() {
         Some(folder) => Ok(PathBuf::from(folder)),
