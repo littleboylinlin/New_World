@@ -58,10 +58,10 @@ void app.whenReady().then(async () => {
       const books = db.createObjectStore('books', { keyPath: ['library', 'id'] })
       books.createIndex('byLibrary', 'library')
       books.createIndex('byLibraryDigest', ['library', 'digest'], { unique: true })
-      books.add({ library: 'reference', id, digest: 'legacy-test', title: '旧库手稿', importedAt: 1769297000000 })
-      db.createObjectStore('files', { keyPath: ['library', 'id'] }).add({
-        library: 'reference', id, blob: new File(['跨引擎的正文', 'x'.repeat(300_000), '尾'], '手稿.txt', { type: 'text/plain', lastModified: 1769297000000 }),
-      })
+      const blob = new File(['跨引擎的正文', 'x'.repeat(300_000), '尾'], '手稿.txt', { type: 'text/plain', lastModified: 1769297000000 })
+      books.add({ library: 'reference', id, digest: 'legacy-test', title: '旧库手稿', importedAt: 1769297000000,
+        format: 'txt', size: blob.size, originalName: blob.name })
+      db.createObjectStore('files', { keyPath: ['library', 'id'] }).add({ library: 'reference', id, blob })
     }
     request.onsuccess = () => { request.result.close(); resolve() }
     request.onerror = () => reject(request.error)

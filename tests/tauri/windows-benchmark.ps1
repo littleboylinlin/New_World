@@ -20,6 +20,14 @@ function Find-Control($Window, [string] $Name) {
     return $Window.FindFirst($scope::Descendants, $condition)
 }
 
+function Find-DocumentText($Window, [string] $Text) {
+    $condition = [Windows.Automation.PropertyCondition]::new($element::IsTextPatternAvailableProperty, $true)
+    foreach ($node in $Window.FindAll($scope::Descendants, $condition)) {
+        $pattern = $node.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)
+        if ($pattern.DocumentRange.FindText($Text, $false, $false)) { return $node }
+    }
+}
+
 function Invoke-Install([string] $File, [string] $Directory, [string] $Executable) {
     $process = Start-Process -FilePath $File -ArgumentList "/S /D=$Directory" -PassThru -Wait
     if ($process.ExitCode -ne 0) { throw "$File returned $($process.ExitCode)" }
@@ -69,9 +77,16 @@ function Measure-Launch([string] $File) {
         $timer.Restart()
         $invoke.Invoke()
         $null = Wait-Until { Find-Control $window '导入' } 'the writing shelf import control'
+        $writingMs = $timer.Elapsed.TotalMilliseconds
+        $work = Wait-Until { Find-Control $window '查看 旧库手稿' } 'the manuscript link on the shelf'
+        $open = $work.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+        $timer.Restart()
+        $open.Invoke()
+        $null = Wait-Until { Find-DocumentText $window '跨引擎的正文' } 'the decoded text of the 300 kB manuscript'
         return @{
             homepageMs = [math]::Round($startup, 1)
-            openWritingMs = [math]::Round($timer.Elapsed.TotalMilliseconds, 1)
+            openWritingMs = [math]::Round($writingMs, 1)
+            readManuscriptMs = [math]::Round($timer.Elapsed.TotalMilliseconds, 1)
             idle = $memory
         }
     } catch {
