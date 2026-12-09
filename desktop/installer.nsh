@@ -1,3 +1,5 @@
+!include "${PROJECT_DIR}\dist-windows\electron-files.nsh"
+
 !macro customHeader
   LangString nwDescription 1033 "Local novel library and writing workspace"
   LangString nwDescription 2052 "本地小说管理器与写作工作台"
@@ -195,5 +197,34 @@ FunctionEnd
   ${IfNot} ${isKeepShortcuts}
     WinShell::UninstShortcut "$oldDesktopLink"
     Delete "$oldDesktopLink"
+  ${EndIf}
+!macroend
+
+!macro customInstall
+  WriteRegDWORD HKCU "${INSTALL_REGISTRY_KEY}" TauriHandoff 1
+!macroend
+
+!macro customRemoveFiles
+  SetOutPath $TEMP
+  ${If} ${FileExists} "$INSTDIR\new-world.exe"
+  ${AndIf} ${FileExists} "$INSTDIR\uninstall.exe"
+    !insertmacro removeElectronFiles
+    Delete "$INSTDIR\${UNINSTALL_FILENAME}"
+    RMDir "$INSTDIR"
+  ${Else}
+    ${If} ${isUpdated}
+      CreateDirectory "$PLUGINSDIR\old-install"
+      Push ""
+      Call un.atomicRMDir
+      Pop $R0
+      ${If} $R0 != 0
+        DetailPrint "File is busy, aborting: $R0"
+        Push ""
+        Call un.restoreFiles
+        Pop $R0
+        Abort "The previous installation is still in use."
+      ${EndIf}
+    ${EndIf}
+    RMDir /r "$INSTDIR"
   ${EndIf}
 !macroend

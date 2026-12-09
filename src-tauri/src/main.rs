@@ -264,6 +264,8 @@ async fn desktop_call(
                 if let Err(problem) = login::adopt(window.app_handle()) {
                     eprintln!("New World startup setting: {problem}");
                 }
+                #[cfg(windows)]
+                updates::windows::retire_bridge(window.app_handle());
                 #[cfg(target_os = "macos")]
                 if let Err(problem) = login::adopt(&window).await {
                     eprintln!("New World startup setting: {problem}");

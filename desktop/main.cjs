@@ -26,7 +26,7 @@ const {
   isTrustedSecondaryRenderer,
   shouldCancelClientConfirmations,
 } = require('./ipc-guard.cjs')
-const { createWindowsUpdater, UpdateError } = require('./windows-update.cjs')
+const { createWindowsUpdater, launchTauriInstaller, UpdateError } = require('./windows-update.cjs')
 const { createMacUpdater, MacUpdateError } = require('./macos-update.cjs')
 const { createMacInstaller } = require('./macos-install.cjs')
 const { releasePages, windowsReleaseList, mirrorLatest } = require('./windows-release.mjs')
@@ -253,7 +253,11 @@ ipcMain.handle('new-world:open-tauri-transition', async (event, tag) => {
     await session.defaultSession.flushStorageData()
     await exportMigration()
     if (plan) await macInstaller.install(plan)
-    else if (await shell.openPath(download.path)) return false
+    else {
+      const installedOnWindows = app.isPackaged && process.platform === 'win32'
+      const launched = installedOnWindows && await launchTauriInstaller(download.path, dirname(app.getPath('exe')))
+      if (!launched && await shell.openPath(download.path)) return false
+    }
     migrationFinalized = true
     setImmediate(quitApp)
     return true

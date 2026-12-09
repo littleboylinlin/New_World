@@ -1,6 +1,8 @@
 #[cfg(target_os = "macos")]
 pub mod macos;
 mod transfer;
+#[cfg(windows)]
+pub mod windows;
 
 use crate::{error, Paths};
 use serde_json::{json, Value};

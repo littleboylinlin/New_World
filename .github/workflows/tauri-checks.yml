@@ -89,6 +89,48 @@ jobs:
           if ((Get-Item -Path $startup).GetValueNames() -contains 'NewWorldBackground') { throw 'Uninstall kept the background startup entry' }
           if ((Get-Content $original -Raw).Trim() -ne 'preserve this original') { throw 'The original library was modified' }
           'Playwright connected to the installed WebView2 via CDP and verified migration and PDF export.' >> $env:GITHUB_STEP_SUMMARY
+      - name: Install the transition version and upgrade at the same Windows path
+        shell: pwsh
+        run: |
+          npm run build:windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bridge = Get-ChildItem 'dist-windows/New-World-Setup-*-x64.exe'
+          $installer = Get-ChildItem 'src-tauri/target/debug/bundle/nsis/*-setup.exe'
+          $target = Join-Path $env:RUNNER_TEMP 'New World 过渡安装'
+          $old = Join-Path $target 'New World.exe'
+          $first = Start-Process -FilePath $bridge.FullName -ArgumentList "/S /D=$target" -Wait -PassThru
+          if ($first.ExitCode -ne 0 -or !(Test-Path -LiteralPath $old)) { throw 'Could not install the transition version' }
+          $desktop = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'New World.lnk'
+          $shell = New-Object -ComObject WScript.Shell
+          $shortcut = $shell.CreateShortcut($desktop)
+          $shortcut.TargetPath = $old
+          $shortcut.Save()
+          $original = Join-Path $target 'resources\原有备份.zip'
+          'original backup' | Set-Content -LiteralPath $original
+          $env:NEW_WORLD_TAURI_TEST_APP_DATA = Join-Path $env:RUNNER_TEMP 'Windows transition library'
+          $env:NEW_WORLD_DISABLE_INTRO = '1'
+          $env:NEW_WORLD_TRANSITION_SETUP = $installer.FullName
+          $env:NEW_WORLD_TRANSITION_DIRECTORY = $target
+          node --input-type=module -e "import { settings } from './tests/tauri/native.mjs'; import { seedElectron, exportElectron } from './tests/tauri/migration.mjs'; import updater from './desktop/windows-update.cjs'; const root = process.env.NEW_WORLD_TAURI_TEST_APP_DATA; await settings(root); await seedElectron(root); await exportElectron(root); if (!await updater.launchTauriInstaller(process.env.NEW_WORLD_TRANSITION_SETUP, process.env.NEW_WORLD_TRANSITION_DIRECTORY)) process.exitCode = 1;"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $new = Join-Path $target 'new-world.exe'
+          $until = (Get-Date).AddSeconds(75)
+          do {
+            $app = Get-Process -Name 'new-world' -ErrorAction SilentlyContinue |
+              Where-Object { $_.Path -eq $new -and $_.MainWindowHandle -ne 0 }
+            $retired = !(Test-Path -LiteralPath $old) -and !(Test-Path -LiteralPath (Join-Path $target 'Uninstall New World.exe'))
+            if ($app -and $retired) { break }
+            Start-Sleep -Milliseconds 250
+          } while ((Get-Date) -lt $until)
+          if (!$app -or !$retired) { throw 'Tauri did not open the migrated library and finish replacing the previous app' }
+          if ((Get-Content -LiteralPath $original -Raw).Trim() -ne 'original backup') { throw 'Replacement removed a file from the original installation path' }
+          if ($shell.CreateShortcut($desktop).TargetPath -ne $new) { throw 'Replacement did not keep the existing desktop shortcut' }
+          $root = Join-Path $env:NEW_WORLD_TAURI_TEST_APP_DATA 'NewWorld'
+          if (!(Test-Path (Join-Path $root 'IndexedDB'))) { throw 'Replacement removed the Electron library' }
+          $state = Get-Content (Join-Path $root 'NewWorld-tauri-profile.json') -Raw | ConvertFrom-Json
+          if ($state.status -ne 'ready' -or !$state.importedSha256) { throw 'Replacement did not import the Electron library' }
+          $app.CloseMainWindow() | Out-Null
+          if (!$app.WaitForExit(15000)) { throw 'Tauri did not close from the installed location' }
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -123,6 +165,8 @@ jobs:
       - run: npm ci
       - name: Build DMG
         shell: bash
+        env:
+          APPLE_SIGNING_IDENTITY: '-'
         run: |
           bundle_config="$RUNNER_TEMP/transition-bundle.json"
           echo '{"productName":"New World","identifier":"com.littleboylinlin.newworld"}' > "$bundle_config"
@@ -150,6 +194,9 @@ jobs:
           hdiutil attach "${installers[0]}" -readonly -nobrowse -mountpoint "$mountpoint"
           trap 'hdiutil detach "$mountpoint"' EXIT
           ditto "$mountpoint/New World.app" "$RUNNER_TEMP/New World.app"
+          hdiutil detach "$mountpoint"
+          trap - EXIT
+          codesign --verify --deep --strict "$RUNNER_TEMP/New World.app"
           export NEW_WORLD_TAURI_BINARY="$RUNNER_TEMP/New World.app/Contents/MacOS/new-world"
           export NEW_WORLD_TAURI_TRANSITION_DMG="$PWD/${installers[0]}"
           export NEW_WORLD_ELECTRON_TRANSITION_DMG="$PWD/${bridge[0]}"
@@ -165,8 +212,6 @@ jobs:
           npx playwright test --project=webkit \
             tests/editor-shell.spec.mjs tests/book-chat.spec.mjs tests/split-panes.spec.mjs tests/writing-history.spec.mjs
       - name: Compare the browser failure with v0.32.0 on the same Mac
-        env:
-          APPLE_SIGNING_IDENTITY: '-'
         if: ${{ failure() && steps.editor-webkit.outcome == 'failure' }}
         run: |
           baseline="$RUNNER_TEMP/new-world-webkit-baseline"
@@ -185,6 +230,3 @@ jobs:
             src-tauri/target/debug/bundle/dmg/*.dmg
             test-results/**/error-context.md
           retention-days: 7
-          hdiutil detach "$mountpoint"
-          trap - EXIT
-          codesign --verify --deep --strict "$RUNNER_TEMP/New World.app"
