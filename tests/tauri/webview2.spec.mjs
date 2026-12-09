@@ -314,20 +314,25 @@ test('WebView2 从选区原生菜单保存灵感', async () => {
     await settings(root)
     app = await start(root)
     const page = await app.firstWindow()
-    const recent = page.locator('#main').getByText('最近项目', { exact: true })
-    await expect(recent).toBeVisible()
-    await recent.evaluate((node) => {
-      const selection = window.getSelection()
-      const range = document.createRange()
-      range.selectNodeContents(node)
-      selection.removeAllRanges()
-      selection.addRange(range)
+    await expect(page.locator('#main')).toContainText('最近项目')
+    await page.locator('#writing-link').click()
+    await page.locator('[data-filter="original"]').click()
+    await startWork(page)
+    await page.getByRole('textbox', { name: '作品名' }).fill('选区灵感')
+    await page.getByRole('button', { name: '创建小说' }).click()
+    const manuscript = page.getByRole('textbox', { name: '章节正文' })
+    await manuscript.fill('从正文保存的灵感')
+    await manuscript.press('Control+a')
+    expect(await page.evaluate(() => window.getSelection().toString())).toBe('从正文保存的灵感')
+    const selectedText = await page.evaluate(() => {
+      const rect = window.getSelection().getRangeAt(0).getBoundingClientRect()
+      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
     })
-    await recent.click({ button: 'right' })
+    await page.mouse.click(selectedText.x, selectedText.y, { button: 'right' })
     await chooseMenuItem(app.pid, '存为灵感')
     await expect(page.locator('.undo-toast')).toContainText('已存为灵感')
     await page.evaluate(() => { location.hash = '#/notes/ideas' })
-    await expect(page.locator('#main')).toContainText('最近项目')
+    await expect(page.locator('#main')).toContainText('从正文保存的灵感')
   } finally {
     try { await app?.close() } finally { await rm(root, { recursive: true, force: true, maxRetries: 5 }) }
   }
