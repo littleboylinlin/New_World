@@ -4,7 +4,7 @@ const { access, copyFile, lstat, mkdir, open, readFile, rm, rmdir } = require('n
 const { dirname, join, resolve } = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { promisify } = require('node:util')
-const { validatePlan, writeJSON, finishBoot } = require('./macos-replace.cjs')
+const { validatePlan, writeJSON, finishBoot, discardStage } = require('./macos-replace.cjs')
 
 const command = promisify(execFile)
 const identifier = 'com.littleboylinlin.newworld'
@@ -31,14 +31,18 @@ function createMacInstaller({ bundle, cache, arch, prepareLanguage }) {
   bundle = resolve(bundle)
   cache = resolve(cache)
 
-  async function prepare(dmg, tag) {
+  async function checkTarget() {
     if (process.platform !== 'darwin' || !(await lstat(bundle)).isDirectory() || !bundle.endsWith('.app')) throw new Error('Use an installed Mac app')
     await access(dirname(bundle), constants.W_OK)
     await access(bundle, constants.W_OK)
+  }
+
+  async function prepare(dmg, tag, { tauri = false } = {}) {
+    await checkTarget()
     const id = randomUUID()
     const directory = join(cache, 'job-' + id)
     const stageRoot = join(dirname(bundle), '.NewWorld-update-' + id)
-    const plan = validatePlan({ id, directory, stageRoot, stage: join(stageRoot, 'New World.app'), target: bundle, version: tag.slice(1), parentPid: process.pid }, cache)
+    const plan = validatePlan({ id, directory, stageRoot, stage: join(stageRoot, 'New World.app'), target: bundle, version: tag.slice(1), parentPid: process.pid, tauri }, cache)
     await mkdir(directory, { recursive: true, mode: 0o700 })
     let mounted = false
     const mount = join(directory, 'mounted')
@@ -51,16 +55,21 @@ function createMacInstaller({ bundle, cache, arch, prepareLanguage }) {
       const source = join(mount, 'New World.app')
       if (!(await lstat(source)).isDirectory()) throw new Error('The installer has no application bundle')
       const plist = join(source, 'Contents', 'Info.plist')
-      for (const [key, expected] of [['CFBundleIdentifier', identifier], ['CFBundleShortVersionString', plan.version], ['CFBundleExecutable', 'New World']]) {
+      const executable = tauri ? 'new-world' : 'New World'
+      for (const [key, expected] of [['CFBundleIdentifier', identifier], ['CFBundleShortVersionString', plan.version], ['CFBundleExecutable', executable]]) {
         const { stdout } = await command('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', plist])
         if (stdout.trim() !== expected) throw new Error('The application metadata does not match this update')
       }
-      if (!await hasArchitecture(join(source, 'Contents', 'MacOS', 'New World'), arch)) throw new Error('The installer is for another Mac architecture')
+      if (!await hasArchitecture(join(source, 'Contents', 'MacOS', executable), arch)) throw new Error('The installer is for another Mac architecture')
       await command('/usr/bin/ditto', [source, plan.stage], { timeout: 90_000 })
       await command('/usr/bin/codesign', ['--verify', '--deep', '--strict', plan.stage], { timeout: 30_000 })
-      const manifest = JSON.parse(await readFile(join(plan.stage, 'Contents', 'Resources', 'app.asar', 'desktop', 'language-manifest.json'), 'utf8'))
-      if (manifest.version !== plan.version) throw new Error('The language manifest is for another version')
-      await prepareLanguage(manifest)
+      if (tauri) {
+        await writeJSON(join(stageRoot, 'plan.json'), { version: plan.version })
+      } else {
+        const manifest = JSON.parse(await readFile(join(plan.stage, 'Contents', 'Resources', 'app.asar', 'desktop', 'language-manifest.json'), 'utf8'))
+        if (manifest.version !== plan.version) throw new Error('The language manifest is for another version')
+        await prepareLanguage(manifest)
+      }
       await command('/usr/bin/hdiutil', ['detach', mount], { timeout: 30_000 })
       mounted = false
       for (const file of ['macos-replace.cjs', 'macos-swap.js']) await copyFile(join(__dirname, file), join(directory, file))
@@ -68,6 +77,8 @@ function createMacInstaller({ bundle, cache, arch, prepareLanguage }) {
     } catch (error) {
       if (mounted) await command('/usr/bin/hdiutil', ['detach', mount], { timeout: 30_000 }).catch(() => {})
       await rm(plan.stage, { recursive: true, force: true }).catch(() => {})
+      await rm(join(stageRoot, 'plan.json'), { force: true }).catch(() => {})
+      await rm(join(stageRoot, 'plan.json.tmp'), { force: true }).catch(() => {})
       await rmdir(stageRoot).catch(() => {})
       await rm(directory, { recursive: true, force: true }).catch(() => {})
       throw error
@@ -95,15 +106,17 @@ function createMacInstaller({ bundle, cache, arch, prepareLanguage }) {
       }
     } catch (error) {
       child.kill()
-      await rm(plan.stage, { recursive: true, force: true }).catch(() => {})
-      await rmdir(plan.stageRoot).catch(() => {})
-      await rm(plan.directory, { recursive: true, force: true }).catch(() => {})
+      await discardStage(plan).catch(() => {})
       throw error
     }
     child.unref()
   }
 
-  return { prepare, install, finishBoot: (version, token) => finishBoot({ cache, target: bundle, version, token }) }
+  return {
+    prepare, install, discard: discardStage,
+    canReplace: () => checkTarget().then(() => true, () => false),
+    finishBoot: (version, token) => finishBoot({ cache, target: bundle, version, token }),
+  }
 }
 
 module.exports = { createMacInstaller, hasArchitecture }

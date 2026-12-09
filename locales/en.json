@@ -376,7 +376,7 @@
   "update.reloadThisPage": "Reload this page",
   "update.installerDownloadProgress": "Installer download progress",
   "update.exportAndOpenTauri": "Download and install the new version",
-  "update.tauriHandoff": "The app downloads the installer for this system, saves and exports your library, then opens the installer. The new version imports the library on its first launch. Quit the previous app once the export finishes.",
+  "update.tauriHandoff": "The app downloads the installer, saves and exports your library, then quits to continue the installation. The new version imports your library on its first launch.",
   "update.tauriExportFailed": "Could not export the library or open the installer. Check that the library disk is writable and try again.",
   "update.tauriExportReady": "The library has been exported. You can install and open the new version.",
   "update.releaseNotes": "Release notes",

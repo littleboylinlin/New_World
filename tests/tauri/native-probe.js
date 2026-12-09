@@ -49,7 +49,7 @@
       if (!result) await new Promise((resolve) => setTimeout(resolve, 100))
     }
     await report(result ?? { error: 'Application did not render the expected startup state' })
-    window.newWorldDesktop.closeWindow()
+    if (!keepOpen) window.newWorldDesktop.closeWindow()
   }
   void run()
 })()

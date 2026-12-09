@@ -1,11 +1,11 @@
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { access, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import { expect, test } from '@playwright/test'
+import { _electron, expect, test } from '@playwright/test'
 import { partitionFiles, startSite, webAttachment } from '../desktop/web-helpers.mjs'
 import { seedLocalApi, token } from './local-api.mjs'
 import { archivePath, expectedLibrary, exportElectron, markerPath, seedElectron } from './migration.mjs'
@@ -66,6 +66,114 @@ test('WKWebView 校验桥接版导出并保留原稿和偏好', async () => {
     await access(join(root, 'NewWorld', 'IndexedDB'))
   } finally {
     await rm(root, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+test('Mac 过渡版原位置安装 Tauri 并接回旧书库', async () => {
+  test.setTimeout(210_000)
+  const bridgeDmg = process.env.NEW_WORLD_ELECTRON_TRANSITION_DMG
+  const updateDmg = process.env.NEW_WORLD_TAURI_TRANSITION_DMG
+  expect(bridgeDmg).toBeTruthy()
+  expect(updateDmg).toBeTruthy()
+  const root = join(homedir(), 'Library', 'Application Support')
+  await mkdir(root, { recursive: true })
+  expect((await readdir(root)).filter((name) => name.startsWith('NewWorld'))).toEqual([])
+  const directory = await mkdtemp(join(tmpdir(), 'new-world-macos-transition-'))
+  const target = join(directory, '自选安装位置.app')
+  const mount = join(directory, 'mounted')
+  const cache = join(root, 'NewWorld-updates', 'macos')
+  const resultPath = join(cache, 'last-update.json')
+  const result = (path) => readFile(path, 'utf8').then(JSON.parse).catch(() => null)
+  let app
+  let restarted
+  try {
+    await mkdir(mount)
+    await security('/usr/bin/hdiutil', ['attach', '-nobrowse', '-readonly', '-mountpoint', mount, bridgeDmg])
+    try {
+      await security('/usr/bin/ditto', [join(mount, 'New World.app'), target])
+    } finally {
+      await security('/usr/bin/hdiutil', ['detach', mount])
+    }
+    const manifest = JSON.parse(await readFile('public/locales/manifest.json', 'utf8'))
+    const packs = join(root, 'NewWorld-languages', 'packs', manifest.version)
+    await settings(root)
+    await mkdir(packs, { recursive: true })
+    await copyFile('public/locales/New-World-lang-zh-CN.json', join(packs, 'zh-CN.json'))
+    await seedElectron(root)
+    const old = join(target, 'Contents', 'MacOS', 'New World')
+    app = await _electron.launch({
+      executablePath: old,
+      args: ['--proxy-server=http://127.0.0.1:1', '--disable-gpu'],
+      env: {
+        ...process.env, NEW_WORLD_DISABLE_INTRO: '1',
+        NEW_WORLD_TAURI_TEST_APP_DATA: root, NEW_WORLD_TAURI_NATIVE_SMOKE: 'keep-open',
+      },
+    })
+    app.on('console', (message) => console.log('Mac application:', message.text()))
+    const page = await app.firstWindow()
+    const tag = 'v0.33.0'
+    const name = `New-World-Tauri-${tag.slice(1)}-macos-${process.arch}.dmg`
+    const base = `https://github.com/littleboylinlin/New_World/releases/download/${tag}/`
+    const mirror = `https://dl.writenewworld.com/${tag}/${name}`
+    const bytes = await readFile(updateDmg)
+    const asset = (name, size, sha256) => ({
+      name, size, state: 'uploaded', digest: `sha256:${sha256}`, browser_download_url: base + name,
+    })
+    const release = {
+      tag_name: tag, draft: false, prerelease: false, body: 'Mac 过渡版本测试',
+      assets: [asset(name, bytes.length, createHash('sha256').update(bytes).digest('hex')),
+        asset('tauri-update.json', 1, 'a'.repeat(64))],
+    }
+    await app.evaluate(({ session }, { updateDmg, mirror, release, size }) => {
+      const fs = process.getBuiltinModule('node:fs/promises')
+      session.fromPartition('new-world-tauri-transition').fetch = async (url) => url === 'https://dl.writenewworld.com/tauri-transition.json'
+        ? Response.json(release) : new Response(null, { status: 404 })
+      for (let slot = 0; slot < 6; slot++) {
+        session.fromPartition(`new-world-tauri-installer-${slot}`).fetch = async (url, options) => {
+          if (url !== mirror) return new Response(null, { status: 404 })
+          const [start, end] = /bytes=(\d+)-(\d+)/.exec(options.headers.Range).slice(1).map(Number)
+          const bytes = Buffer.alloc(end + 1 - start)
+          const file = await fs.open(updateDmg)
+          try { await file.read(bytes, 0, bytes.length, start) } finally { await file.close() }
+          return new Response(bytes, { status: 206, headers: {
+            'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': String(bytes.length),
+          } })
+        }
+      }
+    }, { updateDmg, mirror, release, size: bytes.length })
+    await page.reload()
+    await expect(page.locator('#app-version')).toHaveText('v0.32.1')
+    await expect(page.locator('#update-banner')).toContainText(tag)
+    await page.locator('#update-banner').getByRole('button', { name: '查看更新' }).click()
+    const closed = app.waitForEvent('close', { timeout: 90_000 })
+    await page.getByRole('button', { name: '下载并安装新版', exact: true }).click()
+    await closed
+    let update
+    await expect.poll(async () => {
+      update = await result(resultPath)
+      return update?.state
+    }, { timeout: 90_000 }).toMatch(/^(installed|rolled-back|failed)$/)
+    restarted = update.pid
+    expect(update, JSON.stringify(update)).toMatchObject({ state: 'installed', version: tag.slice(1) })
+    await expect.poll(() => result(join(root, 'native-smoke.json'))).toMatchObject({
+      engine: expect.stringContaining('AppleWebKit'), library: expectedLibrary,
+    })
+    await access(join(target, 'Contents', 'MacOS', 'new-world'))
+    await expect(access(old)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect((await readdir(directory)).filter((name) => name.startsWith('.NewWorld-update-'))).toEqual([])
+    await access(join(root, 'NewWorld', 'IndexedDB'))
+    await access(archivePath(root))
+  } finally {
+    if (restarted) {
+      try { process.kill(restarted, 'SIGTERM') } catch {}
+    }
+    await app?.close().catch(() => {})
+    for (const name of await readdir(root)) {
+      if (name.startsWith('NewWorld') || name === 'native-smoke.json') {
+        await rm(join(root, name), { recursive: true, force: true, maxRetries: 5 })
+      }
+    }
+    await rm(directory, { recursive: true, force: true, maxRetries: 5 })
   }
 })
 

@@ -376,7 +376,7 @@
   "update.reloadThisPage": "重新加载当前网页",
   "update.installerDownloadProgress": "安装包下载进度",
   "update.exportAndOpenTauri": "下载并安装新版",
-  "update.tauriHandoff": "应用会下载适合当前系统的安装包，保存并导出书库，再打开安装包。首次打开新版时会自动导入。请在导出完成后退出旧版。",
+  "update.tauriHandoff": "应用会下载安装包，保存并导出书库，再退出旧版并继续安装。首次打开新版时会自动导入。",
   "update.tauriExportFailed": "未能导出书库或打开安装包。请确认书库所在磁盘可写，再重试。",
   "update.tauriExportReady": "书库已导出，可以安装并打开新版。",
   "update.releaseNotes": "更新说明",

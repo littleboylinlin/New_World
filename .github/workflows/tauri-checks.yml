@@ -124,9 +124,11 @@ jobs:
       - name: Build DMG
         shell: bash
         run: |
-          npm run build:tauri -- --debug --no-bundle --features native-smoke
+          bundle_config="$RUNNER_TEMP/transition-bundle.json"
+          echo '{"productName":"New World","identifier":"com.littleboylinlin.newworld"}' > "$bundle_config"
+          npm run build:tauri -- --debug --no-bundle --features native-smoke --config "$bundle_config"
           for attempt in 1 2 3; do
-            if npx tauri bundle --debug --bundles dmg --features native-smoke 2>&1 | tee "$RUNNER_TEMP/dmg-build.log"; then
+            if npx tauri bundle --debug --bundles dmg --features native-smoke --config "$bundle_config" 2>&1 | tee "$RUNNER_TEMP/dmg-build.log"; then
               exit 0
             fi
             if [[ "$attempt" == 3 ]] || ! grep -Eq 'hdiutil: .*Resource busy' "$RUNNER_TEMP/dmg-build.log"; then
@@ -134,17 +136,23 @@ jobs:
             fi
             sleep 8
           done
+      - name: Build the Electron transition DMG
+        run: npm run build:macos
       - name: Mount DMG and test in WKWebView
         shell: bash
         run: |
           installers=(src-tauri/target/debug/bundle/dmg/*.dmg)
+          bridge=(dist-macos/*.dmg)
           test "${#installers[@]}" -eq 1
+          test "${#bridge[@]}" -eq 1
           mountpoint="$RUNNER_TEMP/tauri-dmg"
           mkdir -p "$mountpoint"
           hdiutil attach "${installers[0]}" -readonly -nobrowse -mountpoint "$mountpoint"
           trap 'hdiutil detach "$mountpoint"' EXIT
-          ditto "$mountpoint/New World Tauri.app" "$RUNNER_TEMP/New World Tauri.app"
-          export NEW_WORLD_TAURI_BINARY="$RUNNER_TEMP/New World Tauri.app/Contents/MacOS/new-world"
+          ditto "$mountpoint/New World.app" "$RUNNER_TEMP/New World.app"
+          export NEW_WORLD_TAURI_BINARY="$RUNNER_TEMP/New World.app/Contents/MacOS/new-world"
+          export NEW_WORLD_TAURI_TRANSITION_DMG="$PWD/${installers[0]}"
+          export NEW_WORLD_ELECTRON_TRANSITION_DMG="$PWD/${bridge[0]}"
           echo "DMG: $(stat -f %z "${installers[0]}") bytes" >> "$GITHUB_STEP_SUMMARY"
           npm run test:tauri
           echo 'Playwright verified the bridge migration in the installed app using a WKWebView probe.' >> "$GITHUB_STEP_SUMMARY"

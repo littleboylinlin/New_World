@@ -243,19 +243,26 @@ ipcMain.handle('new-world:tauri-transition', async (event) => {
 ipcMain.handle('new-world:open-tauri-transition', async (event, tag) => {
   const download = tauriDownload
   const installer = download?.installer
-  if (!trustedMainRenderer(event) || !exportMigration || !installer || installer.tag !== tag
+  if (!trustedMainRenderer(event) || !exportMigration || download?.running || !installer || installer.tag !== tag
     || tauriTransition?.installer?.sha256 !== installer.sha256) return false
+  download.running = true
+  let plan
   try {
+    if (!await matchesInstaller(download.path, installer.size, installer.sha256)) return false
+    if (await macInstaller?.canReplace()) plan = await macInstaller.prepare(download.path, tag, { tauri: true })
     await session.defaultSession.flushStorageData()
     await exportMigration()
-    if (!await matchesInstaller(download.path, installer.size, installer.sha256)) return false
-    if (await shell.openPath(download.path)) return false
+    if (plan) await macInstaller.install(plan)
+    else if (await shell.openPath(download.path)) return false
     migrationFinalized = true
     setImmediate(quitApp)
     return true
   } catch (error) {
+    if (plan) await macInstaller.discard(plan).catch(() => {})
     console.warn('New World migration handoff:', error.code || error.message)
     return false
+  } finally {
+    download.running = false
   }
 })
 

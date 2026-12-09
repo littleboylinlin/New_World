@@ -19,7 +19,8 @@ async function writeJSON(path, value) {
 
 function validatePlan(plan, cache) {
   if (!plan || !tokenPattern.test(plan.id) || !isAbsolute(plan.target) || !plan.target.endsWith('.app')
-    || !/^\d+\.\d+\.\d+$/.test(plan.version) || !Number.isSafeInteger(plan.parentPid) || plan.parentPid <= 1
+    || !/^\d+\.\d+\.\d+$/.test(plan.version) || (plan.tauri !== undefined && typeof plan.tauri !== 'boolean')
+    || !Number.isSafeInteger(plan.parentPid) || plan.parentPid <= 1
     || plan.directory !== join(resolve(cache), 'job-' + plan.id)
     || plan.stageRoot !== join(dirname(plan.target), '.NewWorld-update-' + plan.id)
     || plan.stage !== join(plan.stageRoot, 'New World.app')) throw new Error('Invalid Mac update transaction')
@@ -42,18 +43,23 @@ async function launch(plan, failed = false) {
   const env = { ...process.env }
   for (const name of ['ELECTRON_RUN_AS_NODE', 'NODE_CHANNEL_FD', 'NODE_CHANNEL_SERIALIZATION_MODE', 'NEW_WORLD_UPDATE_TOKEN', 'NEW_WORLD_UPDATE_FAILED']) delete env[name]
   env[failed ? 'NEW_WORLD_UPDATE_FAILED' : 'NEW_WORLD_UPDATE_TOKEN'] = plan.id
+  const tauri = plan.tauri && !failed
+  const executable = join(plan.target, 'Contents', 'MacOS', tauri ? 'new-world' : 'New World')
+  const args = tauri ? ['--confirm-new-world-update', plan.id] : []
   return new Promise((done, reject) => {
-    const child = spawn(join(plan.target, 'Contents', 'MacOS', 'New World'), [], { env, detached: true, stdio: 'ignore' })
+    const child = spawn(executable, args, { env, detached: true, stdio: 'ignore' })
     child.once('error', reject)
     child.once('spawn', () => { child.unref(); done(child.pid) })
   })
 }
 
 async function waitForBoot(plan, pid) {
+  const receiptPath = join(plan.tauri ? plan.stageRoot : plan.directory, 'boot.json')
   const until = Date.now() + 60_000
-  while (Date.now() < until && alive(pid)) {
-    const receipt = await readFile(join(plan.directory, 'boot.json'), 'utf8').then(JSON.parse).catch(() => undefined)
-    if (receipt?.id === plan.id && receipt.version === plan.version && receipt.pid === pid) return
+  while (Date.now() < until) {
+    const receipt = await readFile(receiptPath, 'utf8').then(JSON.parse).catch(() => undefined)
+    if (receipt?.version === plan.version && receipt.pid === pid && (plan.tauri || receipt.id === plan.id)) return
+    if (!alive(pid)) break
     await delay(200)
   }
   throw new Error('The updated application did not finish starting')
@@ -66,6 +72,9 @@ async function discardStage(plan) {
   }
   if (process.platform === 'darwin') await command('/bin/rm', ['-rf', plan.stage], { timeout: 30_000 })
   else await rm(plan.stage, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  if (plan.tauri) {
+    for (const file of ['plan.json', 'boot.json']) await rm(join(plan.stageRoot, file), { force: true })
+  }
   await rmdir(plan.stageRoot)
   await rm(plan.directory, { recursive: true, force: true })
 }
@@ -95,8 +104,13 @@ async function runUpdate(plan, options = {}) {
     await writeJSON(join(plan.directory, 'phase.json'), { phase: 'waiting-for-interface', pid })
     await boot(plan, pid)
     committed = true
-    await writeJSON(join(plan.directory, 'phase.json'), { phase: 'awaiting-cleanup', pid })
-    await writeJSON(join(cache, 'last-update.json'), { id: plan.id, version: plan.version, state: 'awaiting-cleanup', pid })
+    if (plan.tauri) {
+      await discardStage(plan)
+      await writeJSON(join(cache, 'last-update.json'), { id: plan.id, version: plan.version, state: 'installed', pid })
+    } else {
+      await writeJSON(join(plan.directory, 'phase.json'), { phase: 'awaiting-cleanup', pid })
+      await writeJSON(join(cache, 'last-update.json'), { id: plan.id, version: plan.version, state: 'awaiting-cleanup', pid })
+    }
   } catch (error) {
     if (committed) throw error
     if (pid) await stop(pid)
@@ -144,7 +158,7 @@ async function finishBoot({ cache, target, version, token }) {
   }
 }
 
-module.exports = { validatePlan, writeJSON, runUpdate, finishBoot }
+module.exports = { validatePlan, writeJSON, runUpdate, finishBoot, discardStage }
 
 if (require.main === module) {
   let transaction

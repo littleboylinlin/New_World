@@ -164,7 +164,8 @@ export function mountUpdateView(
       openHelp()
       if (transition) {
         if (!await desktop.openTauriTransition?.(tag!)) throw new Error(t('update.tauriExportFailed'))
-        updateStatus(t('update.tauriExportReady'))
+        restarting = true
+        updateStatus(t(macos ? 'macUpdate.ready' : 'update.tauriExportReady'))
         return
       }
       const installed = await desktop.installUpdate(tag!)
