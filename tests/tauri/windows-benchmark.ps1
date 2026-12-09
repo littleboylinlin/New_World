@@ -109,7 +109,7 @@ function Measure-Launch([string] $File) {
             $link = Find-Control $window '查看原文 旧库手稿'
             if ($link) {
                 try {
-                    $position = [System.Windows.Point]::new()
+                    $position = [System.Windows.Point]::new(0, 0)
                     if ($link.TryGetClickablePoint([ref]$position)) { return $position }
                     $link.SetFocus()
                 } catch [Windows.Automation.ElementNotAvailableException] {
