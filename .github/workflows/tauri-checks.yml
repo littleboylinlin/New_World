@@ -100,7 +100,6 @@ jobs:
           $old = Join-Path $target 'New World.exe'
           ./tests/desktop/installer.ps1 -Installer $bridge.FullName -Directory $target
           $desktop = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'New World.lnk'
-          $shell = New-Object -ComObject WScript.Shell
           $original = Join-Path $target 'resources\原有备份.zip'
           'original backup' | Set-Content -LiteralPath $original
           $env:NEW_WORLD_TAURI_TEST_APP_DATA = Join-Path $env:RUNNER_TEMP 'Windows transition library'
@@ -113,14 +112,15 @@ jobs:
           $until = (Get-Date).AddSeconds(75)
           do {
             $app = Get-Process -Name 'new-world' -ErrorAction SilentlyContinue |
-              Where-Object { $_.Path -eq $new -and $_.MainWindowHandle -ne 0 }
+              Where-Object { $_.MainWindowHandle -ne 0 -and [InstallerWindow]::SamePath($_.Path, $new) }
             $retired = !(Test-Path -LiteralPath $old) -and !(Test-Path -LiteralPath (Join-Path $target 'Uninstall New World.exe'))
             if ($app -and $retired) { break }
             Start-Sleep -Milliseconds 250
           } while ((Get-Date) -lt $until)
           if (!$app -or !$retired) { throw 'Tauri did not open the migrated library and finish replacing the previous app' }
           if ((Get-Content -LiteralPath $original -Raw).Trim() -ne 'original backup') { throw 'Replacement removed a file from the original installation path' }
-          if ($shell.CreateShortcut($desktop).TargetPath -ne $new) { throw 'Replacement did not keep the existing desktop shortcut' }
+          $destination = [InstallerWindow]::ShortcutTarget($desktop)
+          if (![InstallerWindow]::SamePath($destination, $new)) { throw "Replacement left the desktop shortcut at '$destination' instead of '$new'" }
           $root = Join-Path $env:NEW_WORLD_TAURI_TEST_APP_DATA 'NewWorld'
           if (!(Test-Path (Join-Path $root 'IndexedDB'))) { throw 'Replacement removed the Electron library' }
           $state = Get-Content (Join-Path $root 'NewWorld-tauri-profile.json') -Raw | ConvertFrom-Json
