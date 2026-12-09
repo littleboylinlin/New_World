@@ -488,12 +488,22 @@ unsafe fn download(
         state,
         name,
         Box::new(move |path| {
-            let accepted = path.is_some_and(|path| {
-                args.SetResultFilePath(&HSTRING::from(path.as_os_str()))
-                    .is_ok()
-            });
-            let _ = args.SetCancel(!accepted);
-            let _ = deferral.Complete();
+            let accepted = match path {
+                Some(path) => match args.SetResultFilePath(&HSTRING::from(path.as_os_str())) {
+                    Ok(()) => true,
+                    Err(problem) => {
+                        eprintln!("WebView2 download destination: {problem}");
+                        false
+                    }
+                },
+                None => false,
+            };
+            if !accepted {
+                let _ = args.SetCancel(true);
+            }
+            if let Err(problem) = deferral.Complete() {
+                eprintln!("WebView2 could not start the download: {problem}");
+            }
         }),
     );
     Ok(())

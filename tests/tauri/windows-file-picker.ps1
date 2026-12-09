@@ -23,10 +23,15 @@ public static class NativeFilePicker {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wParam, string lParam,
         uint flags, uint timeout, out IntPtr result);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wParam, StringBuilder lParam,
+        uint flags, uint timeout, out IntPtr result);
 
-    public static string Select(int pid, string title, string file, out bool submitted) {
+    public static bool Visible(IntPtr dialog) { return IsWindowVisible(dialog); }
+
+    public static string Select(int pid, string title, string file, out IntPtr submitted) {
         var windows = new List<string>();
-        var selected = false;
+        var selected = IntPtr.Zero;
         EnumWindows(delegate(IntPtr window, IntPtr unused) {
             uint owner;
             GetWindowThreadProcessId(window, out owner);
@@ -67,8 +72,14 @@ public static class NativeFilePicker {
             // WM_SETTEXT sets the filename edit control of the common dialog.
             if (SendMessageTimeout(field, 0x000C, IntPtr.Zero, file, 2, 2000, out result) == IntPtr.Zero || result == IntPtr.Zero)
                 throw new InvalidOperationException("Could not enter the requested file path");
-            selected = PostMessage(GetParent(open), 0x0111, (IntPtr)1, open); // WM_COMMAND / IDOK
-            return !selected;
+            var entered = new StringBuilder(file.Length + 1);
+            if (SendMessageTimeout(field, 0x000D, (IntPtr)entered.Capacity, entered, 2, 2000, out result) == IntPtr.Zero || entered.ToString() != file)
+                throw new InvalidOperationException("The filename field did not retain the requested path");
+            var clicked = String.IsNullOrEmpty(title)
+                ? PostMessage(open, 0x00F5, IntPtr.Zero, IntPtr.Zero) // BM_CLICK in the Save As dialog
+                : PostMessage(GetParent(open), 0x0111, (IntPtr)1, open); // WM_COMMAND / IDOK
+            if (clicked) selected = window;
+            return !clicked;
         }, IntPtr.Zero);
         submitted = selected;
         return String.Join("; ", windows);
@@ -77,9 +88,15 @@ public static class NativeFilePicker {
 '@
 $limit = (Get-Date).AddSeconds(15)
 do {
-    $submitted = $false
+    $submitted = [IntPtr]::Zero
     $windows = [NativeFilePicker]::Select($AppProcessId, $Title, $File, [ref]$submitted)
-    if ($submitted) { exit 0 }
+    if ($submitted -ne [IntPtr]::Zero) {
+        do {
+            if (![NativeFilePicker]::Visible($submitted)) { exit 0 }
+            Start-Sleep -Milliseconds 150
+        } while ((Get-Date) -lt $limit)
+        throw 'The native picker stayed open after submitting the requested path'
+    }
     Start-Sleep -Milliseconds 150
 } while ((Get-Date) -lt $limit)
 throw "Could not select a file in the native picker for process ${AppProcessId}. Visible windows: $windows"
