@@ -1,5 +1,17 @@
 LangString nwInvalidDirectory 1033 "Choose a new or empty installation folder, or keep the current installation location. Do not select your library data folder."
 LangString nwInvalidDirectory 2052 "请选择新建或空的安装文件夹，或保留当前安装位置。请勿选择书库数据目录。"
+LangString nwLaunch 1033 "Launch New World"
+LangString nwLaunch 2052 "启动 New World"
+LangString nwDesktopShortcut 1033 "Create desktop shortcut"
+LangString nwDesktopShortcut 2052 "创建桌面快捷方式"
+
+!macro NSIS_HOOK_PREFINISHPAGE
+  !define MUI_FINISHPAGE_RUN_TEXT "$(nwLaunch)"
+  !define MUI_FINISHPAGE_RUN_NOTCHECKED
+  !undef MUI_FINISHPAGE_SHOWREADME_TEXT
+  !define MUI_FINISHPAGE_SHOWREADME_TEXT "$(nwDesktopShortcut)"
+  !define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
+!macroend
 
 !macro NSIS_HOOK_PREINSTALL
   Push $0

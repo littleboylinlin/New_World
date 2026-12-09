@@ -123,6 +123,7 @@ async function signingConfig(path) {
   }
   if (!process.env.TAURI_SIGNING_PRIVATE_KEY) throw new Error('Set TAURI_SIGNING_PRIVATE_KEY')
   const config = {
+    productName: 'New World',
     bundle: { createUpdaterArtifacts: true },
     plugins: { updater: { pubkey: key, endpoints: [tauriUpdateUrl], requireSignedVersion: true } },
   }
@@ -135,7 +136,6 @@ async function signingConfig(path) {
     if (!process.env.APPLE_SIGNING_IDENTITY?.startsWith('Developer ID Application:')) {
       throw new Error('A Developer ID Application certificate is required')
     }
-    config.productName = 'New World'
     config.identifier = 'com.littleboylinlin.newworld'
   }
   await writeFile(path, JSON.stringify(config))
