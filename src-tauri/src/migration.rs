@@ -168,7 +168,7 @@ impl Snapshot {
     }
 
     pub fn bytes(&mut self, id: Uuid, offset: u64, length: u64) -> Result<Value, String> {
-        if offset % CHUNK != 0 {
+        if !offset.is_multiple_of(CHUNK) {
             return Err("Invalid migration offset".into());
         }
         let index = usize::try_from(offset / CHUNK).map_err(error)?;

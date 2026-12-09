@@ -8,10 +8,10 @@ const FORMAT: &str = "format";
 
 fn number(data: &[u8], at: usize, bytes: usize) -> Option<usize> {
     let range = data.get(at..at.checked_add(bytes)?)?;
-    match range {
-        &[byte] => Some(usize::from(byte)),
-        &[a, b] => Some(usize::from(u16::from_le_bytes([a, b]))),
-        &[a, b, c, d] => usize::try_from(u32::from_le_bytes([a, b, c, d])).ok(),
+    match *range {
+        [byte] => Some(usize::from(byte)),
+        [a, b] => Some(usize::from(u16::from_le_bytes([a, b]))),
+        [a, b, c, d] => usize::try_from(u32::from_le_bytes([a, b, c, d])).ok(),
         _ => None,
     }
 }
@@ -198,7 +198,8 @@ pub fn expand(bytes: &[u8]) -> Result<(String, String), &'static str> {
         let definitions = table(bytes.get(rules..replacements)?)?;
         let substitutions = table(bytes.get(replacements..other)?)?;
         let options = table(bytes.get(other..dic)?)?;
-        if substitutions.len() % 2 != 0 {
+        let (substitutions, unpaired) = substitutions.as_chunks::<2>();
+        if !unpaired.is_empty() {
             return None;
         }
         if let Some(declared) = aliases.first() {
@@ -216,13 +217,13 @@ pub fn expand(bytes: &[u8]) -> Result<(String, String), &'static str> {
             writeln!(affix, "{line}").ok()?;
         }
         if !substitutions.is_empty() {
-            writeln!(affix, "REP {}", substitutions.len() / 2).ok()?;
-            for pair in substitutions.chunks_exact(2) {
+            writeln!(affix, "REP {}", substitutions.len()).ok()?;
+            for [from, to] in substitutions {
                 writeln!(
                     affix,
                     "REP {} {}",
-                    pair[0].replace(' ', "_"),
-                    pair[1].replace(' ', "_")
+                    from.replace(' ', "_"),
+                    to.replace(' ', "_")
                 )
                 .ok()?;
             }

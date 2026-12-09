@@ -306,7 +306,7 @@ async fn whole(
         .map_err(error)?;
     let total = response.content_length();
     if response.status() != StatusCode::OK
-        || total.is_some_and(|size| size < 1 || size > MAX_PACKAGE)
+        || total.is_some_and(|size| !(1..=MAX_PACKAGE).contains(&size))
     {
         return Err("Invalid response for a complete update package".into());
     }

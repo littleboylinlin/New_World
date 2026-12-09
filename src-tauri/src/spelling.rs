@@ -372,7 +372,7 @@ fn download_name(input: &str) -> Result<(Url, String)> {
     }
     let name = url
         .path_segments()
-        .and_then(|parts| parts.last())
+        .and_then(|mut parts| parts.next_back())
         .unwrap_or_default();
     let file = percent_encoding::percent_decode_str(name)
         .decode_utf8()
