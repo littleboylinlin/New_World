@@ -98,13 +98,9 @@ jobs:
           $installer = Get-ChildItem 'src-tauri/target/debug/bundle/nsis/*-setup.exe'
           $target = Join-Path $env:RUNNER_TEMP 'New World 过渡安装'
           $old = Join-Path $target 'New World.exe'
-          $first = Start-Process -FilePath $bridge.FullName -ArgumentList "/S /D=$target" -Wait -PassThru
-          if ($first.ExitCode -ne 0 -or !(Test-Path -LiteralPath $old)) { throw 'Could not install the transition version' }
+          ./tests/desktop/installer.ps1 -Installer $bridge.FullName -Directory $target
           $desktop = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'New World.lnk'
           $shell = New-Object -ComObject WScript.Shell
-          $shortcut = $shell.CreateShortcut($desktop)
-          $shortcut.TargetPath = $old
-          $shortcut.Save()
           $original = Join-Path $target 'resources\原有备份.zip'
           'original backup' | Set-Content -LiteralPath $original
           $env:NEW_WORLD_TAURI_TEST_APP_DATA = Join-Path $env:RUNNER_TEMP 'Windows transition library'
