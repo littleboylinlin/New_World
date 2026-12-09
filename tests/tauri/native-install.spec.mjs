@@ -10,7 +10,7 @@ import { partitionFiles, startSite } from '../desktop/web-helpers.mjs'
 import { seedLocalApi, token } from './local-api.mjs'
 import { archivePath, expectedLibrary, exportElectron, markerPath, seedElectron } from './migration.mjs'
 import { freePort, settings, tauriBinary } from './native.mjs'
-import { verifyPdf } from './pdf.mjs'
+import { verifyCoverPdf, verifyPdf } from './pdf.mjs'
 
 test.skip(process.platform !== 'darwin', 'Requires the actual WKWebView in the macOS installer.')
 
@@ -115,7 +115,8 @@ test('AppKit Dock 菜单保留原有入口并打开速记窗口', async () => {
   }
 })
 
-test('WKWebView 冷启动导入中文路径工程，Launch Services 热打开保留正在编辑的正文', async () => {
+test('WKWebView 冷启动导入工程，系统热打开保留正文，原导出界面生成带封面的 PDF', async () => {
+  test.setTimeout(150_000)
   const root = await mkdtemp(join(tmpdir(), 'new-world-wkwebview-project-'))
   const bundle = resolve(tauriBinary, '../../..')
   const project = join(root, '中文 ✦ 雾港.newworld')
@@ -125,7 +126,7 @@ test('WKWebView 冷启动导入中文路径工程，Launch Services 热打开保
     await copyFile(resolve('docs/examples/雾港.newworld'), project)
     const plist = await security('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleDocumentTypes', join(bundle, 'Contents', 'Info.plist')])
     expect(plist.stdout).toContain('com.littleboylinlin.newworld.project')
-    app = run(root, { project })
+    app = run(root, { project, pdf: true })
     void app.catch(() => {})
     await expect.poll(async () => {
       try { return JSON.parse(await readFile(join(root, 'native-smoke.json'), 'utf8')).projectEditing } catch { return false }
@@ -137,6 +138,7 @@ test('WKWebView 冷启动导入中文路径工程，Launch Services 热打开保
     expect(result.conflict).toContain('ID 冲突')
     expect(result.editing).toBe('Launch Services 打开时正在编辑。')
     expect(result.textDuringImport).toBe(result.editing)
+    await verifyCoverPdf(root)
   } finally {
     await app?.catch(() => {})
     await rm(root, { recursive: true, force: true, maxRetries: 5 })

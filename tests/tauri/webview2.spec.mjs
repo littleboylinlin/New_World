@@ -7,7 +7,6 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { chromium, expect, test } from '@playwright/test'
-import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import { desktopBookChatFlow } from '../desktop/book-chat-flow.mjs'
 import { openWebPane, partitionFiles, startSite } from '../desktop/web-helpers.mjs'
 import { editWorkInformation, editorAction, openVersion } from '../editor-helpers.mjs'
@@ -16,7 +15,7 @@ import { startWork } from '../navigation-helpers.mjs'
 import { seedLocalApi, verifyLocalApi } from './local-api.mjs'
 import { freePort, settings, tauriBinary } from './native.mjs'
 import { printProbe } from './print-probe.js'
-import { verifyPdf } from './pdf.mjs'
+import { verifyCoverPdf, verifyPdf } from './pdf.mjs'
 import { archivePath, expectedLibrary, exportElectron, importedLibrary, markerPath, seedElectron } from './migration.mjs'
 
 test.skip(process.platform !== 'win32', 'This suite connects to a real WebView2 instance via CDP.')
@@ -195,18 +194,7 @@ test('Windows 工程文件冷启动和系统热打开保留正文，原导出界
     }
     await form.getByRole('button', { name: '开始导出', exact: true }).click()
     await expect(form).toBeHidden()
-    const pdf = getDocument({ data: new Uint8Array(await readFile(join(root, 'export-smoke.pdf'))), useSystemFonts: true })
-    try {
-      const document = await pdf.promise
-      expect(document.numPages).toBeGreaterThanOrEqual(2)
-      const body = async (page) => (await (await document.getPage(page)).getTextContent()).items.map(({ str }) => str).join(' ')
-      const cover = await body(1)
-      expect(cover).toContain('Desktop Author')
-      expect(cover).toContain('Desktop subtitle')
-      expect(cover).toContain('Second paragraph.')
-      expect(cover).not.toContain('Desktop project manuscript.')
-      expect(await body(2)).toContain('Desktop project manuscript.')
-    } finally { await pdf.destroy() }
+    await verifyCoverPdf(root)
 
     await editor.fill('系统热打开时仍在编辑的正文。')
     await execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
