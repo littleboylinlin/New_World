@@ -64,6 +64,7 @@ hunspell-rs = "0.4"
 md-5 = "0.10"
 
 [features]
+macos-benchmark = []
 native-smoke = []
 custom-protocol = ["tauri/custom-protocol"]
 

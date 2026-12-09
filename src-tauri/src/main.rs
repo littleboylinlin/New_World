@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod backup;
+#[cfg(all(target_os = "macos", feature = "macos-benchmark"))]
+mod benchmark;
 mod capture;
 mod files;
 mod language;
@@ -31,7 +33,7 @@ mod vault;
 mod web_pane;
 
 use profile::Paths;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::fs;
 use std::path::Path;
 use tauri::{Manager, WebviewWindow};
@@ -74,6 +76,10 @@ async fn desktop_call(
 ) -> Result<Value, String> {
     let arg = args.first().unwrap_or(&Value::Null);
     let main = window.label() == "main";
+    #[cfg(all(target_os = "macos", feature = "macos-benchmark"))]
+    if main && method == "benchmarkSample" {
+        return benchmark::sample(arg);
+    }
     if main
         && matches!(
             method.as_str(),
@@ -182,7 +188,7 @@ async fn desktop_call(
                 }
                 .map_err(error)?;
             }
-            Ok(json!(if login.is_enabled().map_err(error)? {
+            Ok(serde_json::json!(if login.is_enabled().map_err(error)? {
                 "on"
             } else {
                 "off"
@@ -383,6 +389,10 @@ fn main() {
             #[cfg(all(target_os = "macos", debug_assertions, feature = "native-smoke"))]
             if _payload.event() == tauri::webview::PageLoadEvent::Finished {
                 native_smoke::run(_webview);
+            }
+            #[cfg(all(target_os = "macos", feature = "macos-benchmark"))]
+            if _payload.event() == tauri::webview::PageLoadEvent::Finished {
+                benchmark::run(_webview);
             }
             #[cfg(target_os = "linux")]
             if _payload.event() == tauri::webview::PageLoadEvent::Finished
