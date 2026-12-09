@@ -37,8 +37,7 @@ impl Envelope {
 
 pub fn recover(app: &AppHandle) {
     let paths = app.state::<Paths>();
-    let needed = super::notice(app);
-    if needed["model"] != true && needed["backup"] != true {
+    if !provider::has_legacy_credentials(&paths) && !backup::has_legacy_password(app) {
         return;
     }
     let path = paths

@@ -1,12 +1,13 @@
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { createHash, randomUUID } from 'node:crypto'
+import { createCipheriv, createHash, randomBytes, randomUUID } from 'node:crypto'
 import { access, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { _electron, expect, test } from '@playwright/test'
 import { partitionFiles, startSite, webAttachment } from '../desktop/web-helpers.mjs'
+import { fakeAiService } from '../helpers/fake-ai.mjs'
 import { seedLocalApi, token } from './local-api.mjs'
 import { archivePath, expectedLibrary, exportElectron, markerPath, seedElectron } from './migration.mjs'
 import { freePort, settings, tauriBinary } from './native.mjs'
@@ -16,7 +17,7 @@ test.skip(process.platform !== 'darwin', 'Requires the actual WKWebView in the m
 
 const security = promisify(execFile)
 
-async function run(root, { pdf = false, api = false, dock = false, spelling = false, reminders = false, site, project } = {}) {
+async function run(root, { pdf = false, api = false, dock = false, spelling = false, reminders = false, site, project, credentialProfile } = {}) {
   const output = join(root, 'native-smoke.json')
   await unlink(output).catch((error) => { if (error.code !== 'ENOENT') throw error })
   const app = spawn(tauriBinary, project ? [project] : [], {
@@ -25,6 +26,7 @@ async function run(root, { pdf = false, api = false, dock = false, spelling = fa
       ...(pdf ? { NEW_WORLD_TAURI_PDF_SMOKE: '1' } : {}), ...(api ? { NEW_WORLD_TAURI_API_SMOKE: '1' } : {}),
       ...(dock ? { NEW_WORLD_TAURI_DOCK_SMOKE: '1' } : {}),
       ...(reminders ? { NEW_WORLD_TAURI_REMINDERS_SMOKE: '1' } : {}),
+      ...(credentialProfile ? { NEW_WORLD_TAURI_CREDENTIALS_SMOKE: credentialProfile } : {}),
       ...(spelling ? { NEW_WORLD_TAURI_SPELLING_SMOKE: '1' } : {}),
       ...(project ? { NEW_WORLD_TAURI_PROJECT_SMOKE: '1' } : {}),
       ...(site ? { NEW_WORLD_TAURI_WEB_SMOKE_SITE: JSON.stringify({ http: site.url, https: site.secureUrl, attachment: webAttachment }) } : {}),
@@ -302,6 +304,69 @@ test('macOS 过渡版加密导出旧凭据，重复导出重用钥匙串条目',
     if (envelope?.keyId) {
       await security('/usr/bin/security', ['delete-generic-password', ...account(envelope.keyId)], { timeout: 5000 }).catch(() => {})
     }
+    await rm(root, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+test('macOS 已授权的钥匙串可恢复模型密钥和备份密码，即使已确认过提示', async () => {
+  test.setTimeout(150_000)
+  const root = await mkdtemp(join(tmpdir(), 'new-world-macos-credentials-'))
+  const service = 'com.littleboylinlin.newworld.migration'
+  const keyId = randomUUID()
+  const fake = await fakeAiService()
+  const profile = join(root, 'NewWorld')
+  const backup = join(root, 'NewWorld-backup.json')
+  const provider = join(profile, 'NewWorld-ai-providers.json')
+  const json = (file) => readFile(file, 'utf8').then(JSON.parse)
+  const digest = (bytes) => createHash('sha256').update(bytes).digest('hex')
+  let exportedKey
+  try {
+    await settings(root)
+    await seedElectron(root, fake.url + '/cors/v1')
+    await exportElectron(root)
+    const path = join(profile, 'NewWorld-migration', 'macos-credentials.json')
+    exportedKey = (await json(path)).keyId
+    const [backupBefore, providerBefore] = await Promise.all([readFile(backup, 'utf8'), readFile(provider, 'utf8')])
+    const { id, credentialEntry } = JSON.parse(providerBefore).profiles[0]
+    const source = JSON.stringify({
+      models: [{ fingerprint: digest(credentialEntry.encrypted), secret: 'migration-fixture-model-key' }],
+      backup: { fingerprint: digest(JSON.parse(backupBefore).password), secret: 'migration-fixture-backup-password' },
+    })
+    const key = randomBytes(32)
+    const nonce = randomBytes(12)
+    const cipher = createCipheriv('aes-256-gcm', key, nonce)
+    cipher.setAAD(Buffer.from(`NewWorld macOS credential migration v1:${keyId}`))
+    const encrypted = Buffer.concat([cipher.update(source), cipher.final(), cipher.getAuthTag()]).toString('base64')
+    const command = `add-generic-password -s ${service} -a ${keyId} -T ${JSON.stringify(tauriBinary)} -X ${key.toString('hex')}\n`
+    key.fill(0)
+    // Trust only the installed test binary to emulate a previously granted login Keychain permission.
+    const client = spawn('/usr/bin/security', ['-q', '-i'], { stdio: ['pipe', 'ignore', 'inherit'], timeout: 15_000 })
+    const exited = once(client, 'close')
+    client.stdin.end(command)
+    expect((await exited)[0]).toBe(0)
+    await writeFile(path, JSON.stringify({ version: 1, keyId, iv: nonce.toString('base64'), encrypted }), { mode: 0o600 })
+    await writeFile(join(root, 'NewWorld-tauri-credential-notice.json'), JSON.stringify({ model: true, backup: true }))
+    expect((await run(root, { credentialProfile: id })).credentials).toEqual({ backup: true, provider: true })
+    expect(fake.requests.at(-1)?.headers.authorization).toBe('Bearer migration-fixture-model-key')
+    await unlink(path)
+    expect((await run(root, { credentialProfile: id })).credentials).toEqual({ backup: true, provider: true })
+    expect(fake.requests.at(-1)?.headers.authorization).toBe('Bearer migration-fixture-model-key')
+    expect(await readFile(backup, 'utf8')).toBe(backupBefore)
+    expect(await readFile(provider, 'utf8')).toBe(providerBefore)
+  } finally {
+    const [backupKey, providerKeys] = await Promise.all([
+      json(join(root, 'NewWorld-tauri-backup-key.json')).catch(() => ({})),
+      json(join(profile, 'NewWorld-tauri-ai-providers.json')).catch(() => ({})),
+    ])
+    for (const value of [backupKey.password, ...(providerKeys.profiles ?? []).map(({ credentialEntry }) => credentialEntry?.encrypted)]) {
+      if (typeof value !== 'string') continue
+      const id = /^new-world-tauri-keyring:([a-f0-9-]{36})$/.exec(Buffer.from(value, 'base64').toString())?.[1]
+      if (id) await security('/usr/bin/security', ['delete-generic-password', '-s', 'com.littleboylinlin.newworld.tauri', '-a', id], { timeout: 5000 }).catch(() => {})
+    }
+    for (const id of [keyId, exportedKey].filter(Boolean)) {
+      await security('/usr/bin/security', ['delete-generic-password', '-s', service, '-a', id], { timeout: 5000 }).catch(() => {})
+    }
+    await fake.close()
     await rm(root, { recursive: true, force: true, maxRetries: 5 })
   }
 })

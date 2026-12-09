@@ -28,6 +28,12 @@
     if (webSite) return { engine, webPanes: await webPanesProbe(webSite) }
     if (testProject) return { engine, project: await projectProbe() }
     if (testSpelling) return { engine, spelling: await window.__TAURI_INTERNALS__.invoke('desktop_call', { method: 'nativeSmokeSpelling', args: [] }) }
+    if (testCredentialProfile) {
+      const desktop = window.newWorldDesktop
+      const password = await desktop.getBackupPassword()
+      const connection = await desktop.aiProvider.call('testConnection', { profileId: testCredentialProfile })
+      return { engine, credentials: { backup: password === 'migration-fixture-backup-password', provider: connection.ok && connection.httpStatus === 200 } }
+    }
     if (testReminders) {
       reminderPermission = await window.newWorldDesktop.taskReminders.permission()
       if (reminderPermission === 'unsupported') throw new Error('macOS notifications are unavailable in the installed app')

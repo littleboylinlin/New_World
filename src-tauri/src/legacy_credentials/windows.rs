@@ -1,5 +1,5 @@
 use super::transfer::{Credentials, MAX_ENVELOPE};
-use crate::{error, Paths};
+use crate::{backup, error, provider, Paths};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
 use std::{fs::File, io::Read, ptr};
@@ -60,6 +60,9 @@ fn decrypt(encrypted: &mut [u8]) -> Result<Credentials, String> {
 
 pub fn recover(app: &AppHandle) {
     let paths = app.state::<Paths>();
+    if !provider::has_legacy_credentials(&paths) && !backup::has_legacy_password(app) {
+        return;
+    }
     let file = paths
         .profile
         .join("NewWorld-migration")

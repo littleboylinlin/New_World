@@ -29,8 +29,12 @@ pub fn run(webview: &Webview) {
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
             .unwrap_or(Value::Null);
+        let credential_profile = std::env::var("NEW_WORLD_TAURI_CREDENTIALS_SMOKE")
+            .ok()
+            .map(Value::String)
+            .unwrap_or(Value::Null);
         let _ = webview.eval(format!(
-            "{{ {library}\n {print}\n {web_panes}\n {project}\n const testPdf = {pdf};\n const testLocalApi = {local_api};\n const testDock = {dock};\n const testSpelling = {spelling};\n const testReminders = {reminders};\n const testProject = {test_project};\n const keepOpen = {keep_open};\n const webSite = {web_site};\n {probe}\n }}"
+            "{{ {library}\n {print}\n {web_panes}\n {project}\n const testPdf = {pdf};\n const testLocalApi = {local_api};\n const testDock = {dock};\n const testSpelling = {spelling};\n const testReminders = {reminders};\n const testProject = {test_project};\n const testCredentialProfile = {credential_profile};\n const keepOpen = {keep_open};\n const webSite = {web_site};\n {probe}\n }}"
         ));
     }
 }
