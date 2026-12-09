@@ -2,6 +2,7 @@ param([Parameter(Mandatory = $true)][string] $OutputDirectory)
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationTypes, UIAutomationClient
+. ./tests/tauri/windows-baseline.ps1
 $scope = [Windows.Automation.TreeScope]
 $element = [Windows.Automation.AutomationElement]
 
@@ -130,9 +131,6 @@ function Measure-Directory([string] $Directory) {
 $baseline = Join-Path $OutputDirectory 'electron-0.32.0.exe'
 $candidate = Join-Path $OutputDirectory 'tauri-offline.exe'
 $bootstrapper = Join-Path $OutputDirectory 'tauri-bootstrapper.exe'
-$asset = 'v0.32.0/New-World-Setup-0.32.0-x64.exe'
-$sources = @("https://dl.writenewworld.com/$asset", "https://github.com/littleboylinlin/New_World/releases/download/$asset")
-$checksum = 'f32e119ac3434148ece61f70c41e89c7ade0a2017bed431e60a67e1d28c0be91'
 
 $report = [ordered] @{
     runner = $env:RUNNER_OS
@@ -150,12 +148,7 @@ $report = [ordered] @{
 }
 $reportFile = Join-Path $OutputDirectory 'windows-release-results.json'
 try {
-    foreach ($url in $sources) {
-        curl.exe --fail --location --retry 2 --max-time 240 $url --output $baseline
-        if ($LASTEXITCODE -eq 0 -and (Get-FileHash $baseline).Hash -eq $checksum) { break }
-        Remove-Item $baseline -ErrorAction SilentlyContinue
-    }
-    if (!(Test-Path $baseline)) { throw 'Unable to download the verified v0.32.0 installer' }
+    Get-ElectronBaseline $baseline
     $report.packages.electronBytes = (Get-Item $baseline).Length
     $electronDirectory = Join-Path $OutputDirectory 'Electron'
     $tauriDirectory = Join-Path $OutputDirectory 'Tauri'

@@ -5,7 +5,7 @@ on:
     paths:
       - '.github/workflows/windows-release-benchmark.yml'
       - 'src-tauri/**'
-      - 'tests/tauri/windows-benchmark.ps1'
+      - 'tests/tauri/windows-*.ps1'
   workflow_dispatch:
 
 permissions:

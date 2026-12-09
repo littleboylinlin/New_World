@@ -46,6 +46,15 @@ jobs:
           if ($refused.ExitCode -ne 2 -or (Test-Path (Join-Path $library 'new-world.exe'))) {
             throw 'The installer did not protect the original library directory'
           }
+          . ./tests/tauri/windows-baseline.ps1
+          $legacyInstaller = Join-Path $env:RUNNER_TEMP 'electron-0.32.0.exe'
+          $legacyTarget = Join-Path $env:RUNNER_TEMP 'New World Electron'
+          Get-ElectronBaseline $legacyInstaller
+          $legacy = Start-Process -FilePath $legacyInstaller -ArgumentList "/S /D=$legacyTarget" -Wait -PassThru
+          if ($legacy.ExitCode -ne 0) { throw "Electron NSIS returned $($legacy.ExitCode)" }
+          $extension = 'HKCU:\Software\Classes\.newworld'
+          if ((Get-Item $extension).GetValue('') -ne 'New_World Project') { throw 'The original installer did not register the project handler' }
+
           $target = Join-Path $env:RUNNER_TEMP 'New World Tauri'
           $process = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$target" -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "NSIS returned $($process.ExitCode)" }
@@ -55,6 +64,10 @@ jobs:
           if (!(Test-Path $startMenu) -or (Test-Path $desktop)) { throw 'Silent installation changed the shortcut defaults' }
           $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($startMenu)
           if ($shortcut.TargetPath -ne $env:NEW_WORLD_TAURI_BINARY) { throw 'The Start menu shortcut did not open the installed app' }
+          $legacyUninstaller = Join-Path $legacyTarget 'Uninstall New World.exe'
+          $removed = Start-Process -FilePath $legacyUninstaller -ArgumentList '/S' -Wait -PassThru
+          if ($removed.ExitCode -ne 0 -or (Test-Path (Join-Path $legacyTarget 'New World.exe'))) { throw 'Electron uninstall failed' }
+          if ((Get-Item $extension).GetValue('') -ne 'NewWorld.Project') { throw 'Electron uninstall removed the Tauri project handler' }
           Get-Process -Name 'new-world' -ErrorAction SilentlyContinue |
             Where-Object { $_.Path -eq $env:NEW_WORLD_TAURI_BINARY } |
             Stop-Process -ErrorAction Stop
