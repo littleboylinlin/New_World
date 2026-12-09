@@ -1,7 +1,8 @@
 // Compiled only into the debug fixture app used by the macOS installer integration tests.
 use crate::{write_json, Paths};
 use serde_json::Value;
-use tauri::{Manager, Webview, WebviewWindow};
+use std::path::PathBuf;
+use tauri::{AppHandle, Manager, Webview, WebviewWindow};
 
 fn enabled() -> bool {
     std::env::var_os("NEW_WORLD_TAURI_NATIVE_SMOKE").is_some()
@@ -82,4 +83,12 @@ pub fn result(window: &WebviewWindow, value: &Value) -> Result<Value, String> {
         value,
     )?;
     Ok(Value::Null)
+}
+
+pub fn download_path(app: &AppHandle) -> Option<PathBuf> {
+    if enabled() && std::env::var_os("NEW_WORLD_TAURI_WEB_SMOKE_SITE").is_some() {
+        Some(app.state::<Paths>().app_data.join("pane-download.txt"))
+    } else {
+        None
+    }
 }

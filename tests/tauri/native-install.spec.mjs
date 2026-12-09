@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { expect, test } from '@playwright/test'
-import { partitionFiles, startSite } from '../desktop/web-helpers.mjs'
+import { partitionFiles, startSite, webAttachment } from '../desktop/web-helpers.mjs'
 import { seedLocalApi, token } from './local-api.mjs'
 import { archivePath, expectedLibrary, exportElectron, markerPath, seedElectron } from './migration.mjs'
 import { freePort, settings, tauriBinary } from './native.mjs'
@@ -25,7 +25,7 @@ async function run(root, { pdf = false, api = false, dock = false, site, project
       ...(pdf ? { NEW_WORLD_TAURI_PDF_SMOKE: '1' } : {}), ...(api ? { NEW_WORLD_TAURI_API_SMOKE: '1' } : {}),
       ...(dock ? { NEW_WORLD_TAURI_DOCK_SMOKE: '1' } : {}),
       ...(project ? { NEW_WORLD_TAURI_PROJECT_SMOKE: '1' } : {}),
-      ...(site ? { NEW_WORLD_TAURI_WEB_SMOKE_SITE: JSON.stringify({ http: site.url, https: site.secureUrl }) } : {}),
+      ...(site ? { NEW_WORLD_TAURI_WEB_SMOKE_SITE: JSON.stringify({ http: site.url, https: site.secureUrl, attachment: webAttachment }) } : {}),
     },
     stdio: ['ignore', 'inherit', 'inherit'],
   })
@@ -220,6 +220,8 @@ test('WKWebView 网页块隔离书库和会话并拒绝不可信证书', async (
   const site = await startSite({ secure: true })
   try {
     await settings(root)
+    const destination = join(root, 'pane-download.txt')
+    await writeFile(destination, '下载前保留的内容。')
     const { webPanes } = await run(root, { site })
     expect(webPanes).toMatchObject({
       kept: { cookie: expect.stringContaining('server=1'), local: 1, idb: 1 },
@@ -227,9 +229,10 @@ test('WKWebView 网页块隔离书库和会话并拒绝不可信证书', async (
       reopened: { cookie: '', local: 0, idb: 0 },
       blockedFile: false, blockedScript: false,
       isolation: { app: 'undefined', invoke: 'undefined', node: 'undefined', clipboard: true },
-      picture: 'data:image/png;base64', text: '网页与书库隔离', certificate: 'certificate',
+      picture: 'data:image/png;base64', text: '网页与书库隔离', certificate: 'certificate', attachment: webAttachment,
     })
     expect(webPanes.kept.cookie).toContain('script=1')
+    expect(await readFile(destination, 'utf8')).toBe(webAttachment)
     expect(await partitionFiles(join(root, 'NewWorld'))).toEqual([])
   } finally {
     await site.close()

@@ -106,6 +106,14 @@ async fn desktop_call(
     if method == "nativeSmokeDock" {
         return native_smoke::dock(&window, arg == true).await;
     }
+    #[cfg(all(target_os = "macos", debug_assertions, feature = "native-smoke"))]
+    if main && method == "nativeSmokeDownloadedText" {
+        let path = native_smoke::download_path(window.app_handle())
+            .ok_or("Native smoke fixture is disabled")?;
+        return fs::read_to_string(path)
+            .map(|text| json!(text))
+            .map_err(error);
+    }
     if main && method == "closeWindow" {
         return shell::call(&window, &method, arg);
     }

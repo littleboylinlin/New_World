@@ -186,6 +186,11 @@ pub fn close_all() {
 }
 
 fn choose_download(state: &PaneState, name: &str, reply: DownloadReply) {
+    #[cfg(all(target_os = "macos", debug_assertions, feature = "native-smoke"))]
+    if let Some(path) = crate::native_smoke::download_path(&state.app) {
+        reply(Some(path));
+        return;
+    }
     let Some(window) = state.app.get_webview_window("main") else {
         reply(None);
         return;

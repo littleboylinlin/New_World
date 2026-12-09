@@ -13,7 +13,7 @@ use objc2_app_kit::{
     NSEventType, NSImage, NSMenu, NSMenuItem,
 };
 use objc2_foundation::{
-    NSDictionary, NSError, NSHTTPURLResponse, NSObject, NSString, NSURLResponse, NSURL,
+    NSData, NSDictionary, NSError, NSHTTPURLResponse, NSObject, NSString, NSURLResponse, NSURL,
 };
 use objc2_web_kit::{
     WKDownload, WKDownloadDelegate, WKFrameInfo, WKNavigation, WKNavigationAction,
@@ -21,7 +21,7 @@ use objc2_web_kit::{
     WKNavigationResponsePolicy, WKPermissionDecision, WKSecurityOrigin, WKUIDelegate, WKWebView,
 };
 use serde_json::json;
-use std::{cell::RefCell, ptr::NonNull, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, fs, path::PathBuf, ptr::NonNull, rc::Rc};
 use tauri::{Manager, WebviewWindow};
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtDarwin, WebViewExtMacOS};
 
@@ -34,6 +34,51 @@ pub(super) struct NativePane {
 struct Delegates {
     state: Rc<PaneState>,
     ui: Retained<ProtocolObject<dyn WKUIDelegate>>,
+    replacements: Rc<RefCell<HashMap<usize, DownloadReplacement>>>,
+}
+
+struct DownloadReplacement {
+    directory: tempfile::TempDir,
+    target: PathBuf,
+}
+
+impl DownloadReplacement {
+    fn stage(target: PathBuf) -> std::io::Result<Self> {
+        let parent = target
+            .parent()
+            .ok_or_else(|| std::io::Error::other("Invalid download destination"))?;
+        let directory = tempfile::tempdir_in(parent)?;
+        Ok(Self { directory, target })
+    }
+
+    fn staged_file(&self) -> PathBuf {
+        self.directory.path().join("attachment")
+    }
+
+    fn finish(self) -> std::io::Result<()> {
+        fs::rename(self.staged_file(), &self.target)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn keeps_the_old_download_until_the_replacement_finishes() {
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("download.txt");
+    fs::write(&target, "old download").unwrap();
+    let interrupted = DownloadReplacement::stage(target.clone()).unwrap();
+    fs::write(interrupted.staged_file(), "partial").unwrap();
+    drop(interrupted);
+    assert_eq!(fs::read_to_string(&target).unwrap(), "old download");
+
+    let complete = DownloadReplacement::stage(target.clone()).unwrap();
+    fs::write(complete.staged_file(), "new download").unwrap();
+    complete.finish().unwrap();
+    assert_eq!(fs::read_to_string(&target).unwrap(), "new download");
+}
+
+fn download_id(download: &WKDownload) -> usize {
+    std::ptr::from_ref(download) as usize
 }
 
 define_class!(
@@ -162,16 +207,43 @@ define_class!(
 
     unsafe impl WKDownloadDelegate for PaneDelegate {
         #[unsafe(method(download:decideDestinationUsingResponse:suggestedFilename:completionHandler:))]
-        fn destination(&self, _download: &WKDownload, _response: &NSURLResponse, name: &NSString, reply: &Block<dyn Fn(*mut NSURL)>) {
+        fn destination(&self, download: &WKDownload, _response: &NSURLResponse, name: &NSString, reply: &Block<dyn Fn(*mut NSURL)>) {
             let reply = reply.copy();
+            let id = download_id(download);
+            let replacements = self.ivars().replacements.clone();
             let name = name.to_string();
             let name = std::path::Path::new(&name).file_name().and_then(|name| name.to_str()).unwrap_or("download");
             choose_download(&self.ivars().state, name, Box::new(move |path| {
+                let path = path.and_then(|path| match fs::symlink_metadata(&path) {
+                    Err(problem) if problem.kind() == std::io::ErrorKind::NotFound => Some(path),
+                    Ok(info) if info.is_file() || info.is_symlink() => {
+                        // WebKit requires a new download path. Keep the old file until the transfer finishes.
+                        let replacement = DownloadReplacement::stage(path).ok()?;
+                        let staged = replacement.staged_file();
+                        replacements.borrow_mut().insert(id, replacement);
+                        Some(staged)
+                    }
+                    _ => None,
+                });
                 let url = path.as_deref().and_then(|path| path.to_str())
                     .map(|path| NSURL::fileURLWithPath(&NSString::from_str(path)));
                 let ptr = url.as_ref().map_or(std::ptr::null_mut(), |url| Retained::as_ptr(url).cast_mut());
                 reply.call((ptr,));
             }));
+        }
+
+        #[unsafe(method(downloadDidFinish:))]
+        fn download_finished(&self, download: &WKDownload) {
+            if let Some(replacement) = self.ivars().replacements.borrow_mut().remove(&download_id(download)) {
+                if let Err(problem) = replacement.finish() {
+                    eprintln!("New World download: {problem}");
+                }
+            }
+        }
+
+        #[unsafe(method(download:didFailWithError:resumeData:))]
+        fn download_failed(&self, download: &WKDownload, _issue: &NSError, _resume: Option<&NSData>) {
+            self.ivars().replacements.borrow_mut().remove(&download_id(download));
         }
     }
 );
@@ -202,7 +274,8 @@ impl NativePane {
             msg_send![
                 super(main.alloc::<PaneDelegate>().set_ivars(Delegates {
                     state: state.clone(),
-                    ui
+                    ui,
+                    replacements: Rc::new(RefCell::new(HashMap::new())),
                 })),
                 init
             ]

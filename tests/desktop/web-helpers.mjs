@@ -13,6 +13,8 @@ import { expect } from '@playwright/test'
 const page = (title, body = '', script = '') => `<!doctype html><meta charset="utf-8"><title>${title}</title>
 <body style="font: 16px sans-serif; margin: 0; padding: 24px">${body}<script>${script}</script></body>`
 
+export const webAttachment = '网页块保存的原始文件。\n'
+
 const routes = {
   '/page': (url) => page(url.searchParams.get('title') ?? '测试页', `<p id="text">海边的灯塔在雾里一圈一圈地转。</p><p>第二段：守夜人数着浪声。</p>`),
   '/set': () => page('set', '<p>写入存储</p>', `
@@ -56,6 +58,11 @@ const routes = {
 export async function startSite({ secure = false } = {}) {
   const handle = (request, response) => {
     const url = new URL(request.url, 'http://localhost')
+    if (url.pathname === '/attachment') {
+      response.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'content-disposition': 'attachment; filename="pane-download.txt"' })
+      response.end(webAttachment)
+      return
+    }
     const route = routes[url.pathname]
     if (!route) { response.writeHead(404); response.end('not found'); return }
     const headers = { 'content-type': url.pathname.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8' }

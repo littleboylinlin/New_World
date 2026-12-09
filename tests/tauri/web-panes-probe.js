@@ -1,4 +1,4 @@
-async function webPanesProbe({ http, https }) {
+async function webPanesProbe({ http, https, attachment }) {
   const desktop = window.newWorldDesktop
   const first = 'test-web-1', second = 'test-web-2'
   const web = (id, action, ...args) => desktop.web(action, id, ...args)
@@ -36,7 +36,14 @@ async function webPanesProbe({ http, https }) {
     const text = (await web(first, 'pageText')).text
     await web(first, 'navigate', `${https}/page?title=unsafe`)
     const certificate = (await state(first, ({ error }) => !!error)).error.kind
-    return { kept, separate, reopened, blockedFile, blockedScript, isolation, picture, text, certificate }
+    if (!await web(first, 'navigate', `${http}/attachment`)) throw new Error('The webpage attachment could not be opened')
+    const { invoke } = window.__TAURI_INTERNALS__
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const saved = await invoke('desktop_call', { method: 'nativeSmokeDownloadedText', args: [] })
+      if (saved === attachment) return { kept, separate, reopened, blockedFile, blockedScript, isolation, picture, text, certificate, attachment: saved }
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    throw new Error('WebKit did not replace the previous download with the completed attachment')
   } finally {
     await Promise.all([web(first, 'close'), web(second, 'close')])
   }
