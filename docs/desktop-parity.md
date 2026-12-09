@@ -10,8 +10,8 @@
 | `src/reader-view.ts` 和 `src/annotations/` 提供原文阅读、批注的选区创建、悬浮、切换显示、跳转和重启后恢复。 | 共用前端保留。Electron 安装版的原生用例继续运行。Tauri 三平台的完整批注用例未验证。 |
 | `src/foreshadowing/` 提供伏笔新增、编辑、自动保存、分作品筛选、关联章节、备份及导入导出。 | 共用实现保留。原 Chromium 和浏览器 WebKit 测试继续运行。Tauri 三平台的完整伏笔用例未验证。 |
 | `src/ideas/`、`src/tasks/` 和 `desktop/ipc-guard.cjs` 管理灵感、任务、提醒、定期任务、浏览器和系统通知。 | 共用书库和界面保留，原生通知权限只向主窗口开放。主窗口已接回选区右键保存灵感。已在 Windows 验证正文选区存灵感。休眠唤醒、系统通知及打开指定任务待平台验收。 |
-| `desktop/project-files.cjs`、`desktop/main.cjs` 提供中文路径、读写上限、一次性文件句柄、防覆盖当前脏稿、打开文件时调度已有窗口。前端保存并导入 `.newworld` 和多种原稿、电子书格式。 | `project.rs`、`files.rs` 保留限长、一次性令牌、分块传输及原子写入，共用项目与书库格式。实际系统文件关联的冷启动、热打开和脏稿保护尚未在三平台用例中覆盖。 |
-| `src/documents/export.ts` 的文本、Markdown、HTML、DOCX、EPUB 及 PDF；Electron PDF 走 `printToPDF({printBackground:false, preferCSSPageSize:true})`。 | 非 PDF 导出复用原实现。已安装 WebView2、WKWebView 已通过两页 A4 和正文提取。字体、颜色、所有页边距、图片、模板、文件对话框尚需与原版对照。 |
+| `desktop/project-files.cjs`、`desktop/main.cjs` 提供中文路径、读写上限、一次性文件句柄、防覆盖当前脏稿、打开文件时调度已有窗口。前端保存并导入 `.newworld` 和多种原稿、电子书格式。 | `project.rs`、`files.rs` 保留限长、一次性令牌、分块传输及原子写入，共用项目与书库格式。Windows 与两种 macOS 已从中文路径冷启动导入工程，经系统文件关联热打开并验证正文保持原样。各原稿格式完整回归待补。 |
+| `src/documents/export.ts` 的文本、Markdown、HTML、DOCX、EPUB 及 PDF；Electron PDF 走 `printToPDF({printBackground:false, preferCSSPageSize:true})`。 | 非 PDF 导出复用原实现。实际 WebView2 和两种 WKWebView 已通过两页 A4 和正文提取。三组 runner 都通过原导出界面的封面用例，验证中文标题、作者、副标题、简介与正文分页。其余版式、图片、字体与实际文件选择器待逐项验收。 |
 | `desktop/window-theme.cjs`、`desktop/language.cjs` 和设置页提供系统/手动主题、深色冷启动、英语与中文语言包、离线重启与界面偏好。 | Rust 读取原生偏好，共用主题及语言设置。原外观偏好经过三平台迁移测试。主题首帧、独立子窗口继承、离线语言安装及所有菜单文案的 Tauri 原生回归尚未齐全。 |
 
 ## 网页块、词典和协作
@@ -29,7 +29,7 @@
 
 | v0.32.0 行为及源码 | Tauri 实现与验证状态 |
 | --- | --- |
-| `desktop/storage-location.cjs` 的默认和自选目录、待重启切换、更改失败时仍可打开原库。 | Tauri 保留原选择并使用独立的 WebView 书库。macOS 通过 WebKit 存储配置把数据库和偏好写入用户目录。Linux 与两种 macOS 的实际应用已验证保留源数据、搬迁后读取及失败回退。macOS 13、14、外接磁盘和系统升级后的兼容性未验证。 |
+| `desktop/storage-location.cjs` 的默认和自选目录、待重启切换、更改失败时仍可打开原库。 | Tauri 保留原选择并使用独立的 WebView 书库。macOS 通过 WebKit 存储配置把数据库和偏好写入用户目录。Linux 与两种 macOS 的实际应用已验证保留源数据、搬迁后读取及失败回退。已验证找不到登记的书库时保留位置及待搬迁记录，目录恢复后继续处理。Linux 验证了原生错误提示。macOS 13、14、外接磁盘和系统升级后的兼容性未验证。 |
 | v0.32.0 的 IndexedDB、应用偏好和原生 JSON 配置保持不变。 | 过渡版自动生成带版本及 SHA-256 的 NDJSON。保留键、索引、原稿、附件和偏好，损坏/缺失可重试，导入中断可恢复，重复启动保留一份书库。Linux 已验证断点边界、自选目录及过渡版正常退出时的新编辑重新导出。正式安装器故障及断电后恢复尚未在真机验证。 |
 | `desktop/backup.cjs` 与原生处理器管理日/周备份、立即备份、自选备份路径、手动/自动加密、保护现有 ZIP、恢复前快照和带名单确认的清理。 | 原 ZIP 格式保留，Tauri 接入原计划和分块读写。Linux 原生验证分块落盘。与 v0.32.0 互相恢复、全部保留与加密路径在三平台未全面验收。 |
 | Electron 用系统 `safeStorage` 保存模型密钥和自动备份密码。 | Windows 原生用例验证 DPAPI → Credential Manager，密钥实际用于请求，备份密码可读，旧密文和去除过渡文件后的新凭据保留。macOS 实际过渡版已验证钥匙串保护的加密导出与重复导出。钥匙串授权提示及正式签名应用读取仍需本人验证。跨账号或系统拒绝解封时应用会显示需重新录入的项目。 |
@@ -42,7 +42,7 @@
 | v0.32.0 行为及源码 | Tauri 实现与验证状态 |
 | --- | --- |
 | `desktop/installer.nsh` 的当前用户安装、目录选择、书库目录拒装、原目录覆盖、桌面/开始菜单快捷方式、卸载清理和原书库保留。 | Windows NSIS 已拒绝装入原书库，并验证从同一路径覆盖、自启动保留、卸载清理启动项及保留原书库。过渡版到 Tauri 的原目录覆盖、实际桌面与开始菜单快捷方式、文件关联选择仍未完整验收。 |
-| `desktop/macos-install.cjs`、`desktop/macos-replace.cjs`、`desktop/macos-swap.js` 校验架构和应用标识、原路径替换、重启和坏包启动失败回滚。 | 两个架构的 DMG 安装及启动通过。Tauri 先校验发布签名、应用架构和签名身份，再原子交换 app，并以打开书库作为新版启动回执。新版启动失败时，更新进程恢复原应用。正式签名包端到端验证、恢复后书库读写和硬中断仍未验证。 |
+| `desktop/macos-install.cjs`、`desktop/macos-replace.cjs`、`desktop/macos-swap.js` 校验架构和应用标识、原路径替换、重启和坏包启动失败回滚。 | 两个架构的 DMG 安装及启动通过。Tauri 先校验发布签名、应用架构和签名身份，再备份活跃 WebView 书库并原子交换 app，以打开书库作为新版启动回执。两种架构已通过原生文件交换与原书库恢复测试。正式签名包端到端验证，以及实际新版失败后的书库读写和硬中断仍未验证。 |
 | `desktop/update-download.cjs` / `desktop/update-partial.cjs` 先选镜像，按 4 MiB 分块、最多六路、断点续传、损坏重试与 GitHub 回退。 | Electron 过渡版复用旧下载器。Rust Tauri 签名更新支持 R2/GitHub 回退、4 MiB 分块、最多六路并发、磁盘续传和版本绑定验签。不支持 Range 时走整包。Rust 单测覆盖恢复已完成块、更换签名时丢弃旧进度以及备用来源仅下载失败块。正式签名更新及失败回滚待真机验证。 |
 | `site/worker.js` 和 `mirror-release.yml` 让中国大陆默认使用 dl.writenewworld.com，其他地区默认使用 GitHub，并允许用户手动切换来源。 | R2 发布流程已纳入 Tauri 安装器、更新包、签名和清单；官网按原规则生成 Tauri 下载链接，Electron 语言包仍指向自身版本目录。镜像链接、备用地址和签名字段有本地用例。实际生产 Tauri 发布、R2 对象及中国大陆节点下载未验证。 |
 
@@ -60,12 +60,27 @@
 | 空闲私有提交内存中位数 | 185.52 MiB | 172.27 MiB |
 | 空闲工作集之和中位数 | 379.47 MiB | 466.17 MiB |
 
-两个 Tauri 安装包使用相同 Release 二进制，安装到已有 WebView2 的机器后大小相同。安装包相差 283.06 MiB，差异来自 WebView2 离线安装器和引导程序。引导包在缺少 WebView2 的机器上需要联网下载。大陆初装、无网及网络中断的行为未验证。这一轮 Tauri 到达首页更快，打开写作书架更慢，进程私有提交内存更低，总工作集更高。上一轮在 AMD EPYC 7763 上观测到两项启动操作均变慢。编辑输入、导入、导出和两种 macOS 的完整性能对照待实测。[五轮原始样本](https://github.com/littleboylinlin/New_World/actions/runs/48044254648/job/147401187362)
+两个 Tauri 安装包使用相同 Release 二进制，安装到已有 WebView2 的机器后大小相同。安装包相差 283.06 MiB，差异来自 WebView2 离线安装器和引导程序。引导包在缺少 WebView2 的机器上需要联网下载。大陆初装、无网及网络中断的行为未验证。这一轮 Tauri 到达首页更快，打开写作书架更慢，进程私有提交内存更低，总工作集更高。另一轮在 AMD EPYC 7763 上观测到两项启动操作均变慢。原稿预览的 Windows 采样尚未完成。[五轮原始样本](https://github.com/littleboylinlin/New_World/actions/runs/48044254648/job/147401187362)
+
+## macOS Release 同机实测
+
+分别在 macOS 15 Apple Silicon 和 Intel runner 上安装 Electron v0.32.0 与 Tauri `d938ae8` 的 Release DMG。两版构建均接入测试观察器。Electron 从 `fc5763d` 构建。每组使用同一台 runner、同一书库和同一份 300 kB UTF-8 原稿，关闭开场动画，预热后交错测量五次。观察器在首页、书架和原稿正文出现时记录时间。表中使用中位数。空闲内存取首页空闲三秒后的 RSS 之和，计入 WKWebView 的独立 WebKit 进程，可能包含共享内存。安装占用使用 `du -sk`。
+
+| 指标 | Apple M1 Electron | Apple M1 Tauri | Intel i7-8700B Electron | Intel i7-8700B Tauri |
+| --- | ---: | ---: | ---: | ---: |
+| DMG | 117.52 MiB | 11.30 MiB | 122.99 MiB | 11.46 MiB |
+| 应用安装占用 | 269.74 MiB | 30.72 MiB | 272.68 MiB | 31.23 MiB |
+| 首页启动中位数 | 1506.50 ms | 4107.95 ms | 1184.92 ms | 986.54 ms |
+| 打开写作书架中位数 | 87.70 ms | 93.00 ms | 31.50 ms | 60.00 ms |
+| 从书架打开原稿中位数 | 438.10 ms | 887.00 ms | 70.10 ms | 701.00 ms |
+| 空闲 RSS 之和中位数 | 440.69 MiB | 242.41 MiB | 317.14 MiB | 176.03 MiB |
+
+Apple M1 runner 为虚拟机，提供 3 个逻辑处理器与 7 GiB 内存。Intel runner 提供 4 个逻辑处理器与 14 GiB 内存。两种 Tauri 构建的 DMG、安装占用与空闲 RSS 均下降。打开原稿的耗时分别增加约 449 ms 和 631 ms。Apple Silicon 的启动时间在两轮中均较长，具体耗时因 runner 而异。编辑输入、导入和 PDF 导出尚未完成同机性能采样。[Apple Silicon 原始样本](https://github.com/littleboylinlin/New_World/actions/runs/48218294890/job/148011643771) · [Intel 原始样本](https://github.com/littleboylinlin/New_World/actions/runs/48218294890/job/148011644263) · [前一轮样本](https://github.com/littleboylinlin/New_World/actions/runs/48215640168)
 
 ## 发布阻塞项
 
 - **macOS 系统版本与授权**。自选目录使用 WebKit 存储配置，仍需验证 macOS 13、14、系统升级、外接磁盘和断电恢复。使用正式签名安装包核对应用覆盖、钥匙串、开机启动和登录授权。
 - **安装和生产渠道**。需要用正式签名包运行两跳旧版迁移、Tauri 后续更新、失败回滚、带和不带 WebView2 的 Windows 首装，以及大陆网络下 R2 和备用源下载。生产 R2 仍以 v0.32.0 为已发布基线。
-- **回归和性能**。仍需补齐上表未验证的原生用例，并提供 Windows 编辑、导出及两种 macOS 的同机 Release 数据。浏览器 WebKit 的结果只覆盖浏览器。
+- **回归和性能**。仍需补齐上表未验证的原生用例，完成 Windows 原稿打开及各平台编辑、导出同机采样，并定位 macOS 原稿预览延迟。浏览器 WebKit 的结果只覆盖浏览器。
 
 安装包和浏览器回归的具体记录见迁移文档。 [迁移与验证](tauri-migration.md) · [PR 检查](https://github.com/littleboylinlin/New_World/pull/126/checks)

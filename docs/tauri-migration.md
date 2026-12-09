@@ -105,7 +105,7 @@ npm run build:tauri -- --debug --no-bundle
 
 导出文件为原选定书库根目录下的 `NewWorld-migration/library.ndjson`。头部记录 `schema` 和 Electron 版本，正文保存两个应用数据库的对象存储、索引、原始记录、Blob、File 和 `new-world:` 偏好。末行的 SHA-256 覆盖此前所有行和换行字节。Electron 先写同目录临时文件并同步，再替换上一次导出。Tauri 验证完成才开启导入，中断的部分库可从头重建。导入成功会记录摘要，以后的开机或重新导出不会把记录追加一遍。如果应用在 WebView 将偏好写入磁盘前退出，下次启动会补回尚未保存的偏好。确认另一次启动已读到保存标记后，Tauri 删除这份临时偏好副本。原 Electron 数据、导出文件及备份都保留。
 
-各平台将活跃书库放在所选目录下的 `tauri-webview`。macOS 借助 WebKit 存储配置保留 IndexedDB 和偏好的物理位置，所有本地窗口使用同一数据存储。文件搬迁时先完成副本，再切换位置，原目录继续保留。macOS 15 的 Intel 和 Apple Silicon runner 验证了迁移、再搬迁和目标冲突时回退。配置依赖 WebKit SPI，macOS 13、14、外接磁盘和系统升级后的路径仍需实测。
+各平台将活跃书库放在所选目录下的 `tauri-webview`。macOS 借助 WebKit 存储配置保留 IndexedDB 和偏好的物理位置，所有本地窗口使用同一数据存储。文件搬迁时先完成副本，再切换位置，原目录继续保留。macOS 15 的 Intel 和 Apple Silicon runner 验证了迁移、再搬迁和目标冲突时回退。已登记的书库目录不可用时，启动显示原生提示并保留位置和待搬迁记录。配置依赖 WebKit SPI，macOS 13、14、外接磁盘和系统升级后的路径仍需实测。
 
 模型密钥和自动备份密码优先通过系统加密存储交接。Windows 通过当前账户 DPAPI 保护过渡文件。macOS 使用钥匙串保护加密导出的密钥，可能需要用户在系统提示中授权。旧密文保持原样。系统拒绝访问或凭据无法解封时，应用会列出需要重新录入的项目。已有加密备份仍可用原密码手动恢复。
 
@@ -156,11 +156,13 @@ Windows 与 macOS 的原生测试需用 `--debug --features native-smoke` 构建
 
 | 环境和提交 | 结果 |
 | --- | --- |
-| 实际安装的 WebView2，Windows x64，`1ff2892` | 9 项原生用例和 2 项词典测试通过，覆盖迁移、分页 PDF、本地 v1、DPAPI、启动项、速记、词典右键更正、正文选区存灵感和网页块。另验证拒绝安装到书库、自启动保留及卸载保留旧库。[Windows runner](https://github.com/littleboylinlin/New_World/actions/runs/48212486887/job/147991944463) |
-| 实际安装的 WKWebView，Apple Silicon 和 Intel，`1ecb2e2` | 两种架构均完成实际安装和原生用例，覆盖旧库、配置信息、分页 PDF、原生 Dock、网页隔离、钥匙串加密导出、自选物理目录与目标冲突时回退。Apple Silicon 已验证 AppKit 更新回滚测试和登录项处理规则。[Apple Silicon](https://github.com/littleboylinlin/New_World/actions/runs/48214506614/job/147999237897) · [Intel](https://github.com/littleboylinlin/New_World/actions/runs/48214506614/job/147999237506) |
-| 实际 WebKitGTK，Linux amd64 | 已通过 7 项原生用例和 4 项 Rust 单测。新增的退出导出用例实际打开 Electron 修改旧库，再在 Tauri 核对最终稿和偏好。 |
-| GitHub Checks，`1ff2892` | Node 119 项、Chromium 457 项、WebKit 首轮 64 项及 1 项重试、Electron 网页块与出站请求 10 项、Windows Electron 22 项、macOS 两种架构各 13 项。过渡版安装包补齐凭据模块后，两种 Electron 系统安装回归通过。[完整回归](https://github.com/littleboylinlin/New_World/actions/runs/48212486932) |
+| 实际安装的 WebView2，Windows x64，`d938ae8` | 10 项原生用例和 2 项词典测试通过，覆盖迁移、分页 PDF、本地 v1、DPAPI、启动项、速记、词典右键更正、正文选区存灵感和网页块。新增真实工程冷启动及系统热打开，核对正文和封面 PDF。另验证拒绝安装到书库、自启动保留及卸载保留旧库。[Windows runner](https://github.com/littleboylinlin/New_World/actions/runs/48218294977/job/148011645059) |
+| 实际安装的 WKWebView，Apple Silicon 和 Intel，`d938ae8` | 两种架构各通过 8 项原生用例，覆盖旧库、配置信息、分页及封面 PDF、原生 Dock、网页隔离、钥匙串加密导出、自选物理目录与目标冲突时回退、工程冷启动及系统热打开。两种架构均通过更新回滚与登录项规则测试，各自还通过 8 项独立的 WebKit 浏览器编辑用例。[Apple Silicon](https://github.com/littleboylinlin/New_World/actions/runs/48218294977/job/148011645083) · [Intel](https://github.com/littleboylinlin/New_World/actions/runs/48218294977/job/148011644743) |
+| 实际 WebKitGTK，Linux amd64，`a9404e7` | 通过 8 项原生用例和 5 项 Rust 单测。退出导出用例在 Electron 修改旧库，再在 Tauri 核对最终稿和偏好。另验证目录不可用时显示原生提示，退出后未改动旧路径及位置记录。 |
+| GitHub Checks，`d938ae8` | Node、Chromium、WebKit、Electron 网页块，以及 Windows 和两种 macOS 的 Electron 安装回归均通过。[完整回归](https://github.com/littleboylinlin/New_World/actions/runs/48218294909) |
 
-既有 WebKit 手机卡片连线测试在 `main` 并发环境也触发过 250 ms 帧间隔阈值，仍保留原断言和原重试配置。[浏览器基线](https://github.com/littleboylinlin/New_World/actions/runs/47857124595/attempts/1)
+既有 WebKit 手机卡片连线测试在 `main` 并发环境也触发过 250 ms 帧间隔阈值。Apple Silicon 在 `d580a37` 有一次正文滚动用例失败，`d938ae8` 已通过。保留原断言和重试配置。若 Mac 浏览器编辑回归再次失败，CI 会使用相同 runner 对照 v0.32.0，并保留本次失败状态。[手机卡片连线基线](https://github.com/littleboylinlin/New_World/actions/runs/47857124595/attempts/1) · [正文滚动失败记录](https://github.com/littleboylinlin/New_World/actions/runs/48217212985/job/148008000495)
+
+macOS 两种架构的 Release 数据已在同机采集，含安装包、安装占用、首页、书架、原稿和空闲内存。[Release 实测](desktop-parity.md#macos-release-同机实测)
 
 开发密钥已用于验证签名和版本绑定，改动更新包字节后验签被拒绝。正式 Authenticode、Apple 公证和生产域名的全链路升级未验证。完整等价性和真机剩余项见功能对照。 [功能对照与剩余问题](desktop-parity.md)
