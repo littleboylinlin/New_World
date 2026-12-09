@@ -9,6 +9,7 @@ use tauri::{
     AppHandle, Emitter, Manager, Theme, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     Window, WindowEvent,
 };
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 
 pub struct Shell {
@@ -224,6 +225,23 @@ pub fn open_main(app: &AppHandle, visible: bool) -> tauri::Result<WebviewWindow>
         let window = window.decorations(false);
         window
     })
+}
+
+pub fn show_startup_error(app: &AppHandle, problem: impl std::fmt::Display) {
+    eprintln!("New World could not open its library: {problem}");
+    let retry_app = app.clone();
+    app.dialog()
+        .message("无法打开原书库。请检查书库目录和访问权限，或重新接入存储设备，再重试。\n\nCould not open the library. Check its location and permissions, or reconnect the storage device, then retry.")
+        .title("New World")
+        .kind(MessageDialogKind::Error)
+        .buttons(MessageDialogButtons::OkCancelCustom("重试 / Retry".into(), "退出 / Quit".into()))
+        .show(move |retry| {
+            if retry {
+                retry_app.request_restart();
+            } else {
+                retry_app.exit(1);
+            }
+        });
 }
 
 pub fn quit(app: &AppHandle) {

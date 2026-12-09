@@ -292,7 +292,9 @@ fn main() {
     }
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
-            if args.iter().any(|arg| arg == "--background-login") {
+            if app.get_webview_window("main").is_none()
+                || args.iter().any(|arg| arg == "--background-login")
+            {
                 return;
             }
             project::queue(
@@ -329,7 +331,13 @@ fn main() {
                 app.handle()
                     .plugin(tauri_plugin_updater::Builder::new().build())?;
             }
-            let paths = Paths::new()?;
+            let paths = match Paths::new() {
+                Ok(paths) => paths,
+                Err(problem) => {
+                    shell::show_startup_error(app.handle(), problem);
+                    return Ok(());
+                }
+            };
             let languages = language::Languages::new(&paths.app_data)?;
             languages.cleanup();
             app.manage(shell::Shell::new(&paths.app_data));
@@ -358,7 +366,10 @@ fn main() {
             if background {
                 app.set_dock_visibility(false);
             }
-            shell::open_main(app.handle(), !background)?;
+            if let Err(problem) = shell::open_main(app.handle(), !background) {
+                shell::show_startup_error(app.handle(), problem);
+                return Ok(());
+            }
             if std::env::args().any(|arg| arg == "--quick-note") {
                 let app = app.handle().clone();
                 tauri::async_runtime::spawn(async move {

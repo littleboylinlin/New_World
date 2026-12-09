@@ -65,11 +65,6 @@ impl Paths {
                 .map_err(std::io::Error::other)?;
         let profile = selection.root.clone();
         let native = selection.native();
-        if native != profile && load_json(&native.join(MARKER))["status"] != "ready" {
-            return Err(std::io::Error::other(
-                "The moved Tauri profile could not be opened",
-            ));
-        }
         fs::create_dir_all(&native)?;
         let pending_in_electron =
             pending_in_electron && load_json(&native.join(MARKER))["status"] != "ready";
@@ -124,12 +119,12 @@ impl Paths {
                         .iter()
                         .any(|dir| self.profile.join(dir).exists()) =>
                 {
-                    location::remember_initial(&self.app_data, &self.selection)?;
                     let mut ready = json!({ "status": "ready" });
                     if cfg!(target_os = "macos") {
                         ready["localWebKitStorage"] = true.into();
                     }
                     write_json(&marker, &ready)?;
+                    location::remember_initial(&self.app_data, &self.selection)?;
                     return Ok(json!({ "status": "ready" }));
                 }
                 _ => {}
@@ -198,7 +193,6 @@ impl Paths {
                 verified.bytes(id, offset, length)
             }
             ("legacyFinish", []) => {
-                location::remember_initial(&self.app_data, &self.selection)?;
                 let mut ready = json!({ "status": "ready", "importedSha256": verified.checksum });
                 if cfg!(target_os = "macos") {
                     ready["localWebKitStorage"] = true.into();
@@ -222,6 +216,7 @@ impl Paths {
                     Value::Null
                 };
                 write_json(&marker, &ready)?;
+                location::remember_initial(&self.app_data, &self.selection)?;
                 *snapshot = None;
                 Ok(receipt)
             }

@@ -182,6 +182,15 @@ pub fn load(
     if !locations.current.root.is_absolute() {
         return Err("Invalid Tauri storage location".into());
     }
+    let marker = load_json(&locations.current.native().join(MARKER));
+    if marker["status"] != "ready"
+        && !(locations.current.snapshot.is_none() && marker["status"] == "importing")
+    {
+        return Err(format!(
+            "The saved library could not be opened at {}",
+            locations.current.root.display()
+        ));
+    }
     if let Some(next) = locations.pending.take() {
         let result = valid_target(&next.root, &locations.current.root, app_data, default)
             .map_err(str::to_owned)
@@ -261,4 +270,46 @@ pub fn schedule(window: &WebviewWindow, reset: bool) -> Result<Value, String> {
         &serde_json::to_value(value).map_err(error)?,
     )?;
     Ok(json!({ "path": selected, "custom": selected != paths.default_profile, "restart": true }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waits_for_a_missing_library_without_consuming_the_pending_move() {
+        let temp = tempfile::tempdir().unwrap();
+        let app_data = temp.path();
+        let default = app_data.join("NewWorld");
+        let custom = app_data.join("custom library");
+        let target = app_data.join("target");
+        let locations = Locations {
+            current: Selection {
+                root: custom.clone(),
+                snapshot: None,
+            },
+            pending: Some(Selection {
+                root: target.clone(),
+                snapshot: Some(Uuid::new_v4()),
+            }),
+            problem: None,
+        };
+        let config = file(app_data);
+        write_json(&config, &serde_json::to_value(&locations).unwrap()).unwrap();
+        let saved = fs::read(&config).unwrap();
+
+        assert!(load(app_data, default.clone(), &default).is_err());
+        assert_eq!(fs::read(&config).unwrap(), saved);
+        assert!(!default.exists());
+        assert!(!custom.exists());
+        assert!(!target.exists());
+
+        fs::create_dir(&custom).unwrap();
+        write_json(&custom.join(MARKER), &json!({ "status": "ready" })).unwrap();
+        let (selected, problem) = load(app_data, default.clone(), &default).unwrap();
+        assert_eq!(selected.root, target);
+        assert!(problem.is_none());
+        assert!(selected.native().join(MARKER).exists());
+        assert!(custom.join(MARKER).exists());
+    }
 }
