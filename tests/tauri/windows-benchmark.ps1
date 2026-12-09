@@ -3,6 +3,27 @@ param([Parameter(Mandatory = $true)][string] $OutputDirectory)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationTypes, UIAutomationClient
 . ./tests/tauri/windows-baseline.ps1
+
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class BenchmarkWindowInput {
+    [DllImport("user32.dll")]
+    public static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")]
+    public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")]
+    private static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+
+    public static bool Click(int x, int y) {
+        if (!SetCursorPos(x, y)) return false;
+        mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
+        mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+        return true;
+    }
+}
+'@
 $scope = [Windows.Automation.TreeScope]
 $element = [Windows.Automation.AutomationElement]
 
@@ -81,20 +102,22 @@ function Measure-Launch([string] $File) {
         $writingMs = $timer.Elapsed.TotalMilliseconds
         $work = Wait-Until { Find-Control $window '查看 旧库手稿' } 'the manuscript link on the shelf'
         $open = $work.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+        [void] [BenchmarkWindowInput]::SetForegroundWindow($app.MainWindowHandle)
         $timer.Restart()
         $open.Invoke()
-        $source = Wait-Until {
+        $point = Wait-Until {
             $link = Find-Control $window '查看原文 旧库手稿'
             if ($link) {
                 try {
-                    if ($link.Current.HasKeyboardFocus) { return $link }
+                    $position = [System.Windows.Point]::new()
+                    if ($link.TryGetClickablePoint([ref]$position)) { return $position }
                     $link.SetFocus()
                 } catch [Windows.Automation.ElementNotAvailableException] {
                     # The focused work overview can refresh its source list.
                 }
             }
-        } 'the focused link to the original manuscript'
-        $source.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        } 'the clickable link to the original manuscript'
+        if (![BenchmarkWindowInput]::Click([int]$point.X, [int]$point.Y)) { throw 'The desktop cursor could not click the original manuscript' }
         $null = Wait-Until { Find-Control $window '文件预览' } 'the manuscript preview section'
         $null = Wait-Until { Find-DecodedPreview $window } 'the decoded UTF-8 preview of the 300 kB manuscript'
         return @{
