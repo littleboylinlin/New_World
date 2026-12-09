@@ -30,6 +30,7 @@ jobs:
           cache-on-failure: true
       - run: npm ci
       - name: Build NSIS installer
+        id: windows-bundle
         run: npm run build:tauri -- --debug --bundles nsis --features native-smoke
       - name: Test Windows desktop modules
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
@@ -73,7 +74,7 @@ jobs:
             Stop-Process -ErrorAction Stop
           "NSIS: $($installer.Length) bytes" >> $env:GITHUB_STEP_SUMMARY
           npm run test:tauri
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $nativeTests = $LASTEXITCODE
           $startup = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
           $command = '"{0}" --background-login' -f $env:NEW_WORLD_TAURI_BINARY
           Set-ItemProperty -Path $startup -Name 'NewWorldBackground' -Value $command
@@ -88,8 +89,10 @@ jobs:
           if (Test-Path $startMenu) { throw 'Uninstall kept the Start menu shortcut' }
           if ((Get-Item -Path $startup).GetValueNames() -contains 'NewWorldBackground') { throw 'Uninstall kept the background startup entry' }
           if ((Get-Content $original -Raw).Trim() -ne 'preserve this original') { throw 'The original library was modified' }
+          if ($nativeTests -ne 0) { exit $nativeTests }
           'Playwright connected to the installed WebView2 via CDP and verified migration and PDF export.' >> $env:GITHUB_STEP_SUMMARY
       - name: Install the transition version and upgrade at the same Windows path
+        if: ${{ !cancelled() && steps.windows-bundle.outcome == 'success' }}
         shell: pwsh
         run: |
           npm run build:windows

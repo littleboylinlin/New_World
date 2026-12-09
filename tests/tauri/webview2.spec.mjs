@@ -8,10 +8,12 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { chromium, expect, test } from '@playwright/test'
 import { desktopBookChatFlow } from '../desktop/book-chat-flow.mjs'
+import { desktopStoryAiFlow } from '../desktop/story-ai-flow.mjs'
 import { openWebPane, partitionFiles, startSite, webAttachment } from '../desktop/web-helpers.mjs'
 import { editWorkInformation, editorAction, openVersion } from '../editor-helpers.mjs'
 import { fakeAiService } from '../helpers/fake-ai.mjs'
 import { startWork } from '../navigation-helpers.mjs'
+import { measureTyping, writingMotionFlow } from '../writing-motion-helpers.mjs'
 import { backupRoundTrip } from './backup-flow.mjs'
 import { seedLocalApi, verifyLocalApi } from './local-api.mjs'
 import { freePort, settings, tauriBinary } from './native.mjs'
@@ -26,7 +28,7 @@ const chooseMenuItem = (pid, label) => execute('powershell.exe', ['-NoProfile', 
   fileURLToPath(new URL('./windows-menu.ps1', import.meta.url)), '-AppProcessId', String(pid), '-Item', label], { timeout: 15_000 })
 const chooseFile = (pid, title, path) => execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
   fileURLToPath(new URL('./windows-file-picker.ps1', import.meta.url)), '-AppProcessId', String(pid),
-  ...(title ? ['-Title', title] : []), '-File', path], { timeout: 20_000 })
+  ...(title ? ['-Title', title] : []), '-File', path], { timeout: 35_000 })
 
 async function start(profile, args = []) {
   const port = await freePort()
@@ -77,6 +79,7 @@ async function start(profile, args = []) {
     return {
       pid: child.pid,
       firstWindow: mainPage,
+      waitForEvent: (event) => event === 'window' ? context.waitForEvent('page') : browser.waitForEvent(event),
       async close() {
         try {
           const page = await mainPage()
@@ -95,6 +98,37 @@ async function start(profile, args = []) {
     throw error
   }
 }
+
+test('WebView2 保留桌面光标、输入法、打字机模式和长章节输入性能', async ({}, info) => {
+  const profile = await mkdtemp(join(tmpdir(), 'new-world-webview2-writing-'))
+  let app
+  try {
+    await settings(profile)
+    app = await start(profile)
+    const page = await app.firstWindow()
+    await expect(page.locator('#main')).toContainText('最近项目')
+    await writingMotionFlow(page)
+    const result = await measureTyping(page)
+    console.info('WebView2 typing performance:', JSON.stringify(result))
+    await info.attach('typing-performance.json', { body: JSON.stringify(result, null, 2), contentType: 'application/json' })
+    expect(result.fullCounts).toBe(0)
+    expect(result.snapshots).toBe(0)
+    expect(result.dispatch.median).toBeLessThan(16)
+    expect(result.dispatch.p95).toBeLessThan(50)
+  } finally {
+    try { await app?.close() } finally { await rm(profile, { recursive: true, force: true, maxRetries: 5 }) }
+  }
+})
+
+test('WebView2 设定窗口通过原生模型请求提取与检查并定位编辑器正文', async () => {
+  const profile = await mkdtemp(join(tmpdir(), 'new-world-webview2-story-ai-'))
+  try {
+    await settings(profile)
+    await desktopStoryAiFlow(() => start(profile), (app) => app.close(), 'Tauri 设定协作')
+  } finally {
+    await rm(profile, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
 
 test('书稿对话走原生网络且重开保留，共用原有桌面 Playwright 流程', async () => {
   const profile = await mkdtemp(join(tmpdir(), 'new-world-webview2-'))
@@ -348,6 +382,22 @@ test('WebView2 保留旧词典、正文拼写检查和原生更正菜单', async
     await list.getByRole('listitem').filter({ hasText: 'en-AU' }).getByRole('button').click()
     await expect(list.getByRole('listitem')).toHaveCount(2)
     await expect(access(join(dictionaries, 'en-AU-10-2.bdic'))).rejects.toMatchObject({ code: 'ENOENT' })
+
+    const source = join(root, 'en-AU-10-2.bdic')
+    await copyFile('desktop/dictionaries/en-US-10-2.bdic', source)
+    await Promise.all([
+      page.getByRole('button', { name: '导入词典文件…' }).click(),
+      chooseFile(app.pid, '导入拼写词典', source),
+    ])
+    const state = page.locator('.dictionary-box .settings-state')
+    await expect(state).toContainText('已添加')
+    await expect(list.getByRole('listitem')).toHaveCount(3)
+    expect(await readFile(join(dictionaries, 'en-AU-10-2.bdic'))).toEqual(await readFile(source))
+    await page.getByRole('textbox', { name: '或从链接下载' }).fill('https://example.invalid/french.bdic')
+    await page.getByRole('button', { name: '下载', exact: true }).click()
+    await expect(state).toContainText('文件名不对')
+    await list.getByRole('listitem').filter({ hasText: 'en-AU' }).getByRole('button').click()
+    await expect(list.getByRole('listitem')).toHaveCount(2)
 
     await page.locator('#writing-link').click()
     await page.locator('[data-filter="original"]').click()
