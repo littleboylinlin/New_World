@@ -1,9 +1,9 @@
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
-import { access, mkdir, mkdtemp, readdir, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises'
+import { access, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { expect, test } from '@playwright/test'
 import { partitionFiles, startSite } from '../desktop/web-helpers.mjs'
@@ -16,14 +16,15 @@ test.skip(process.platform !== 'darwin', 'Requires the actual WKWebView in the m
 
 const security = promisify(execFile)
 
-async function run(root, { pdf = false, api = false, dock = false, site } = {}) {
+async function run(root, { pdf = false, api = false, dock = false, site, project } = {}) {
   const output = join(root, 'native-smoke.json')
   await unlink(output).catch((error) => { if (error.code !== 'ENOENT') throw error })
-  const app = spawn(tauriBinary, [], {
+  const app = spawn(tauriBinary, project ? [project] : [], {
     env: {
       ...process.env, NEW_WORLD_TAURI_TEST_APP_DATA: root, NEW_WORLD_TAURI_NATIVE_SMOKE: '1', NEW_WORLD_DISABLE_INTRO: '1',
       ...(pdf ? { NEW_WORLD_TAURI_PDF_SMOKE: '1' } : {}), ...(api ? { NEW_WORLD_TAURI_API_SMOKE: '1' } : {}),
       ...(dock ? { NEW_WORLD_TAURI_DOCK_SMOKE: '1' } : {}),
+      ...(project ? { NEW_WORLD_TAURI_PROJECT_SMOKE: '1' } : {}),
       ...(site ? { NEW_WORLD_TAURI_WEB_SMOKE_SITE: JSON.stringify({ http: site.url, https: site.secureUrl }) } : {}),
     },
     stdio: ['ignore', 'inherit', 'inherit'],
@@ -110,6 +111,34 @@ test('AppKit Dock 菜单保留原有入口并打开速记窗口', async () => {
     await settings(root)
     expect((await run(root, { dock: true })).dockMenu).toEqual(['快速记录', '新建小说', '灵感'])
   } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+test('WKWebView 冷启动导入中文路径工程，Launch Services 热打开保留正在编辑的正文', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'new-world-wkwebview-project-'))
+  const bundle = resolve(tauriBinary, '../../..')
+  const project = join(root, '中文 ✦ 雾港.newworld')
+  let app
+  try {
+    await settings(root)
+    await copyFile(resolve('docs/examples/雾港.newworld'), project)
+    const plist = await security('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleDocumentTypes', join(bundle, 'Contents', 'Info.plist')])
+    expect(plist.stdout).toContain('com.littleboylinlin.newworld.project')
+    app = run(root, { project })
+    void app.catch(() => {})
+    await expect.poll(async () => {
+      try { return JSON.parse(await readFile(join(root, 'native-smoke.json'), 'utf8')).projectEditing } catch { return false }
+    }, { timeout: 25_000 }).toBe(true)
+    await security('/usr/bin/open', ['-a', bundle, project])
+    const result = (await app).project
+    expect(result.summary).toContain('3 个章节 · 2 个编辑版本')
+    expect(result.initialText).toContain('灯塔亮了。')
+    expect(result.conflict).toContain('ID 冲突')
+    expect(result.editing).toBe('Launch Services 打开时正在编辑。')
+    expect(result.textDuringImport).toBe(result.editing)
+  } finally {
+    await app?.catch(() => {})
     await rm(root, { recursive: true, force: true, maxRetries: 5 })
   }
 })
