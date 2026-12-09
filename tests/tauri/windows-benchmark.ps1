@@ -21,14 +21,11 @@ function Find-Control($Window, [string] $Name) {
 }
 
 function Find-DecodedPreview($Window) {
-    if (Find-Control $Window '自动 · UTF-8') { return $true }
-    $encoding = Find-Control $Window '编码'
-    if (!$encoding) { return }
-    $pattern = $null
-    if ($encoding.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$pattern) -and
-        $pattern.Current.Value -eq '自动 · UTF-8') { return $true }
-    if ($encoding.TryGetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern, [ref]$pattern) -and
-        ($pattern.Current.GetSelection() | Where-Object { $_.Current.Name -eq '自动 · UTF-8' })) { return $true }
+    $text = [Windows.Automation.PropertyCondition]::new($element::ControlTypeProperty, [Windows.Automation.ControlType]::Text)
+    foreach ($control in $Window.FindAll($scope::Descendants, $text)) {
+        $value = $control.Current.Name
+        if ($value.Length -eq 300007 -and $value.StartsWith('跨引擎的正文') -and $value.EndsWith('尾')) { return $true }
+    }
 }
 
 function Invoke-Install([string] $File, [string] $Directory, [string] $Executable) {
@@ -99,7 +96,8 @@ function Measure-Launch([string] $File) {
         if (!$app.HasExited -and $app.MainWindowHandle -ne 0) {
             $current = $element::FromHandle($app.MainWindowHandle)
             $names = $current.FindAll($scope::Descendants, [Windows.Automation.Condition]::TrueCondition) |
-                ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Select-Object -Last 24
+                ForEach-Object { $_.Current.Name } | Where-Object { $_ } |
+                ForEach-Object { $_.Substring(0, [math]::Min($_.Length, 72)) } | Select-Object -Last 24
             Write-Host "Window $($app.MainWindowTitle) controls: $($names -join ' · ')"
         }
         throw
