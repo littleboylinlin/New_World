@@ -17,7 +17,7 @@ mod login;
 mod migration;
 #[cfg(all(target_os = "macos", debug_assertions, feature = "native-smoke"))]
 mod native_smoke;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod pdf;
 mod platform;
 mod profile;
@@ -254,7 +254,7 @@ async fn desktop_call(
         {
             local_api::LocalApi::call(&window, &method, &args).await
         }
-        #[cfg(any(windows, target_os = "macos"))]
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         "savePdf" if main => pdf::save(&window, &args).await,
         "getStorageLocation" if main => Ok(window.state::<Paths>().storage()),
         "reportReady" => {

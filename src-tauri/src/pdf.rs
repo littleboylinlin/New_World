@@ -157,6 +157,12 @@ fn print(
 #[cfg(target_os = "macos")]
 use macos::print;
 
+#[cfg(target_os = "linux")]
+#[path = "pdf/linux.rs"]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux::print;
+
 #[cfg(target_os = "macos")]
 mod macos {
     use super::{oneshot, Path};

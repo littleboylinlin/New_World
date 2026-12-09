@@ -9,13 +9,15 @@ import { expect, test } from '@playwright/test'
 import { desktopProviderFlow } from '../desktop/provider-flow.mjs'
 import { seedLocalApi, verifyLocalApi } from './local-api.mjs'
 import { freePort, settings, tauriBinary } from './native.mjs'
+import { verifyPdf } from './pdf.mjs'
+import { printProbe } from './print-probe.js'
 import { archivePath, editBeforeElectronQuits, expectedLibrary, exportElectron, importedLibrary, markerPath, seedElectron } from './migration.mjs'
 
 const execFile = promisify(execCallback)
 
 test.skip(process.platform !== 'linux', 'WebKitWebDriver attaches to WebKitGTK on Linux.')
 
-async function driverAt(root, use) {
+async function driverAt(root, use, { pdf = false } = {}) {
   const port = await freePort()
   const env = {
     ...process.env,
@@ -25,6 +27,7 @@ async function driverAt(root, use) {
     NEW_WORLD_DISABLE_INTRO: '1',
     TAURI_WEBVIEW_AUTOMATION: 'true',
     WEBKIT_DISABLE_DMABUF_RENDERER: '1',
+    ...(pdf ? { NEW_WORLD_TAURI_PDF_SMOKE: '1', NEW_WORLD_TAURI_TEST_APP_DATA: root } : {}),
   }
   const driver = spawn(process.env.NEW_WORLD_WEBKIT_DRIVER || 'WebKitWebDriver', [`--port=${port}`], {
     env, stdio: ['ignore', 'ignore', 'inherit'],
@@ -96,6 +99,14 @@ async function profile(use) {
 const isLibraryOpen = (evaluate) => expect.poll(() => evaluate(() => Boolean(
   window.newWorldDesktop && document.querySelector('#main')?.textContent?.includes('最近项目')
 )), { timeout: 20_000 }).toBe(true)
+
+test('WebKitGTK 使用原生文件后端生成带正文的两页 A4 PDF', async () => profile(async (root) => {
+  await driverAt(root, async (evaluate) => {
+    await isLibraryOpen(evaluate)
+    await evaluate(printProbe)
+    await verifyPdf(root)
+  }, { pdf: true })
+}))
 
 test('缺失或损坏的导出可重试，重复导出和重启保留一份书库、原稿和偏好', async () => profile(async (root) => {
   await seedElectron(root)

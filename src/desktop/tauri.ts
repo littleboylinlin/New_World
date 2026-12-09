@@ -83,7 +83,7 @@ export function installDesktopAdapter() {
     downloadUpdate: (tag) => update('downloadSignedUpdate', tag),
     installUpdate: (tag) => update('installSignedUpdate', tag),
     onUpdateProgress: (listener) => on('update-progress', listener),
-    savePdf: ['win32', 'darwin'].includes(host.platform) ? (name, margin) => call('savePdf', name, margin) : undefined,
+    savePdf: ['win32', 'darwin', 'linux'].includes(host.platform) ? (name, margin) => call('savePdf', name, margin) : undefined,
     openProject: async () => readFile(await call('openProject')),
     readProject: async (token) => {
       const file = await readFile(await call('readProject', token))

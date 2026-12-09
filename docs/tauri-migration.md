@@ -120,7 +120,7 @@ npm run build:tauri -- --debug --no-bundle
 | 网页块 | 原分屏接入 WebView2 和 WKWebView。已验证单块会话、隔离书库、正文、截图和证书失败。原版的全部焦点、下载及交互用例仍需逐项对照。 |
 | 本地 v1 接口 | Rust 接入原配置、令牌校验、作品权限、人工确认和审计，恢复原有设置入口。Linux 实际 WebView 已测旧令牌、换发、待确认上限、批准和拒绝。与出站模型请求分别验证。 |
 | 字典管理 | Windows/Linux 已接回离线检查和原字典管理。编辑器提供标记、右键更正和添加词汇。macOS 使用系统拼写。 |
-| PDF 导出 | Windows 使用 WebView2 原生 PDF，macOS 使用 WKWebView 的分页打印操作。两端使用原稿件打印样式和 A4 版面，直接写入用户通过系统对话框选择的路径。Linux Tauri 隐藏 PDF，保留其他格式。 |
+| PDF 导出 | Windows 使用 WebView2 原生 PDF，macOS 使用 WKWebView 的分页打印操作，Linux 使用 WebKitGTK 的文件打印后端。三个系统使用原稿件打印样式和 A4 版面，直接写入用户通过系统对话框选择的路径。 |
 | 签名自动更新 | 官方 updater 校验签名和版本。Windows 使用 NSIS，macOS 原位置交换已验签的 app 并等待启动回执。应用在下载和安装前保存原稿。 |
 | 安装与退出 | 两种桌面版可并行安装。Windows 和 macOS 已接回任务栏及 Dock 速记入口。正式 Mac 包沿用原应用身份。旧版直接覆盖、实际登录后的系统授权和 Windows 过渡版安装路径接管仍需验收。 |
 
@@ -138,7 +138,7 @@ npm run build:tauri -- --debug --no-bundle
 Windows 的 Playwright 通过 CDP 控制安装后的 WebView2，复用原有书稿对话流程，另测过渡版导出、导入与分页 PDF。macOS 的 Playwright WebKit 项目有独立的浏览器进程，不能附着到应用的 WKWebView。CI 从 DMG 复制实际应用，用仅限调试构建的探针在 WKWebView 内验证同一套库、原稿和偏好；浏览器覆盖仍由原有的 WebKit 套件提供。Linux 通过 WebKitWebDriver 验证实际 Tauri WebView。
 
 ```sh
-npm run build:tauri -- --debug --no-bundle
+npm run build:tauri -- --debug --no-bundle --features native-smoke
 dbus-run-session -- xvfb-run -a npm run test:tauri
 ```
 
@@ -164,7 +164,7 @@ macOS 原位置切换用例还需要 `NEW_WORLD_ELECTRON_TRANSITION_DMG` 和 `NE
 | 实际安装的 WKWebView，`68a2746` | Intel 通过 9 项原生用例、Rust 测试及独立的浏览器编辑用例。Apple Silicon 通过 8 项原生用例，包括原生网页下载覆盖和 AppKit 拼写建议。本地 v1 用例在探针等待监听前超时，未通过。[Intel](https://github.com/littleboylinlin/New_World/actions/runs/48253599981/job/148129755557) · [Apple Silicon](https://github.com/littleboylinlin/New_World/actions/runs/48253599981/job/148129755340) |
 | 实际安装的 WebView2，Windows x64，`d938ae8` | 10 项原生用例和 2 项词典测试通过，覆盖迁移、分页 PDF、本地 v1、DPAPI、启动项、速记、词典右键更正、正文选区存灵感和网页块。新增真实工程冷启动及系统热打开，核对正文和封面 PDF。另验证拒绝安装到书库、自启动保留及卸载保留旧库。[Windows runner](https://github.com/littleboylinlin/New_World/actions/runs/48218294977/job/148011645059) |
 | 实际安装的 WKWebView，Apple Silicon 和 Intel，`d938ae8` | 两种架构各通过 8 项原生用例，覆盖旧库、配置信息、分页及封面 PDF、原生 Dock、网页隔离、钥匙串加密导出、自选物理目录与目标冲突时回退、工程冷启动及系统热打开。两种架构均通过更新回滚与登录项规则测试，各自还通过 8 项独立的 WebKit 浏览器编辑用例。[Apple Silicon](https://github.com/littleboylinlin/New_World/actions/runs/48218294977/job/148011645083) · [Intel](https://github.com/littleboylinlin/New_World/actions/runs/48218294977/job/148011644743) |
-| 实际 WebKitGTK，Linux amd64，`a9404e7` | 通过 8 项原生用例和 5 项 Rust 单测。退出导出用例在 Electron 修改旧库，再在 Tauri 核对最终稿和偏好。另验证目录不可用时显示原生提示，退出后未改动旧路径及位置记录。 |
+| 实际 WebKitGTK，Linux amd64 | 通过 9 项原生用例，含新增 GTK 文件输出、两页 A4 和正文抽取。退出导出用例在 Electron 修改旧库，再在 Tauri 核对最终稿和偏好。另验证目录不可用时显示原生提示，退出后未改动旧路径及位置记录。此前 `a9404e7` 记录了 5 项 Rust 单测通过。 |
 | GitHub Checks，`68a2746` | Node、Chromium、Electron 网页块，以及 Windows 和两种 macOS 的 Electron 安装回归通过。原有 WebKit 手机卡片连线帧间隔用例失败。[完整回归](https://github.com/littleboylinlin/New_World/actions/runs/48253600017) |
 | GitHub Checks，`d938ae8` | Node、Chromium、WebKit、Electron 网页块，以及 Windows 和两种 macOS 的 Electron 安装回归均通过。[完整回归](https://github.com/littleboylinlin/New_World/actions/runs/48218294909) |
 
