@@ -1369,9 +1369,10 @@ if (process.platform === 'win32') test('Windows 登录项控制注册表，后�
       .find((window) => !window.webContents.getURL().endsWith('#/capture')).isVisible())
     expect(await mainVisible()).toBe(false)
     expect(await app.evaluate(({ globalShortcut }) => globalShortcut.isRegistered('Control+Alt+N'))).toBe(true)
-    const opened = app.waitForEvent('window')
     await app.evaluate(({ app }) => app.emit('second-instance', {}, [process.execPath, '--quick-note'], process.cwd()))
-    const capture = await opened
+    const captureWindow = () => app.windows().find((window) => window.url().endsWith('#/capture'))
+    await expect.poll(() => Boolean(captureWindow())).toBe(true)
+    const capture = captureWindow()
     await expect(capture.locator('.capture-text')).toBeFocused()
     await capture.keyboard.press('Tab')
     await capture.locator('.capture-task-title').fill('后台登录后记下的提醒')
