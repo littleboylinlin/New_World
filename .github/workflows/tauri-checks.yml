@@ -31,8 +31,8 @@ jobs:
       - run: npm ci
       - name: Build NSIS installer
         run: npm run build:tauri -- --debug --bundles nsis --features native-smoke
-      - name: Verify spelling dictionaries
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol spelling::tests
+      - name: Test Windows desktop modules
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
       - name: Install and test in WebView2
         shell: pwsh
         run: |
@@ -135,12 +135,8 @@ jobs:
           echo "DMG: $(stat -f %z "${installers[0]}") bytes" >> "$GITHUB_STEP_SUMMARY"
           npm run test:tauri
           echo 'Playwright verified the bridge migration in the installed app using a WKWebView probe.' >> "$GITHUB_STEP_SUMMARY"
-      - name: Verify the macOS credential envelope
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol legacy_credentials::macos::tests
-      - name: Verify macOS update rollback
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol updates::macos::tests
-      - name: Verify macOS login item migration rules
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol login::tests
+      - name: Test macOS desktop modules
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
       - name: Run existing editor Playwright cases in WebKit
         id: editor-webkit
         run: |
