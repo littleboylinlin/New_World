@@ -185,8 +185,12 @@ FunctionEnd
 
 !macro customUnInstall
   ${IfNot} ${isUpdated}
-    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "NewWorldBackground"
-    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "NewWorldBackground"
+    ReadRegStr $R0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "NewWorldBackground"
+    ${If} $R0 == ""
+    ${OrIf} $R0 == '$\"$INSTDIR\${APP_EXECUTABLE_FILENAME}$\" --background-login'
+      DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "NewWorldBackground"
+      DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "NewWorldBackground"
+    ${EndIf}
   ${EndIf}
   ${IfNot} ${isKeepShortcuts}
     WinShell::UninstShortcut "$oldDesktopLink"

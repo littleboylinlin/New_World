@@ -139,6 +139,19 @@ test.afterAll(async () => {
   }
   await expect(stat(installedApp)).rejects.toHaveProperty('code', 'ENOENT')
   expect((await stat(join(process.env.APPDATA, 'NewWorld', 'IndexedDB'))).isDirectory()).toBe(true)
+
+  await install()
+  const runKey = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
+  const tauriCommand = `"${join(tmpdir(), 'New World Tauri', 'new-world.exe')}" --background-login`
+  await setup('reg.exe', ['add', runKey, '/v', 'NewWorldBackground', '/t', 'REG_SZ', '/d', tauriCommand, '/f'])
+  try {
+    expect(await runSetup(uninstaller)).toBe(0)
+    const { stdout } = await setup('reg.exe', ['query', runKey, '/v', 'NewWorldBackground'])
+    expect(stdout).toContain(tauriCommand)
+    await expect(stat(installedApp)).rejects.toHaveProperty('code', 'ENOENT')
+  } finally {
+    await setup('reg.exe', ['delete', runKey, '/v', 'NewWorldBackground', '/f']).catch(() => {})
+  }
 })
 
 test('桌面平滑写作：光标、输入法、打字机模式和长章节输入性能', async ({}, info) => {
