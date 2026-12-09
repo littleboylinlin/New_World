@@ -6,6 +6,7 @@ import type { StoryBoard } from '../story-settings/model'
 import type { Foreshadowing } from '../foreshadowing/model'
 
 export const projectFormat = 'new-world-project'
+export const projectMime = 'application/vnd.newworld.project+zip'
 export const projectSchemaVersion = 5
 const readableProjectSchemas: readonly number[] = [1, 2, 3, 4, 5]
 export const isReadableProjectSchema = (version: number) => readableProjectSchemas.includes(version)

@@ -89,7 +89,7 @@ test('作品可以归档、撤销归档，在归档页打开和放回书库', as
   await expect(page.getByRole('link', { name: '查看 旧港口', exact: true })).toBeVisible()
 })
 
-test('立即备份后可从备份恢复整个书库，包括归档和回收站', async ({ page }, testInfo) => {
+test('离线立即备份后可从备份恢复整个书库，包括归档和回收站', async ({ page, context }, testInfo) => {
   await newNovel(page, '雾中灯塔', 'The keeper climbed the stairs. 灯塔守望者。')
   await editWorkInformation(page)
   const information = page.getByRole('dialog', { name: '编辑作品信息', exact: true })
@@ -100,7 +100,8 @@ test('立即备份后可从备份恢复整个书库，包括归档和回收站',
   await page.goto('/#/original')
   await bookAction(page, '归档')
   await keepIdea(page, '灯塔下埋着一封信')
-  const path = await backUp(page, testInfo, 'plain-backup.zip')
+  await context.setOffline(true)
+  const path = await backUp(page, testInfo, 'plain-backup.zip').finally(() => context.setOffline(false))
   const zip = await readFile(path)
   expect(zip.subarray(0, 2).toString()).toBe('PK')
   // Bit 0 of the general purpose flags marks an encrypted entry.

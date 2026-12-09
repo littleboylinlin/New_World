@@ -1,8 +1,6 @@
 import { libraryChanges, listBooks } from './library'
 import type { Book } from './library'
-import { collectProject, exportProject, importProject, inspectConflicts } from './projects/store'
 import { chapterSaves } from './documents/store'
-import { readProject } from './projects/archive'
 import { taskChanges } from './tasks/store'
 import { recordExport } from './web-storage'
 
@@ -75,6 +73,7 @@ function fileName(book: Book) {
 
 // Cheap change detection: the work's records with blobs reduced to size and type.
 async function signature(book: Book) {
+  const { collectProject } = await import('./projects/store')
   const data = await collectProject({ library: book.library, id: book.id })
   const text = JSON.stringify(data, (_key, value: unknown) =>
     value instanceof Blob ? `blob:${value.size}:${value.type}` : value instanceof Uint8Array ? `bytes:${value.byteLength}` : value)
@@ -93,6 +92,7 @@ async function writeWork(handle: FileSystemDirectoryHandle, book: Book, existing
   const next = await signature(book)
   const name = fileName(book)
   if (signatures.get(key) === next && existing.some((file) => file.name === name)) return false
+  const { exportProject } = await import('./projects/store')
   const blob = await exportProject({ library: book.library, id: book.id })
   const file = await handle.getFileHandle(name, { create: true })
   const stream = await file.createWritable()
@@ -136,6 +136,7 @@ export async function syncFolder() {
 /** Brings back works that are in the folder but not in this browser, such as after clearing site data. */
 export async function restoreFromFolder() {
   if (!folder) return 0
+  const [{ readProject }, { importProject, inspectConflicts }] = await Promise.all([import('./projects/archive'), import('./projects/store')])
   let restored = 0
   for (const entry of await entries(folder)) {
     try {

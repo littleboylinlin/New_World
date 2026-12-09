@@ -1,7 +1,6 @@
-import { BlobReader, BlobWriter, ZipReader, ZipWriter } from '@zip.js/zip.js'
 import type { FileEntry } from '@zip.js/zip.js'
 import { runningVersion } from '../updates'
-import { limits, projectFormat, projectSchemaVersion, isReadableProjectSchema, projectStores, projectStoresAt, ProjectError, recordPaths, requireValid as ok } from './model'
+import { limits, projectFormat, projectMime, projectSchemaVersion, isReadableProjectSchema, projectStores, projectStoresAt, ProjectError, recordPaths, requireValid as ok } from './model'
 import { MetadataError, validateWorkMetadata } from '../work-metadata'
 import { TaskDataError } from '../tasks/model'
 import type { ProjectContents, ProjectData, ProjectManifest, ProjectRoot, Resource } from './model'
@@ -9,7 +8,6 @@ import { detachedIds, fields, safeJson, sha256, sha256Pattern, validateData, val
 import { repairStoryRows } from '../story-settings/model'
 import { t } from '../i18n'
 
-export const projectMime = 'application/vnd.newworld.project+zip'
 const decoder = new TextDecoder('utf-8', { fatal: true })
 export function safePath(path: string) {
   return typeof path === 'string' && path.length <= 240 && /^[a-z0-9][a-z0-9./-]*$/.test(path)
@@ -58,6 +56,7 @@ export async function packProject(data: ProjectData, root: ProjectRoot) {
     format: projectFormat, schemaVersion: projectSchemaVersion, appVersion: runningVersion, createdAt: Date.now(),
     root, records: { ...recordPaths }, detached, resources,
   }
+  const { BlobReader, BlobWriter, ZipWriter } = await import('@zip.js/zip.js')
   const zip = new ZipWriter(new BlobWriter(projectMime), { useWebWorkers: false, level: 0 })
   await zip.add('manifest.json', new BlobReader(new Blob([JSON.stringify(manifest)])))
   for (const [path, blob] of payloads) await zip.add(path, new BlobReader(blob))
@@ -70,6 +69,7 @@ export async function packProject(data: ProjectData, root: ProjectRoot) {
 /** Completely validates an untrusted archive in memory, without opening IndexedDB. */
 export async function readProject(file: Blob): Promise<ProjectContents> {
   if (file.size > limits.archive) throw new ProjectError('limit')
+  const { BlobReader, ZipReader } = await import('@zip.js/zip.js')
   const zip = new ZipReader(new BlobReader(file), { useWebWorkers: false, strictness: 'strict', filenameValidation: 'strict' })
   try {
     const entries = new Map<string, FileEntry>()

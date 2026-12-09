@@ -42,6 +42,16 @@ async function start() {
   else if (location.hash.startsWith('#/compare/')) await import('./reading-window')
   else if (location.hash.startsWith(storyRoutePrefix)) await import('./story-settings/window')
   else {
+    // The browser may go offline after its first render. Desktop bundles already contain these files.
+    if (!window.newWorldDesktop) {
+      await Promise.all([
+        import('@zip.js/zip.js'),
+        import('./ai/guard'),
+        import('./ai/story-manuscript'),
+        import('./annotations/document-surface'),
+        import('./projects/store'),
+      ])
+    }
     await import('./app')
     if (window.__NEW_WORLD_TAURI__?.updatedApp) {
       const { openDatabase } = await import('./library')

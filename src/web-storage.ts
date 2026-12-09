@@ -3,7 +3,6 @@ import { cornerTip } from './corner-tips'
 import { downloadFile } from './ui'
 import { listBooks } from './library'
 import type { Book } from './library'
-import { exportProject } from './projects/store'
 
 const lastExportKey = 'new-world:last-export'
 const reminderKey = 'new-world:backup-reminder'
@@ -60,6 +59,7 @@ async function works() {
 
 /** Downloads every work as its own .newworld file. */
 export async function downloadAllWorks() {
+  const { exportProject } = await import('./projects/store')
   const roots = await works()
   for (const book of roots) downloadFile(await exportProject({ library: book.library, id: book.id }), filename(book))
   recordExport()
