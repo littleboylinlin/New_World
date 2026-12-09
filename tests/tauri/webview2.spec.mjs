@@ -456,6 +456,17 @@ test('WebView2 网页块在原有分屏内无痕浏览和截屏', async () => {
     await expect.poll(title).toBe('网页正文')
     expect(await web('pageText')).toMatchObject({ text: expect.stringContaining('海边的灯塔在雾里一圈一圈地转。'), title: '网页正文' })
     await expect.poll(async () => (await web('capture')).split(',')[0]).toBe('data:image/png;base64')
+    await expect.poll(async () => (await web('state')).canGoBack).toBe(true)
+    await web('back')
+    await expect.poll(async () => web('state')).toMatchObject({ url: `${site.url}/read`, loading: false, canGoForward: true })
+    await web('forward')
+    await expect.poll(title).toBe('网页正文')
+    await web('navigate', `${site.url}/permissions`)
+    await expect.poll(storage, { timeout: 15_000 }).toMatchObject({
+      notification: expect.stringMatching(/^denied(?:[:].+)?$/), geolocation: expect.stringMatching(/^denied:/),
+      camera: expect.stringMatching(/^denied:/), microphone: expect.stringMatching(/^denied:/),
+      clipboard: expect.stringMatching(/^denied:/), midi: expect.stringMatching(/^denied:/), usb: expect.stringMatching(/^denied:/),
+    })
     await web('navigate', `${site.secureUrl}/page?title=private`)
     await expect(pane.getByRole('heading', { name: '无法安全连接到这个网站' })).toBeVisible()
     expect(await title()).not.toBe('private')

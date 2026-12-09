@@ -32,8 +32,11 @@ const routes = {
     const done = () => { document.title = JSON.stringify(results) }
     const settle = (name, promise) => promise.then((value) => { results[name] = String(value) }, (error) => { results[name] = 'denied:' + (error?.name || error?.code || error) })
     Promise.all([
-      settle('notification', Notification.requestPermission()),
-      settle('geolocation', new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 4000 }))),
+      settle('notification', window.Notification ? Notification.requestPermission() : Promise.reject(new Error('none'))),
+      settle('geolocation', new Promise((resolve, reject) => {
+        if (navigator.geolocation) navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 4000 })
+        else reject(new Error('none'))
+      })),
       settle('camera', navigator.mediaDevices ? navigator.mediaDevices.getUserMedia({ video: true }) : Promise.reject(new Error('none'))),
       settle('microphone', navigator.mediaDevices ? navigator.mediaDevices.getUserMedia({ audio: true }) : Promise.reject(new Error('none'))),
       settle('clipboard', navigator.clipboard ? navigator.clipboard.readText() : Promise.reject(new Error('none'))),

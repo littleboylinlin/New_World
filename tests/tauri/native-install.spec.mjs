@@ -243,6 +243,12 @@ test('WKWebView 网页块隔离书库和会话并拒绝不可信证书', async (
       blockedFile: false, blockedScript: false,
       isolation: { app: 'undefined', invoke: 'undefined', node: 'undefined', clipboard: true },
       picture: 'data:image/png;base64', text: '网页与书库隔离', certificate: 'certificate', attachment: webAttachment,
+      history: [`${site.url}/isolation`, `${site.url}/read`, `${site.url}/isolation`],
+      permissions: {
+        notification: expect.stringMatching(/^denied(?:[:].+)?$/), geolocation: expect.stringMatching(/^denied:/),
+        camera: expect.stringMatching(/^denied:/), microphone: expect.stringMatching(/^denied:/),
+        clipboard: expect.stringMatching(/^denied:/), midi: expect.stringMatching(/^denied:/), usb: expect.stringMatching(/^denied:/),
+      },
     })
     expect(webPanes.kept.cookie).toContain('script=1')
     expect(await readFile(destination, 'utf8')).toBe(webAttachment)
