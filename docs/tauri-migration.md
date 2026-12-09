@@ -157,6 +157,8 @@ macOS 原位置切换用例还需要 `NEW_WORLD_ELECTRON_TRANSITION_DMG` 和 `NE
 
 | 环境和提交 | 结果 |
 | --- | --- |
+| 实际安装的 WebView2，Windows x64，`111045e` | 11 项原生用例和 5 项 Rust 测试通过。加密备份从 Electron 恢复到 Tauri，再保存新续写并恢复到 Electron，核对原稿、续写和恢复前快照。原路径覆盖的独立用例停在测试脚本创建快捷方式，尚未验证。[Windows runner](https://github.com/littleboylinlin/New_World/actions/runs/48259610319/job/148149855713) |
+| 实际安装的 WKWebView，`111045e` | Apple Silicon 与 Intel 各通过 10 项原生用例、Rust 测试和 8 项独立浏览器用例。两种架构均用临时签名包从过渡版的更新界面下载、校验、原位置切换并核对原书库。[Apple Silicon](https://github.com/littleboylinlin/New_World/actions/runs/48259610319/job/148149855656) · [Intel](https://github.com/littleboylinlin/New_World/actions/runs/48259610319/job/148149855284) |
 | 实际安装的 WebView2，Windows x64，`43316fb` | 10 项原有原生用例和 5 项 Rust 测试通过。新增加密备份往返用例通过原生对话框及 Electron 到 Tauri 的恢复，反向步骤尚未通过。[Windows runner](https://github.com/littleboylinlin/New_World/actions/runs/48257394129/job/148142397013) |
 | 实际安装的 WKWebView，`43316fb` | Intel 通过 9 项原生用例，Apple Silicon 通过 8 项。新加的原目录换壳用例在安装准备阶段失败，Apple Silicon 的系统拼写用例本轮另有一次超时。[Intel](https://github.com/littleboylinlin/New_World/actions/runs/48257394129/job/148142397374) · [Apple Silicon](https://github.com/littleboylinlin/New_World/actions/runs/48257394129/job/148142397547) |
 | 实际安装的 WKWebView，`7807276` | 两种架构各通过 9 项原生用例及独立的浏览器编辑回归。新增网页块前进后退、拒绝设备权限和本地 v1 等待原生监听检测。[Intel](https://github.com/littleboylinlin/New_World/actions/runs/48255876141/job/148137328436) · [Apple Silicon](https://github.com/littleboylinlin/New_World/actions/runs/48255876141/job/148137328263) |
@@ -169,6 +171,8 @@ macOS 原位置切换用例还需要 `NEW_WORLD_ELECTRON_TRANSITION_DMG` 和 `NE
 | GitHub Checks，`d938ae8` | Node、Chromium、WebKit、Electron 网页块，以及 Windows 和两种 macOS 的 Electron 安装回归均通过。[完整回归](https://github.com/littleboylinlin/New_World/actions/runs/48218294909) |
 
 既有 WebKit 手机卡片连线测试在 `main` 并发环境也触发过 250 ms 帧间隔阈值。Apple Silicon 在 `d580a37` 有一次正文滚动用例失败，`d938ae8` 已通过。保留原断言和重试配置。若 Mac 浏览器编辑回归再次失败，CI 会使用相同 runner 对照 v0.32.0，并保留本次失败状态。[手机卡片连线基线](https://github.com/littleboylinlin/New_World/actions/runs/47857124595/attempts/1) · [正文滚动失败记录](https://github.com/littleboylinlin/New_World/actions/runs/48217212985/job/148008000495)
+
+`111045e` 的浏览器 WebKit 伏笔用例在添加埋设位置后超时。用同一台 Linux 机器和 Playwright WebKit 各重复三次，本分支与 v0.32.0 各复现一次相同超时。本轮 CI 的章节校对曾出现一处字符移位，重试通过。两版各三次本地校对均通过。[本轮浏览器回归](https://github.com/littleboylinlin/New_World/actions/runs/48259610352/job/148149855368)
 
 macOS 两种架构的 Release 数据已在同机采集，含安装包、安装占用、首页、书架、原稿和空闲内存。[Release 实测](desktop-parity.md#macos-release-同机实测)
 
