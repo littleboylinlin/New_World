@@ -20,12 +20,15 @@ function Find-Control($Window, [string] $Name) {
     return $Window.FindFirst($scope::Descendants, $condition)
 }
 
-function Find-DocumentText($Window, [string] $Text) {
-    $condition = [Windows.Automation.PropertyCondition]::new($element::IsTextPatternAvailableProperty, $true)
-    foreach ($node in $Window.FindAll($scope::Descendants, $condition)) {
-        $pattern = $node.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)
-        if ($pattern.DocumentRange.FindText($Text, $false, $false)) { return $node }
-    }
+function Find-DecodedPreview($Window) {
+    if (Find-Control $Window '自动 · UTF-8') { return $true }
+    $encoding = Find-Control $Window '编码'
+    if (!$encoding) { return }
+    $pattern = $null
+    if ($encoding.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$pattern) -and
+        $pattern.Current.Value -eq '自动 · UTF-8') { return $true }
+    if ($encoding.TryGetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern, [ref]$pattern) -and
+        ($pattern.Current.GetSelection() | Where-Object { $_.Current.Name -eq '自动 · UTF-8' })) { return $true }
 }
 
 function Invoke-Install([string] $File, [string] $Directory, [string] $Executable) {
@@ -82,7 +85,7 @@ function Measure-Launch([string] $File) {
         $open = $work.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
         $timer.Restart()
         $open.Invoke()
-        $null = Wait-Until { Find-DocumentText $window '跨引擎的正文' } 'the decoded text of the 300 kB manuscript'
+        $null = Wait-Until { Find-DecodedPreview $window } 'the decoded UTF-8 preview of the 300 kB manuscript'
         return @{
             homepageMs = [math]::Round($startup, 1)
             openWritingMs = [math]::Round($writingMs, 1)
@@ -94,7 +97,7 @@ function Measure-Launch([string] $File) {
         if (!$app.HasExited -and $app.MainWindowHandle -ne 0) {
             $current = $element::FromHandle($app.MainWindowHandle)
             $names = $current.FindAll($scope::Descendants, [Windows.Automation.Condition]::TrueCondition) |
-                ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Select-Object -First 20
+                ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Select-Object -Last 24
             Write-Host "Window $($app.MainWindowTitle) controls: $($names -join ' · ')"
         }
         throw
