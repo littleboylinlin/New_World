@@ -136,8 +136,20 @@ jobs:
       - name: Verify macOS login item migration rules
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol login::tests
       - name: Run existing editor Playwright cases in WebKit
+        id: editor-webkit
         run: |
           npx playwright install webkit
+          npx playwright test --project=webkit \
+            tests/editor-shell.spec.mjs tests/book-chat.spec.mjs tests/split-panes.spec.mjs tests/writing-history.spec.mjs
+      - name: Compare the browser failure with v0.32.0 on the same Mac
+        if: ${{ failure() && steps.editor-webkit.outcome == 'failure' }}
+        run: |
+          baseline="$RUNNER_TEMP/new-world-webkit-baseline"
+          git fetch --depth=1 origin fc5763d449c038869b94c7d9e7ed9a890b8a3e77
+          git worktree add --detach "$baseline" fc5763d449c038869b94c7d9e7ed9a890b8a3e77
+          cd "$baseline"
+          npm ci
+          npm run build
           npx playwright test --project=webkit \
             tests/editor-shell.spec.mjs tests/book-chat.spec.mjs tests/split-panes.spec.mjs tests/writing-history.spec.mjs
       - uses: actions/upload-artifact@v6
