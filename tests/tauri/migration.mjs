@@ -23,6 +23,10 @@ export async function seedElectron(root, providerUrl) {
   await exec(electronBinary, [fixture], { env, timeout: 30_000 })
 }
 
+export function startElectron(root) {
+  return _electron.launch({ executablePath: electronBinary, args: ['.'], env: environment(root) })
+}
+
 export async function exportElectron(root) {
   const path = archivePath(root)
   const prior = await readFile(path).catch((problem) => {
@@ -48,7 +52,7 @@ export async function exportElectron(root) {
 }
 
 export async function editBeforeElectronQuits(root) {
-  const app = await _electron.launch({ executablePath: electronBinary, args: ['.'], env: environment(root) })
+  const app = await startElectron(root)
   try {
     const page = await app.firstWindow()
     await expect(page.locator('#main')).toContainText('最近项目')

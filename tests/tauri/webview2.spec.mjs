@@ -12,6 +12,7 @@ import { openWebPane, partitionFiles, startSite } from '../desktop/web-helpers.m
 import { editWorkInformation, editorAction, openVersion } from '../editor-helpers.mjs'
 import { fakeAiService } from '../helpers/fake-ai.mjs'
 import { startWork } from '../navigation-helpers.mjs'
+import { backupRoundTrip } from './backup-flow.mjs'
 import { seedLocalApi, verifyLocalApi } from './local-api.mjs'
 import { freePort, settings, tauriBinary } from './native.mjs'
 import { printProbe } from './print-probe.js'
@@ -23,6 +24,8 @@ test.skip(process.platform !== 'win32', 'This suite connects to a real WebView2 
 const execute = promisify(execFile)
 const chooseMenuItem = (pid, label) => execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
   fileURLToPath(new URL('./windows-menu.ps1', import.meta.url)), '-AppProcessId', String(pid), '-Item', label], { timeout: 15_000 })
+const chooseFile = (pid, title, path) => execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
+  fileURLToPath(new URL('./windows-file-picker.ps1', import.meta.url)), '-AppProcessId', String(pid), '-Title', title, '-File', path], { timeout: 20_000 })
 
 async function start(profile, args = []) {
   const port = await freePort()
@@ -108,6 +111,16 @@ test('书稿对话走原生网络且重开保留，共用原有桌面 Playwright
     }, (app) => app.close(), 'Tauri 对话保留验证')
   } finally {
     await rm(profile, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+test('Electron 和已安装的 WebView2 能互相恢复加密备份并保留原稿', async () => {
+  test.setTimeout(180_000)
+  const root = await mkdtemp(join(tmpdir(), 'new-world-backup-round-trip-'))
+  try {
+    await backupRoundTrip(root, start, chooseFile)
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 5 })
   }
 })
 
