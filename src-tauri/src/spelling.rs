@@ -15,8 +15,8 @@ use std::{
     },
     time::Duration,
 };
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::{AppHandle, Emitter, Manager, Url, WebviewWindow};
+use tauri::menu::Menu;
+use tauri::{Emitter, Manager, Url, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_http::reqwest::{redirect::Policy, Client};
 use tokio::sync::oneshot;
@@ -522,67 +522,11 @@ async fn menu(window: &WebviewWindow, request: &Value) -> Result<Value> {
         Ok(options)
     })
     .await?;
-    let language = window.state::<Languages>();
     let menu = Menu::new(window).map_err(error)?;
-    for item in &changes {
-        menu.append(
-            &MenuItem::with_id(
-                window,
-                format!("spelling:{ticket}:replace:{item}"),
-                item,
-                true,
-                None::<&str>,
-            )
-            .map_err(error)?,
-        )
-        .map_err(error)?;
-    }
-    if changes.is_empty() {
-        menu.append(
-            &MenuItem::new(
-                window,
-                language.message("spelling.noSuggestions"),
-                false,
-                None::<&str>,
-            )
-            .map_err(error)?,
-        )
-        .map_err(error)?;
-    }
-    menu.append(
-        &MenuItem::with_id(
-            window,
-            format!("spelling:{ticket}:learn"),
-            language.message("spelling.addToDictionary"),
-            true,
-            None::<&str>,
-        )
-        .map_err(error)?,
-    )
-    .map_err(error)?;
-    menu.append(&PredefinedMenuItem::separator(window).map_err(error)?)
-        .map_err(error)?;
+    crate::capture::append_spelling_actions(window, &menu, ticket, &changes).map_err(error)?;
     crate::capture::append_text_actions(window, &menu, true).map_err(error)?;
     window.popup_menu_at(&menu, position).map_err(error)?;
     Ok(Value::Null)
-}
-
-pub fn menu_event(app: &AppHandle, event: &tauri::menu::MenuEvent) {
-    if let Some((ticket, action)) = event
-        .id()
-        .as_ref()
-        .strip_prefix("spelling:")
-        .and_then(|id| id.split_once(':'))
-    {
-        let choice = if action == "learn" {
-            json!({ "ticket": ticket })
-        } else if let Some(word) = action.strip_prefix("replace:") {
-            json!({ "ticket": ticket, "suggestion": word })
-        } else {
-            return;
-        };
-        let _ = app.emit_to("main", "new-world:spelling-choice", choice);
-    }
 }
 
 pub async fn call(window: &WebviewWindow, method: &str, value: &Value) -> Result<Value> {

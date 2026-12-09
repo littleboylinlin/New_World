@@ -107,6 +107,10 @@ async fn desktop_call(
         return native_smoke::dock(&window, arg == true).await;
     }
     #[cfg(all(target_os = "macos", debug_assertions, feature = "native-smoke"))]
+    if main && method == "nativeSmokeSpelling" {
+        return native_smoke::spelling(&window).await;
+    }
+    #[cfg(all(target_os = "macos", debug_assertions, feature = "native-smoke"))]
     if main && method == "nativeSmokeDownloadedText" {
         let path = native_smoke::download_path(window.app_handle())
             .ok_or("Native smoke fixture is disabled")?;
@@ -156,7 +160,13 @@ async fn desktop_call(
             provider::storage(&window, &method, arg)
         }
         "openReferenceLink" if main => shell::open_reference(&window, arg),
-        "popupSelectionMenu" if main => capture::popup_selection_menu(&window, arg),
+        "popupSelectionMenu" if main => capture::popup_selection_menu(&window, arg).await,
+        #[cfg(target_os = "macos")]
+        "learnSpellingWord" if main => {
+            platform::macos::spelling::learn(&window, arg.as_str().ok_or("Invalid spelling word")?)
+                .await?;
+            Ok(Value::Null)
+        }
         #[cfg(any(windows, target_os = "linux"))]
         "getSpellingDictionaries"
         | "importSpellingDictionaries"
@@ -395,11 +405,7 @@ fn main() {
             );
             Ok(())
         })
-        .on_menu_event(|app, event| {
-            #[cfg(any(windows, target_os = "linux"))]
-            spelling::menu_event(app, &event);
-            capture::menu_event(app, event);
-        })
+        .on_menu_event(capture::menu_event)
         .on_permission_request(|webview, kind| {
             use tauri::webview::{PermissionKind, PermissionResponse};
             if webview.label() == "main" && matches!(kind, PermissionKind::Notifications) {

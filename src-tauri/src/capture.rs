@@ -371,11 +371,26 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 }
 
 pub fn menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
-    if let Some(ticket) = event.id().as_ref().strip_prefix("selection-idea:") {
+    let id = event.id().as_ref();
+    if let Some(ticket) = id.strip_prefix("selection-idea:") {
         let _ = app.emit_to("main", "new-world:selection-idea", ticket);
         return;
     }
-    menu_action(app, event.id().as_ref());
+    if let Some((ticket, action)) = id
+        .strip_prefix("spelling:")
+        .and_then(|id| id.split_once(':'))
+    {
+        let choice = if action == "learn" {
+            json!({ "ticket": ticket })
+        } else if let Some(word) = action.strip_prefix("replace:") {
+            json!({ "ticket": ticket, "suggestion": word })
+        } else {
+            return;
+        };
+        let _ = app.emit_to("main", "new-world:spelling-choice", choice);
+        return;
+    }
+    menu_action(app, id);
 }
 
 pub fn append_text_actions(
@@ -403,7 +418,46 @@ pub fn append_text_actions(
     Ok(())
 }
 
-pub fn popup_selection_menu(window: &WebviewWindow, request: &Value) -> Result<Value, String> {
+pub fn append_spelling_actions(
+    window: &WebviewWindow,
+    menu: &Menu<tauri::Wry>,
+    ticket: uuid::Uuid,
+    suggestions: &[String],
+) -> tauri::Result<()> {
+    let language = window.state::<Languages>();
+    for word in suggestions {
+        menu.append(&MenuItem::with_id(
+            window,
+            format!("spelling:{ticket}:replace:{word}"),
+            word,
+            true,
+            None::<&str>,
+        )?)?;
+    }
+    if suggestions.is_empty() {
+        menu.append(&MenuItem::new(
+            window,
+            language.message("spelling.noSuggestions"),
+            false,
+            None::<&str>,
+        )?)?;
+    }
+    menu.append_items(&[
+        &MenuItem::with_id(
+            window,
+            format!("spelling:{ticket}:learn"),
+            language.message("spelling.addToDictionary"),
+            true,
+            None::<&str>,
+        )?,
+        &PredefinedMenuItem::separator(window)?,
+    ])
+}
+
+pub async fn popup_selection_menu(
+    window: &WebviewWindow,
+    request: &Value,
+) -> Result<Value, String> {
     let ticket = request["ticket"]
         .as_str()
         .and_then(|id| uuid::Uuid::parse_str(id).ok())
@@ -412,13 +466,18 @@ pub fn popup_selection_menu(window: &WebviewWindow, request: &Value) -> Result<V
         request["x"].as_f64().ok_or("Invalid menu position")?,
         request["y"].as_f64().ok_or("Invalid menu position")?,
     );
+    let editable = request["editable"].as_bool().unwrap_or(false);
+    #[cfg(target_os = "macos")]
+    let suggestions = match request["spellWord"].as_str().filter(|_| editable) {
+        Some(word) => crate::platform::macos::spelling::suggestions(window, word).await?,
+        None => None,
+    };
     let menu = Menu::new(window).map_err(error)?;
-    append_text_actions(
-        window,
-        &menu,
-        request["editable"].as_bool().unwrap_or(false),
-    )
-    .map_err(error)?;
+    #[cfg(target_os = "macos")]
+    if let Some(suggestions) = suggestions {
+        append_spelling_actions(window, &menu, ticket, &suggestions).map_err(error)?;
+    }
+    append_text_actions(window, &menu, editable).map_err(error)?;
     let language = window.state::<Languages>();
     menu.append_items(&[
         &PredefinedMenuItem::separator(window).map_err(error)?,

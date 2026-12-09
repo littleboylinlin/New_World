@@ -44,7 +44,7 @@ export function on<T>(event: string, listener: (payload: T) => void) {
 export function installDesktopAdapter() {
   const host = window.__NEW_WORLD_TAURI__
   if (window.newWorldDesktop || !host || !isTauri()) return
-  let selected: { ticket: string; text: string } | undefined
+  let selected: { ticket: string; text: string; spelling?: Range } | undefined
 
   async function update(method: string, tag: string) {
     try {
@@ -102,6 +102,27 @@ export function installDesktopAdapter() {
         selected = undefined
         listener({ type: 'idea', text })
       })
+      if (host.label === 'main' && host.platform === 'darwin') {
+        on<{ ticket: string; suggestion?: string }>('spelling-choice', ({ ticket, suggestion }) => {
+          if (ticket !== selected?.ticket || !selected.spelling) return
+          const { spelling, text } = selected
+          selected = undefined
+          if (!spelling.commonAncestorContainer.isConnected || spelling.toString() !== text) return
+          if (suggestion === undefined) {
+            send('learnSpellingWord', text)
+            return
+          }
+          const ancestor = spelling.commonAncestorContainer
+          const target = ancestor instanceof Element ? ancestor : ancestor.parentElement
+          const editor = target?.closest<HTMLElement>('[contenteditable="true"]')
+          const selection = window.getSelection()
+          if (!editor?.isContentEditable || !selection) return
+          editor.focus({ preventScroll: true })
+          selection.removeAllRanges()
+          selection.addRange(spelling)
+          document.execCommand('insertText', false, suggestion)
+        })
+      }
     },
     openReferenceLink: (url) => call('openReferenceLink', url),
     ...(host.label === 'main' && host.platform !== 'darwin' ? {
@@ -202,16 +223,21 @@ export function installDesktopAdapter() {
     if (!event.isTrusted || event.defaultPrevented || !(event.target instanceof Element)) return
     const field = event.target.closest<HTMLInputElement | HTMLTextAreaElement>('input, textarea')
     if (field instanceof HTMLInputElement && field.type === 'password') return
-    const text = (field && field.selectionStart !== null && field.selectionEnd !== null
+    const selection = window.getSelection()
+    const selectedText = field && field.selectionStart !== null && field.selectionEnd !== null
       ? field.value.slice(field.selectionStart, field.selectionEnd)
-      : window.getSelection()?.toString())?.trim()
+      : selection?.toString()
+    const text = selectedText?.trim()
     if (!text) return
     const editable = field ? !field.readOnly && !field.disabled
       : Boolean(event.target.closest<HTMLElement>('[contenteditable]')?.isContentEditable)
     const ticket = crypto.randomUUID()
-    selected = { ticket, text }
+    const spelling = host.platform === 'darwin' && !field && editable && text === selectedText && text.length <= 128
+      && !/\s/u.test(text) && event.target.closest<HTMLElement>('[spellcheck]')?.spellcheck && selection?.rangeCount
+      ? selection.getRangeAt(0).cloneRange() : undefined
+    selected = { ticket, text, spelling }
     event.preventDefault()
-    void call('popupSelectionMenu', { ticket, editable, x: event.clientX, y: event.clientY }).catch(console.error)
+    void call('popupSelectionMenu', { ticket, editable, x: event.clientX, y: event.clientY, ...(spelling ? { spellWord: text } : {}) }).catch(console.error)
   })
 
   document.addEventListener('mousedown', (event) => {
