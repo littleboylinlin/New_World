@@ -92,30 +92,33 @@ test('Mac 过渡版原位置安装 Tauri 并接回旧书库', async () => {
   let app
   let restarted
   try {
-    await mkdir(mount)
-    await security('/usr/bin/hdiutil', ['attach', '-nobrowse', '-readonly', '-mountpoint', mount, bridgeDmg])
-    try {
-      await security('/usr/bin/ditto', [join(mount, 'New World.app'), target])
-    } finally {
-      await security('/usr/bin/hdiutil', ['detach', mount])
-    }
+    await test.step('从过渡版 DMG 安装到自选目录', async () => {
+      await mkdir(mount)
+      await security('/usr/bin/hdiutil', ['attach', '-nobrowse', '-readonly', '-mountpoint', mount, bridgeDmg], { timeout: 30_000 })
+      try {
+        await security('/usr/bin/ditto', [join(mount, 'New World.app'), target], { timeout: 30_000 })
+      } finally {
+        await security('/usr/bin/hdiutil', ['detach', mount], { timeout: 15_000 })
+      }
+    })
     const manifest = JSON.parse(await readFile('public/locales/manifest.json', 'utf8'))
     const packs = join(root, 'NewWorld-languages', 'packs', manifest.version)
     await settings(root)
     await mkdir(packs, { recursive: true })
     await copyFile('public/locales/New-World-lang-zh-CN.json', join(packs, 'zh-CN.json'))
-    await seedElectron(root)
+    await test.step('准备原书库', () => seedElectron(root))
     const old = join(target, 'Contents', 'MacOS', 'New World')
-    app = await _electron.launch({
+    app = await test.step('打开已安装的 Electron 过渡版', () => _electron.launch({
       executablePath: old,
       args: ['--proxy-server=http://127.0.0.1:1', '--disable-gpu'],
+      timeout: 30_000,
       env: {
         ...process.env, NEW_WORLD_DISABLE_INTRO: '1',
         NEW_WORLD_TAURI_TEST_APP_DATA: root, NEW_WORLD_TAURI_NATIVE_SMOKE: 'keep-open',
       },
-    })
+    }))
     app.on('console', (message) => console.log('Mac application:', message.text()))
-    const page = await app.firstWindow()
+    const page = await app.firstWindow({ timeout: 20_000 })
     const tag = 'v0.33.0'
     const name = `New-World-Tauri-${tag.slice(1)}-macos-${process.arch}.dmg`
     const base = `https://github.com/littleboylinlin/New_World/releases/download/${tag}/`
@@ -146,7 +149,7 @@ test('Mac 过渡版原位置安装 Tauri 并接回旧书库', async () => {
         }
       }
     }, { updateDmg, mirror, release, size: bytes.length })
-    await page.reload()
+    await page.reload({ timeout: 30_000 })
     await expect(page.locator('#app-version')).toHaveText('v0.32.1')
     await expect(page.locator('#update-banner')).toContainText(tag)
     await page.locator('#update-banner').getByRole('button', { name: '查看更新' }).click()
