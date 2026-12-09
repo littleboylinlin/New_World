@@ -86,6 +86,8 @@ async function serveApp(request) {
 
 let exportMigration
 let migrationStarted = false
+let migrationFinalizing = false
+let migrationFinalized = false
 let tauriTransition
 let tauriDownload
 let desktopUpdater
@@ -247,7 +249,10 @@ ipcMain.handle('new-world:open-tauri-transition', async (event, tag) => {
     await session.defaultSession.flushStorageData()
     await exportMigration()
     if (!await matchesInstaller(download.path, installer.size, installer.sha256)) return false
-    return !(await shell.openPath(download.path))
+    if (await shell.openPath(download.path)) return false
+    migrationFinalized = true
+    setImmediate(quitApp)
+    return true
   } catch (error) {
     console.warn('New World migration handoff:', error.code || error.message)
     return false
@@ -1083,7 +1088,7 @@ if (!app.requestSingleInstanceLock()) {
   // macOS delivers open-file before ready as well as to an already-running app.
   app.on('open-file', (event, path) => { event.preventDefault(); queueProjects(projectFiles.projectPaths([path])) })
   queueProjects(projectFiles.projectPaths(process.argv))
-  app.on('activate', () => { if (desktopStarted) showWindow() })
+  app.on('activate', () => { if (desktopStarted && !forceQuit) showWindow() })
   let webCleared = false
   app.on('before-quit', (event) => {
     forceQuit = true
@@ -1095,9 +1100,18 @@ if (!app.requestSingleInstanceLock()) {
     }
   })
   app.on('window-all-closed', () => app.quit())
-  app.on('will-quit', () => {
+  app.on('will-quit', (event) => {
     globalShortcut.unregisterAll()
     void aiBridge?.stop()
+    if (!migrationStarted || migrationFinalized) return
+    event.preventDefault()
+    if (migrationFinalizing) return
+    migrationFinalizing = true
+    void Promise.resolve().then(async () => {
+      await session.defaultSession.flushStorageData()
+      await exportMigration()
+    }).catch((error) => console.warn('New World final migration export:', error.code || error.message))
+      .finally(() => { migrationFinalized = true; app.quit() })
   })
   app.whenReady().then(async () => {
     nativeTheme.on('updated', () => {

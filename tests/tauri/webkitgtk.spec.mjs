@@ -9,7 +9,7 @@ import { expect, test } from '@playwright/test'
 import { desktopProviderFlow } from '../desktop/provider-flow.mjs'
 import { seedLocalApi, verifyLocalApi } from './local-api.mjs'
 import { freePort, settings, tauriBinary } from './native.mjs'
-import { archivePath, expectedLibrary, exportElectron, importedLibrary, markerPath, seedElectron } from './migration.mjs'
+import { archivePath, editBeforeElectronQuits, expectedLibrary, exportElectron, importedLibrary, markerPath, seedElectron } from './migration.mjs'
 
 const execFile = promisify(execCallback)
 
@@ -228,6 +228,16 @@ test('本地 v1 保留旧令牌、人工确认、审计及停用行为', async (
   await driverAt(root, async (evaluate, click) => {
     await isLibraryOpen(evaluate)
     await verifyLocalApi(evaluate, click, root, port)
+  })
+}))
+
+test('首次打开过渡版后继续编辑，正常退出时导出最后保存的书库', async () => profile(async (root) => {
+  await seedElectron(root)
+  await editBeforeElectronQuits(root)
+  await driverAt(root, async (evaluate) => {
+    await isLibraryOpen(evaluate)
+    expect(await evaluate(importedLibrary)).toEqual({ ...expectedLibrary, title: '退出前最后保存的手稿' })
+    expect(await evaluate(() => localStorage.getItem('new-world:preference-migration-test'))).toBe('changed before closing')
   })
 }))
 

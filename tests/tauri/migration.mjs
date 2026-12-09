@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { expect } from '@playwright/test'
+import { _electron, expect } from '@playwright/test'
 import electronBinary from 'electron'
 
 const exec = promisify(execFile)
@@ -45,6 +45,36 @@ export async function exportElectron(root) {
   expect(checksum).toBe(createHash('sha256').update(lines.join('\n') + '\n').digest('hex'))
   expect(JSON.parse(lines[0])).toMatchObject({ kind: 'header', format: 'NewWorld', schema: 1, sourceVersion: '0.32.1' })
   return checksum
+}
+
+export async function editBeforeElectronQuits(root) {
+  const app = await _electron.launch({ executablePath: electronBinary, args: ['.'], env: environment(root) })
+  try {
+    const page = await app.firstWindow()
+    await expect(page.locator('#main')).toContainText('最近项目')
+    const path = archivePath(root)
+    await expect.poll(() => readFile(path, 'utf8').catch(() => '')).toContain('旧库手稿')
+    await page.evaluate(() => new Promise((resolve, reject) => {
+      localStorage.setItem('new-world:preference-migration-test', 'changed before closing')
+      const opening = indexedDB.open('new-world-library')
+      opening.onerror = () => reject(opening.error)
+      opening.onsuccess = () => {
+        const db = opening.result
+        const transaction = db.transaction('books', 'readwrite')
+        const store = transaction.objectStore('books')
+        const lookup = store.get(['reference', 'a0000000-0000-4000-a000-000000000001'])
+        lookup.onsuccess = () => store.put({ ...lookup.result, title: '退出前最后保存的手稿' })
+        transaction.onabort = () => { db.close(); reject(transaction.error) }
+        transaction.oncomplete = () => { db.close(); resolve() }
+      }
+    }))
+    const exited = app.waitForEvent('close', { timeout: 20_000 })
+    void page.evaluate(() => window.newWorldDesktop.closeWindow()).catch(() => {})
+    await exited
+    expect(await readFile(path, 'utf8')).toContain('退出前最后保存的手稿')
+  } finally {
+    await app.close().catch(() => {})
+  }
 }
 
 export const expectedLibrary = {
