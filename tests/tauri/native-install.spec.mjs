@@ -38,6 +38,10 @@ async function run(root, { pdf = false, api = false, dock = false, spelling = fa
     expect(result.engine).toContain('AppleWebKit')
     expect(result.engine).not.toContain('Chrome')
     return result
+  } catch (error) {
+    const result = await readFile(output, 'utf8').catch(() => null)
+    if (result) console.log('WKWebView probe:', result)
+    throw error
   } finally {
     if (app.exitCode === null && app.signalCode === null) app.kill()
     await exited
@@ -147,7 +151,10 @@ test('Mac 过渡版原位置安装 Tauri 并接回旧书库', async () => {
     await page.locator('#update-banner').getByRole('button', { name: '查看更新' }).click()
     const closed = app.waitForEvent('close', { timeout: 90_000 })
     await page.getByRole('button', { name: '下载并安装新版', exact: true }).click()
-    await closed
+    const error = page.locator('#update-banner-message[role=alert]')
+    await Promise.race([closed, error.waitFor({ state: 'visible', timeout: 90_000 }).then(async () => {
+      throw new Error(await error.textContent())
+    }).catch((problem) => { if (!page.isClosed()) throw problem })])
     let update
     await expect.poll(async () => {
       update = await result(resultPath)

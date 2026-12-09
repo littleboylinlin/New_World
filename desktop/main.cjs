@@ -259,7 +259,7 @@ ipcMain.handle('new-world:open-tauri-transition', async (event, tag) => {
     return true
   } catch (error) {
     if (plan) await macInstaller.discard(plan).catch(() => {})
-    console.warn('New World migration handoff:', error.code || error.message)
+    console.warn('New World migration handoff:', error.message)
     return false
   } finally {
     download.running = false

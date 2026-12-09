@@ -165,6 +165,8 @@ jobs:
           npx playwright test --project=webkit \
             tests/editor-shell.spec.mjs tests/book-chat.spec.mjs tests/split-panes.spec.mjs tests/writing-history.spec.mjs
       - name: Compare the browser failure with v0.32.0 on the same Mac
+        env:
+          APPLE_SIGNING_IDENTITY: '-'
         if: ${{ failure() && steps.editor-webkit.outcome == 'failure' }}
         run: |
           baseline="$RUNNER_TEMP/new-world-webkit-baseline"
@@ -183,3 +185,6 @@ jobs:
             src-tauri/target/debug/bundle/dmg/*.dmg
             test-results/**/error-context.md
           retention-days: 7
+          hdiutil detach "$mountpoint"
+          trap - EXIT
+          codesign --verify --deep --strict "$RUNNER_TEMP/New World.app"
