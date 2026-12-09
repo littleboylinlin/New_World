@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, readdir, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { arch, cpus, release, totalmem } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -8,20 +8,24 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { exportElectron, seedElectron } from './migration.mjs'
 import { settings } from './native.mjs'
+import { verifyPdf } from './pdf.mjs'
 
 const command = promisify(execFile)
 const samplePrefix = 'New World benchmark '
 const probe = await readFile(new URL('./macos-benchmark-page.js', import.meta.url), 'utf8')
+const print = (await readFile(new URL('./print-probe.js', import.meta.url), 'utf8')).replace(/^export /, '')
 
 async function instrumentBaseline(baseline) {
   const path = join(baseline, 'desktop', 'main.cjs')
   let source = await readFile(path, 'utf8')
   const profile = "const appData = app.getPath('appData')"
   const window = '  const contents = mainWindow.webContents\n  harden(contents, mainWindow, true)'
-  if (!source.includes(profile) || !source.includes(window)) throw new Error('The v0.32.0 benchmark hooks could not be attached')
-  const script = `(${probe})(value => console.log(${JSON.stringify(samplePrefix)} + JSON.stringify(value)))`
+  const pdf = '  const { canceled, filePath } = await dialog.showSaveDialog(window, {\n    title: t(\'main.savePdf\')'
+  if (![profile, window, pdf].every((hook) => source.includes(hook))) throw new Error('The v0.32.0 benchmark hooks could not be attached')
+  const script = `(${probe})(value => console.log(${JSON.stringify(samplePrefix)} + JSON.stringify(value)), (${print}))`
   source = source.replace(profile, `const appData = process.env.NEW_WORLD_MACOS_BENCHMARK || app.getPath('appData')
 if (process.env.NEW_WORLD_MACOS_BENCHMARK) app.setPath('appData', appData)`)
+  source = source.replace(pdf, pdf.replace('= await', "= process.env.NEW_WORLD_MACOS_BENCHMARK\n    ? { filePath: join(appData, 'export-smoke.pdf') }\n    : await"))
   source = source.replace(window, `${window}
   if (process.env.NEW_WORLD_MACOS_BENCHMARK) {
     contents.on('console-message', (event) => {
@@ -89,6 +93,7 @@ async function memory(root, before, engine) {
 }
 
 async function sample(executable, root, engine) {
+  await unlink(join(root, 'export-smoke.pdf')).catch((error) => { if (error.code !== 'ENOENT') throw error })
   const before = new Set((await processes()).map(({ id }) => id))
   const start = performance.now()
   const app = spawn(executable, [], {
@@ -118,8 +123,9 @@ async function sample(executable, root, engine) {
     }
     const [code] = await exited
     if (code !== 0 || !measured || !homepage) throw new Error(`${engine} exited before completing the benchmark (code ${code})`)
-    const { shelfMs, manuscriptMs, overviewMs, decodedMs, frameMs } = measured
-    return { ...homepage, shelfMs, manuscriptMs, overviewMs, decodedMs, frameMs, idle: await idle }
+    await verifyPdf(root)
+    const { shelfMs, manuscriptMs, overviewMs, decodedMs, frameMs, pdfMs } = measured
+    return { ...homepage, shelfMs, manuscriptMs, overviewMs, decodedMs, frameMs, pdfMs, idle: await idle }
   } finally {
     clearTimeout(timeout)
     log.close()

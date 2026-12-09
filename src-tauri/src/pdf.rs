@@ -48,6 +48,15 @@ pub async fn save(window: &WebviewWindow, args: &[Value]) -> Result<Value, Strin
 }
 
 fn destination(window: &WebviewWindow, name: &str) -> Result<Option<PathBuf>, String> {
+    #[cfg(all(target_os = "macos", feature = "macos-benchmark"))]
+    if crate::benchmark::enabled() {
+        return Ok(Some(
+            window
+                .state::<crate::Paths>()
+                .app_data
+                .join("export-smoke.pdf"),
+        ));
+    }
     #[cfg(all(debug_assertions, feature = "native-smoke"))]
     if std::env::var_os("NEW_WORLD_TAURI_PDF_SMOKE").is_some()
         && std::env::var_os("NEW_WORLD_TAURI_TEST_APP_DATA").is_some()

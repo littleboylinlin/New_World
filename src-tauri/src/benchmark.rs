@@ -9,8 +9,9 @@ pub fn enabled() -> bool {
 pub fn run(webview: &Webview) {
     if enabled() && webview.label() == "main" {
         let probe = include_str!("../../tests/tauri/macos-benchmark-page.js");
+        let print = include_str!("../../tests/tauri/print-probe.js").trim_start_matches("export ");
         let _ = webview.eval(format!(
-            "({probe})(value => window.__TAURI_INTERNALS__.invoke('desktop_call', {{ method: 'benchmarkSample', args: [value] }}))"
+            "({probe})(value => window.__TAURI_INTERNALS__.invoke('desktop_call', {{ method: 'benchmarkSample', args: [value] }}), ({print}))"
         ));
     }
 }

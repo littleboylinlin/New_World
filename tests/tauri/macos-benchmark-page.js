@@ -1,4 +1,4 @@
-async function measureDesktop(report) {
+async function measureDesktop(report, printPdf) {
   function until(predicate) {
     const limit = performance.now() + 20_000
     return new Promise((resolve, reject) => {
@@ -37,8 +37,10 @@ async function measureDesktop(report) {
         return text?.length === 300_007 && text.startsWith('跨引擎的正文') && text.endsWith('尾')
       })
       const ready = performance.now()
+      await printPdf()
       await report({ stage: 'measured', shelfMs, manuscriptMs: ready - start,
-        overviewMs: linkReady - start, decodedMs: (decoded ?? ready) - linkReady, frameMs: ready - (decoded ?? ready) })
+        overviewMs: linkReady - start, decodedMs: (decoded ?? ready) - linkReady, frameMs: ready - (decoded ?? ready),
+        pdfMs: performance.now() - ready })
     } finally {
       observer.disconnect()
     }
