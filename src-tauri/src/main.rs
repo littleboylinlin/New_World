@@ -110,9 +110,7 @@ async fn desktop_call(
     if main && method == "nativeSmokeDownloadedText" {
         let path = native_smoke::download_path(window.app_handle())
             .ok_or("Native smoke fixture is disabled")?;
-        return fs::read_to_string(path)
-            .map(|text| json!(text))
-            .map_err(error);
+        return fs::read_to_string(path).map(Value::String).map_err(error);
     }
     if main && method == "closeWindow" {
         return shell::call(&window, &method, arg);
