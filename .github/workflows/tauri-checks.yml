@@ -102,6 +102,9 @@ jobs:
           $target = Join-Path $env:RUNNER_TEMP 'New World 过渡安装'
           $old = Join-Path $target 'New World.exe'
           ./tests/desktop/installer.ps1 -Installer $bridge.FullName -Directory $target
+          $extension = 'HKCU:\Software\Classes\.newworld'
+          $projectCommand = 'HKCU:\Software\Classes\New_World Project\shell\open\command'
+          $oldProject = (Get-Item $projectCommand).GetValue('')
           $desktop = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'New World.lnk'
           $startMenu = Join-Path ([Environment]::GetFolderPath('Programs')) 'New World.lnk'
           $original = Join-Path $target 'resources\原有备份.zip'
@@ -118,6 +121,10 @@ jobs:
               throw "Staging redirected '$link' before Tauri opened the library"
             }
           }
+          if ((Get-Item $extension).GetValue('') -ne 'New_World Project' -or
+              (Get-Item $projectCommand).GetValue('') -ne $oldProject) {
+            throw 'Staging changed the original project handler before Tauri opened the library'
+          }
           $env:NEW_WORLD_DISABLE_INTRO = '1'
           $env:NEW_WORLD_TRANSITION_SETUP = $installer.FullName
           $env:NEW_WORLD_TRANSITION_DIRECTORY = $target
@@ -130,7 +137,10 @@ jobs:
             $app = Get-Process -Name 'new-world' -ErrorAction SilentlyContinue |
               Where-Object { $_.MainWindowHandle -ne 0 -and [InstallerWindow]::SamePath($_.Path, $new) }
             $retired = !(Test-Path -LiteralPath $old) -and !(Test-Path -LiteralPath (Join-Path $target 'Uninstall New World.exe'))
-            if ($app -and $retired) { break }
+            $handler = Get-Item $projectCommand -ErrorAction SilentlyContinue
+            $registered = if ($handler) { $handler.GetValue('') }
+            $opened = $registered -match '^"([^"]+)" "%1"$' -and [InstallerWindow]::SamePath($Matches[1], $new)
+            if ($app -and $retired -and $opened) { break }
             Start-Sleep -Milliseconds 250
           } while ((Get-Date) -lt $until)
           if (!$app -or !$retired) { throw 'Tauri did not open the migrated library and finish replacing the previous app' }
@@ -142,6 +152,10 @@ jobs:
           if (!(Test-Path (Join-Path $root 'IndexedDB'))) { throw 'Replacement removed the Electron library' }
           $state = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
           if ($state.status -ne 'ready' -or $state.importedSha256 -ne $checksum) { throw 'Replacement did not import the expected Electron export' }
+          if ((Get-Item $extension).GetValue('') -ne 'New_World Project' -or
+              !$opened) {
+            throw "The previously selected project handler now points at '$registered'"
+          }
           $app.CloseMainWindow() | Out-Null
           if (!$app.WaitForExit(15000)) { throw 'Tauri did not close from the installed location' }
       - uses: actions/upload-artifact@v6

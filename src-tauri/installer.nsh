@@ -5,7 +5,9 @@ LangString nwLaunch 2052 "启动 New World"
 LangString nwDesktopShortcut 1033 "Create desktop shortcut"
 LangString nwDesktopShortcut 2052 "创建桌面快捷方式"
 Var nwCreateStartMenu
+Var nwKeepProjectHandler
 !define NEW_WORLD_ELECTRON_KEY "Software\4863683c-0789-584a-8114-d6f83946fadf"
+!define NEW_WORLD_ELECTRON_PROJECT "New_World Project"
 
 !macro NSIS_HOOK_PREFINISHPAGE
   !define MUI_FINISHPAGE_RUN_TEXT "$(nwLaunch)"
@@ -38,6 +40,9 @@ Var nwCreateStartMenu
     IfFileExists "$INSTDIR\Uninstall New World.exe" 0 nwCheckTauri
     IfSilent 0 nwDone
     StrCpy $NoShortcutMode 1
+    ReadRegStr $0 HKCU "Software\Classes\.newworld" ""
+    StrCmp $0 "${NEW_WORLD_ELECTRON_PROJECT}" 0 nwDone
+    StrCpy $nwKeepProjectHandler 1
     Goto nwDone
   nwCheckTauri:
     ReadRegStr $0 SHCTX "${UNINSTKEY}" "InstallLocation"
@@ -75,6 +80,9 @@ Var nwCreateStartMenu
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
+  ${If} $nwKeepProjectHandler == 1
+    WriteRegStr HKCU "Software\Classes\.newworld" "" "${NEW_WORLD_ELECTRON_PROJECT}"
+  ${EndIf}
   ${If} $nwCreateStartMenu == 1
     StrCpy $NoShortcutMode 0
     Call CreateOrUpdateStartMenuShortcut
@@ -84,6 +92,15 @@ Var nwCreateStartMenu
 !macro NSIS_HOOK_PREUNINSTALL
   ${If} $UpdateMode <> 1
     Push $0
+    ReadRegStr $0 HKCU "Software\Classes\${NEW_WORLD_ELECTRON_PROJECT}\shell\open\command" ""
+    ${If} $0 == '$\"$INSTDIR\new-world.exe$\" $\"%1$\"'
+      DeleteRegKey HKCU "Software\Classes\${NEW_WORLD_ELECTRON_PROJECT}"
+      DeleteRegValue HKCU "Software\Classes\.newworld\OpenWithProgids" "${NEW_WORLD_ELECTRON_PROJECT}"
+      ReadRegStr $0 HKCU "Software\Classes\.newworld" ""
+      ${If} $0 == "${NEW_WORLD_ELECTRON_PROJECT}"
+        DeleteRegValue HKCU "Software\Classes\.newworld" ""
+      ${EndIf}
+    ${EndIf}
     ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "NewWorldBackground"
     ${If} $0 == '$\"$INSTDIR\new-world.exe$\" --background-login'
       DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "NewWorldBackground"
