@@ -1,4 +1,4 @@
-use crate::{error, load_json, write_json};
+use crate::{error, load_json, location, write_json, Paths};
 use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -212,6 +212,54 @@ fn swap(target: &Path, candidate: &Path) -> io::Result<()> {
     }
 }
 
+struct LibraryBackup {
+    active: PathBuf,
+    temporary: tempfile::TempDir,
+}
+
+impl LibraryBackup {
+    fn create(active: PathBuf) -> Result<Self> {
+        if !fs::symlink_metadata(&active).map_err(error)?.is_dir() {
+            return Err("The current library storage is missing".into());
+        }
+        let parent = active.parent().ok_or("Invalid library storage directory")?;
+        let temporary = tempfile::Builder::new()
+            .prefix(".new-world-before-update-")
+            .tempdir_in(parent)
+            .map_err(error)?;
+        let saved = temporary.path().join(location::WEB_DATA);
+        let source = CString::new(active.as_os_str().as_bytes()).map_err(error)?;
+        let target = CString::new(saved.as_os_str().as_bytes()).map_err(error)?;
+        // Clone the directory on APFS. Both owned C strings live through the call.
+        if unsafe { libc::clonefile(source.as_ptr(), target.as_ptr(), 0) } != 0 {
+            if saved.exists() {
+                fs::remove_dir_all(&saved).map_err(error)?;
+            }
+            location::copy_tree(&active, &saved).map_err(error)?;
+        }
+        Ok(Self { active, temporary })
+    }
+
+    fn restore(self) -> Result<()> {
+        let saved = self.temporary.path().join(location::WEB_DATA);
+        let restored = match fs::symlink_metadata(&self.active) {
+            Ok(_) => swap(&self.active, &saved),
+            Err(problem) if problem.kind() == io::ErrorKind::NotFound => {
+                fs::rename(&saved, &self.active)
+            }
+            Err(problem) => Err(problem),
+        };
+        if let Err(problem) = restored {
+            let kept = self.temporary.keep();
+            return Err(format!(
+                "Could not restore the previous library. Backup at {}: {problem}",
+                kept.display()
+            ));
+        }
+        Ok(())
+    }
+}
+
 fn wait_for_exit(pid: u32) -> Result<()> {
     let pid = i32::try_from(pid)
         .ok()
@@ -279,9 +327,19 @@ fn apply(id: Uuid) -> Result<()> {
     )?;
     let mut parent_exited = false;
     let mut exchanged = false;
+    let mut library = None;
     let result = (|| {
         wait_for_exit(plan.parent)?;
         parent_exited = true;
+        {
+            let paths = Paths::new().map_err(error)?;
+            if !paths.ready() {
+                return Err("The library was not ready for the update".into());
+            }
+            library = Some(LibraryBackup::create(
+                paths.native.join(location::WEB_DATA),
+            )?);
+        }
         swap(&app, &stage).map_err(error)?;
         exchanged = true;
         let mut child = launch(&executable, &[CONFIRM, &id.to_string()])?;
@@ -294,12 +352,19 @@ fn apply(id: Uuid) -> Result<()> {
     })();
     if let Err(problem) = result {
         if exchanged {
-            swap(&app, &stage).map_err(|swap_error| {
-                format!(
+            if let Err(swap_error) = swap(&app, &stage) {
+                if let Some(backup) = library.take() {
+                    let kept = backup.temporary.keep();
+                    eprintln!("New World previous library: {}", kept.display());
+                }
+                return Err(format!(
                     "{problem}; previous bundle retained at {}: {swap_error}",
                     stage.display()
-                )
-            })?;
+                ));
+            }
+            if let Some(backup) = library.take() {
+                backup.restore()?;
+            }
         }
         if parent_exited {
             launch(&executable, &[RESTORED])?;
@@ -360,5 +425,24 @@ mod tests {
         swap(&app, &stage).unwrap();
         assert_eq!(fs::read_to_string(app.join("version")).unwrap(), "0.33.0");
         assert_eq!(fs::read_to_string(stage.join("version")).unwrap(), "0.33.1");
+    }
+
+    #[test]
+    fn restores_the_library_as_it_was_before_the_new_version_opened_it() {
+        let root = tempfile::tempdir().unwrap();
+        let library = root.path().join(location::WEB_DATA);
+        fs::create_dir(&library).unwrap();
+        fs::write(library.join("manuscript"), "before the update").unwrap();
+        let backup = LibraryBackup::create(library.clone()).unwrap();
+        fs::write(
+            library.join("manuscript"),
+            "unfinished change by the new app",
+        )
+        .unwrap();
+        backup.restore().unwrap();
+        assert_eq!(
+            fs::read_to_string(library.join("manuscript")).unwrap(),
+            "before the update"
+        );
     }
 }
