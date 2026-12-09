@@ -131,8 +131,12 @@ async function signingConfig(path) {
     if (!thumbprint || !/^[0-9A-Fa-f]{40}$/.test(thumbprint)) throw new Error('A Windows signing certificate must be installed')
     config.bundle.windows = { certificateThumbprint: thumbprint, digestAlgorithm: 'sha256', timestampUrl: 'http://timestamp.digicert.com' }
   }
-  if (process.platform === 'darwin' && !process.env.APPLE_SIGNING_IDENTITY?.startsWith('Developer ID Application:')) {
-    throw new Error('A Developer ID Application certificate is required')
+  if (process.platform === 'darwin') {
+    if (!process.env.APPLE_SIGNING_IDENTITY?.startsWith('Developer ID Application:')) {
+      throw new Error('A Developer ID Application certificate is required')
+    }
+    config.productName = 'New World'
+    config.identifier = 'com.littleboylinlin.newworld'
   }
   await writeFile(path, JSON.stringify(config))
 }

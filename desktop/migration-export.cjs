@@ -9,16 +9,16 @@ const databases = ['new-world-library', 'new-world-ai-providers']
 const channel = 'tauri-migration:write'
 const chunkSize = 256 * 1024
 
-function createMigrationExporter(profile, version, session, appData, safeStorage) {
+function createMigrationExporter(profile, version, session, appData, safeStorage, login) {
   let previous = Promise.resolve()
   return () => {
-    const job = previous.then(() => exportProfile(profile, version, session, appData, safeStorage))
+    const job = previous.then(() => exportProfile(profile, version, session, appData, safeStorage, login))
     previous = job.catch(() => {})
     return job
   }
 }
 
-async function exportProfile(profile, version, session, appData, safeStorage) {
+async function exportProfile(profile, version, session, appData, safeStorage, login) {
   const directory = join(profile, 'NewWorld-migration')
   const target = join(directory, 'library.ndjson')
   const temp = join(directory, '.library.ndjson.tmp')
@@ -65,7 +65,11 @@ async function exportProfile(profile, version, session, appData, safeStorage) {
     const collect = await readFile(join(__dirname, 'migration-collect.js'), 'utf8')
     const manifest = await reader.webContents.executeJavaScript(`(${collect})(${JSON.stringify(databases)})`)
     if (manifest?.records !== next) throw new Error('Incomplete migration export.')
-    await write({ kind: 'manifest', ...manifest })
+    let macosLoginItem
+    if (process.platform === 'darwin') {
+      try { macosLoginItem = login.get() } catch { /* Keep the library export available if Service Management is unavailable. */ }
+    }
+    await write({ kind: 'manifest', ...manifest, macosLoginItem })
     await write({ kind: 'checksum', sha256: digest.digest('hex') }, false)
     await file.sync()
     await file.close()

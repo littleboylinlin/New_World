@@ -9,6 +9,9 @@ mod local_api;
 mod location;
 #[cfg(windows)]
 mod login;
+#[cfg(target_os = "macos")]
+#[path = "login/macos.rs"]
+mod login;
 mod migration;
 #[cfg(all(target_os = "macos", debug_assertions, feature = "native-smoke"))]
 mod native_smoke;
@@ -32,7 +35,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::path::Path;
 use tauri::{Manager, WebviewWindow};
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 use tauri_plugin_autostart::ManagerExt;
 
 fn load_json(path: &Path) -> Value {
@@ -166,7 +169,9 @@ async fn desktop_call(
         }
         #[cfg(windows)]
         "getLoginItem" | "setLoginItem" if main => login::call(&window, &method, arg),
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        "getLoginItem" | "setLoginItem" if main => login::call(&window, &method, arg).await,
+        #[cfg(not(any(windows, target_os = "macos")))]
         "getLoginItem" | "setLoginItem" if main => {
             let login = window.autolaunch();
             if method == "setLoginItem" {
@@ -229,6 +234,10 @@ async fn desktop_call(
                 if let Err(problem) = login::adopt(window.app_handle()) {
                     eprintln!("New World startup setting: {problem}");
                 }
+                #[cfg(target_os = "macos")]
+                if let Err(problem) = login::adopt(&window).await {
+                    eprintln!("New World startup setting: {problem}");
+                }
                 capture::after_ready(window.app_handle());
                 local_api::LocalApi::ready(&window).await;
             }
@@ -286,7 +295,7 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build());
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     let builder = builder.plugin(tauri_plugin_autostart::Builder::new().args(["--background-login"]).build());
     let app = builder
         .plugin(tauri_plugin_dialog::init())
@@ -322,9 +331,12 @@ fn main() {
             if let Err(problem) = capture::setup_tray(app.handle()) {
                 eprintln!("Tray unavailable: {problem}");
             }
+            let at_login = std::env::args().any(|arg| arg == "--background-login");
+            #[cfg(target_os = "macos")]
+            let at_login = at_login || login::opened_at_login();
             let background = capture::tray_exists(app.handle())
                 && app.state::<Paths>().ready()
-                && std::env::args().any(|arg| arg == "--background-login");
+                && at_login;
             #[cfg(target_os = "macos")]
             if background {
                 app.set_dock_visibility(false);

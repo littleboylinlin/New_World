@@ -107,7 +107,7 @@ jobs:
           test -n "$APPLE_CERTIFICATE" && test -n "$APPLE_ID" && test -n "$APPLE_PASSWORD" && test -n "$APPLE_TEAM_ID"
           node scripts/tauri-release.mjs config "$RUNNER_TEMP/signed.json"
           npm run build:tauri -- --ci --config "$RUNNER_TEMP/signed.json" --bundles app,dmg
-          app='src-tauri/target/release/bundle/macos/New World Tauri.app'
+          app='src-tauri/target/release/bundle/macos/New World.app'
           codesign --verify --strict --deep "$app"
           xcrun stapler validate "$app"
           node scripts/tauri-release.mjs collect "$RELEASE_TAG" "$RUNNER_TEMP/assets"

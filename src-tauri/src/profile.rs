@@ -194,6 +194,12 @@ impl Paths {
             ("legacyFinish", []) => {
                 location::remember_initial(&self.app_data, &self.selection)?;
                 let mut ready = json!({ "status": "ready", "importedSha256": verified.checksum });
+                #[cfg(target_os = "macos")]
+                if let Some(state @ ("on" | "off" | "approval")) =
+                    verified.manifest["macosLoginItem"].as_str()
+                {
+                    ready["macosLoginItem"] = json!(state);
+                }
                 let receipt = if verified.manifest["local"]
                     .as_array()
                     .is_some_and(|entries| !entries.is_empty())
