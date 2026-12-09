@@ -96,6 +96,7 @@ export function textSurface(root: HTMLElement): AnnotationSurface {
   const initial = root.querySelector('mark[data-preview-highlight]')
   const highlightFrom = initial ? offsetAt(initial, 0) : -1
   const highlightTo = initial ? offsetAt(initial, initial.childNodes.length) : -1
+  let marked = false
   return {
     element: root, source, kind: 'text', size: source.length, quote,
     selection: () => {
@@ -120,6 +121,8 @@ export function textSurface(root: HTMLElement): AnnotationSurface {
     },
     render: (items) => {
       const segments = annotationSegments(items.filter((item) => item.display === 'mark'))
+      if (!marked && !segments.length) return
+      marked = segments.length > 0
       const boundaries = [...new Set([
         0, source.length, ...segments.flatMap(({ from, to }) => [from, to]),
         ...(initial ? [highlightFrom, highlightTo] : []),
@@ -145,6 +148,6 @@ export function textSurface(root: HTMLElement): AnnotationSurface {
       }
       root.replaceChildren(...nodes)
     },
-    destroy: () => { root.textContent = source },
+    destroy: () => { if (marked || initial) root.textContent = source },
   }
 }
