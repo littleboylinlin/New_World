@@ -50,6 +50,11 @@ jobs:
           $process = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$target" -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "NSIS returned $($process.ExitCode)" }
           $env:NEW_WORLD_TAURI_BINARY = (Resolve-Path (Join-Path $target 'new-world.exe')).Path
+          $startMenu = Join-Path ([Environment]::GetFolderPath('Programs')) 'New World Tauri.lnk'
+          $desktop = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'New World Tauri.lnk'
+          if (!(Test-Path $startMenu) -or (Test-Path $desktop)) { throw 'Silent installation changed the shortcut defaults' }
+          $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($startMenu)
+          if ($shortcut.TargetPath -ne $env:NEW_WORLD_TAURI_BINARY) { throw 'The Start menu shortcut did not open the installed app' }
           Get-Process -Name 'new-world' -ErrorAction SilentlyContinue |
             Where-Object { $_.Path -eq $env:NEW_WORLD_TAURI_BINARY } |
             Stop-Process -ErrorAction Stop
@@ -67,6 +72,7 @@ jobs:
             Stop-Process -ErrorAction Stop
           $uninstaller = Start-Process -FilePath (Join-Path $target 'uninstall.exe') -ArgumentList '/S' -Wait -PassThru
           if ($uninstaller.ExitCode -ne 0 -or (Test-Path $env:NEW_WORLD_TAURI_BINARY)) { throw 'Uninstall failed' }
+          if (Test-Path $startMenu) { throw 'Uninstall kept the Start menu shortcut' }
           if ((Get-Item -Path $startup).GetValueNames() -contains 'NewWorldBackground') { throw 'Uninstall kept the background startup entry' }
           if ((Get-Content $original -Raw).Trim() -ne 'preserve this original') { throw 'The original library was modified' }
           'Playwright connected to the installed WebView2 via CDP and verified migration and PDF export.' >> $env:GITHUB_STEP_SUMMARY

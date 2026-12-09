@@ -4,6 +4,7 @@ LangString nwLaunch 1033 "Launch New World"
 LangString nwLaunch 2052 "启动 New World"
 LangString nwDesktopShortcut 1033 "Create desktop shortcut"
 LangString nwDesktopShortcut 2052 "创建桌面快捷方式"
+Var nwCreateStartMenu
 
 !macro NSIS_HOOK_PREFINISHPAGE
   !define MUI_FINISHPAGE_RUN_TEXT "$(nwLaunch)"
@@ -52,6 +53,20 @@ LangString nwDesktopShortcut 2052 "创建桌面快捷方式"
   nwDone:
   Pop $1
   Pop $0
+  ${If} ${Silent}
+  ${AndIf} $UpdateMode <> 1
+  ${AndIf} $NoShortcutMode <> 1
+  ${AndIf} $WixUninstallKey == ""
+    StrCpy $nwCreateStartMenu 1
+    StrCpy $NoShortcutMode 1
+  ${EndIf}
+!macroend
+
+!macro NSIS_HOOK_POSTINSTALL
+  ${If} $nwCreateStartMenu == 1
+    StrCpy $NoShortcutMode 0
+    Call CreateOrUpdateStartMenuShortcut
+  ${EndIf}
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL

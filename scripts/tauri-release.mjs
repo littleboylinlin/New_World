@@ -131,6 +131,7 @@ async function signingConfig(path) {
     const thumbprint = process.env.TAURI_WINDOWS_CERTIFICATE_THUMBPRINT?.trim()
     if (!thumbprint || !/^[0-9A-Fa-f]{40}$/.test(thumbprint)) throw new Error('A Windows signing certificate must be installed')
     config.bundle.windows = { certificateThumbprint: thumbprint, digestAlgorithm: 'sha256', timestampUrl: 'http://timestamp.digicert.com' }
+    config.plugins.updater.windows = { installMode: 'quiet' }
   }
   if (process.platform === 'darwin') {
     if (!process.env.APPLE_SIGNING_IDENTITY?.startsWith('Developer ID Application:')) {
