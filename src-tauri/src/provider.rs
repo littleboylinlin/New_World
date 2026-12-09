@@ -40,7 +40,9 @@ impl Default for Provider {
 }
 
 fn open_host(app: &AppHandle) -> tauri::Result<()> {
-    shell::build_window(app, LABEL, "index.html", |window| window.visible(false).skip_taskbar(true))?;
+    shell::build_window(app, LABEL, "index.html", |window| {
+        window.visible(false).skip_taskbar(true)
+    })?;
     Ok(())
 }
 
@@ -201,7 +203,10 @@ pub(crate) fn has_legacy_credentials(paths: &Paths) -> bool {
 }
 
 #[cfg(any(windows, target_os = "macos"))]
-pub(crate) fn recover_credentials<'a>(app: &AppHandle, recover: impl Fn(&str) -> Option<&'a str>) -> Result<(), String> {
+pub(crate) fn recover_credentials<'a>(
+    app: &AppHandle,
+    recover: impl Fn(&str) -> Option<&'a str>,
+) -> Result<(), String> {
     let provider = app.state::<Provider>();
     let _guard = provider.state_file.lock().unwrap();
     let paths = app.state::<Paths>();
@@ -210,10 +215,17 @@ pub(crate) fn recover_credentials<'a>(app: &AppHandle, recover: impl Fn(&str) ->
     let mut state = load_config(profile, &path)?;
     let mut sealed = Vec::new();
     for profile in state["profiles"].as_array_mut().into_iter().flatten() {
-        let Some(reference) = profile.get_mut("credentialEntry").and_then(|entry| entry.get_mut("encrypted")) else {
+        let Some(reference) = profile
+            .get_mut("credentialEntry")
+            .and_then(|entry| entry.get_mut("encrypted"))
+        else {
             continue;
         };
-        let Some(secret) = reference.as_str().filter(|value| vault::is_legacy(value)).and_then(&recover) else {
+        let Some(secret) = reference
+            .as_str()
+            .filter(|value| vault::is_legacy(value))
+            .and_then(&recover)
+        else {
             continue;
         };
         if let Ok(new_reference) = vault::save(secret) {

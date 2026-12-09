@@ -29,7 +29,10 @@ impl Paths {
         if tauri::is_dev() {
             app_data = app_data.join("NewWorld-tauri-dev");
         }
-        #[cfg(any(debug_assertions, all(target_os = "macos", feature = "macos-benchmark")))]
+        #[cfg(any(
+            debug_assertions,
+            all(target_os = "macos", feature = "macos-benchmark")
+        ))]
         if let Some(test_dir) = std::env::var_os("NEW_WORLD_TAURI_TEST_APP_DATA") {
             let test_dir = PathBuf::from(test_dir);
             if !test_dir.is_absolute() {

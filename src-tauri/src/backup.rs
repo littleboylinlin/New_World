@@ -62,7 +62,10 @@ pub(crate) fn has_legacy_password(app: &AppHandle) -> bool {
 }
 
 #[cfg(any(windows, target_os = "macos"))]
-pub(crate) fn recover_credentials<'a>(app: &AppHandle, recover: impl Fn(&str) -> Option<&'a str>) -> Result<(), String> {
+pub(crate) fn recover_credentials<'a>(
+    app: &AppHandle,
+    recover: impl Fn(&str) -> Option<&'a str>,
+) -> Result<(), String> {
     let backups = app.state::<Backups>();
     let _guard = backups.0.lock().unwrap();
     let file = password_file(app);
@@ -70,7 +73,11 @@ pub(crate) fn recover_credentials<'a>(app: &AppHandle, recover: impl Fn(&str) ->
         return Ok(());
     }
     let password = active_password(app, &config(app));
-    let Some(secret) = password.as_deref().filter(|value| vault::is_legacy(value)).and_then(recover) else {
+    let Some(secret) = password
+        .as_deref()
+        .filter(|value| vault::is_legacy(value))
+        .and_then(recover)
+    else {
         return Ok(());
     };
     let reference = vault::save(secret)?;

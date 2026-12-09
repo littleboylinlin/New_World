@@ -83,7 +83,12 @@ async fn desktop_call(
     if main
         && matches!(
             method.as_str(),
-            "legacyStatus" | "legacyBegin" | "legacyRecord" | "legacyBytes" | "legacyFinish" | "legacyPreferences"
+            "legacyStatus"
+                | "legacyBegin"
+                | "legacyRecord"
+                | "legacyBytes"
+                | "legacyFinish"
+                | "legacyPreferences"
         )
     {
         let app = window.app_handle().clone();
@@ -114,7 +119,8 @@ async fn desktop_call(
         "legacyRecoverCredentials" if main => {
             let app = window.app_handle().clone();
             tauri::async_runtime::spawn_blocking(move || legacy_credentials::recover(&app))
-                .await.map_err(error)?;
+                .await
+                .map_err(error)?;
             Ok(Value::Null)
         }
         "legacyCredentialNotice" if main => Ok(legacy_credentials::notice(window.app_handle())),
@@ -227,7 +233,9 @@ async fn desktop_call(
         }
         "getAiState" | "setAiEnabled" | "setAiPort" | "createAiClient" | "updateAiClient"
         | "rotateAiToken" | "deleteAiClient" | "listAiAudit" | "clearAiAudit"
-        | "aiDispatchResult" | "aiConfirmDecision" if main => {
+        | "aiDispatchResult" | "aiConfirmDecision"
+            if main =>
+        {
             local_api::LocalApi::call(&window, &method, &args).await
         }
         #[cfg(any(windows, target_os = "macos"))]
@@ -302,7 +310,11 @@ fn main() {
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build());
     #[cfg(not(any(windows, target_os = "macos")))]
-    let builder = builder.plugin(tauri_plugin_autostart::Builder::new().args(["--background-login"]).build());
+    let builder = builder.plugin(
+        tauri_plugin_autostart::Builder::new()
+            .args(["--background-login"])
+            .build(),
+    );
     let app = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -340,9 +352,8 @@ fn main() {
             let at_login = std::env::args().any(|arg| arg == "--background-login");
             #[cfg(target_os = "macos")]
             let at_login = at_login || login::opened_at_login();
-            let background = capture::tray_exists(app.handle())
-                && app.state::<Paths>().ready()
-                && at_login;
+            let background =
+                capture::tray_exists(app.handle()) && app.state::<Paths>().ready() && at_login;
             #[cfg(target_os = "macos")]
             if background {
                 app.set_dock_visibility(false);
@@ -381,7 +392,9 @@ fn main() {
             }
         })
         .on_page_load(|_webview, _payload| {
-            if _webview.label() == "main" && _payload.event() == tauri::webview::PageLoadEvent::Started {
+            if _webview.label() == "main"
+                && _payload.event() == tauri::webview::PageLoadEvent::Started
+            {
                 local_api::LocalApi::reset(_webview.app_handle());
                 #[cfg(any(windows, target_os = "macos"))]
                 web_pane::close_all();
