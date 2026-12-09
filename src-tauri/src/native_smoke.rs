@@ -46,6 +46,46 @@ pub async fn spelling(window: &WebviewWindow) -> Result<Value, String> {
     }))
 }
 
+pub async fn confirm(window: &WebviewWindow, point: &Value) -> Result<Value, String> {
+    use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSWindow};
+    use objc2_foundation::NSPoint;
+    use objc2_web_kit::WKWebView;
+
+    if !enabled() || std::env::var_os("NEW_WORLD_TAURI_API_SMOKE").is_none() {
+        return Err("Native smoke fixture is disabled".into());
+    }
+    let x = point["x"].as_f64().ok_or("Invalid AppKit click position")?;
+    let y = point["y"].as_f64().ok_or("Invalid AppKit click position")?;
+    let (send, receive) = tokio::sync::oneshot::channel();
+    window
+        .with_webview(move |native| {
+            let click = || -> Result<Value, String> {
+                // The current window and its WebView are owned by this AppKit thread.
+                let view = unsafe { native.inner().cast::<WKWebView>().as_ref() }
+                    .ok_or("WKWebView is unavailable")?;
+                let window = unsafe { native.ns_window().cast::<NSWindow>().as_ref() }
+                    .ok_or("AppKit window is unavailable")?;
+                let bounds = view.bounds();
+                if !(0.0..bounds.size.width).contains(&x) || !(0.0..bounds.size.height).contains(&y) {
+                    return Err("The click is outside the WebView".into());
+                }
+                let height = if view.isFlipped() { y } else { bounds.size.height - y };
+                let point = view.convertPoint_toView(NSPoint::new(x, height), None);
+                window.makeKeyAndOrderFront(None);
+                for event_type in [NSEventType::LeftMouseDown, NSEventType::LeftMouseUp] {
+                    let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                        event_type, point, NSEventModifierFlags::empty(), 0.0, window.windowNumber(), None, 0, 1, 1.0,
+                    ).ok_or("Could not create an AppKit mouse event")?;
+                    window.sendEvent(&event);
+                }
+                Ok(Value::Null)
+            };
+            let _ = send.send(click());
+        })
+        .map_err(crate::error)?;
+    receive.await.map_err(crate::error)?
+}
+
 pub async fn dock(window: &WebviewWindow, activate: bool) -> Result<Value, String> {
     use objc2::{runtime::NSObjectProtocol, sel, MainThreadMarker};
     use objc2_app_kit::{NSApplication, NSApplicationDelegate};

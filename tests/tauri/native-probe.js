@@ -1,5 +1,6 @@
 (() => {
   let blockedSyntheticClick
+  let sentNativeConfirm = false
   let openedDockCapture = false
   let apiReady = false
   const report = (value) => window.__TAURI_INTERNALS__.invoke('desktop_call', { method: 'nativeSmokeResult', args: [value] })
@@ -32,10 +33,20 @@
         dialog.querySelector('.ai-danger-btn').click()
         blockedSyntheticClick = dialog.open
         dialog.querySelector('.button-quiet').click()
+      } else if (dialog && !sentNativeConfirm) {
+        const button = dialog.querySelector('.ai-danger-btn')
+        const rect = button.getBoundingClientRect()
+        const point = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
+        if (button.contains(document.elementFromPoint(point.x, point.y))) {
+          await window.__TAURI_INTERNALS__.invoke('desktop_call', { method: 'nativeSmokeConfirm', args: [point] })
+          sentNativeConfirm = true
+        }
       }
       if (blockedSyntheticClick === undefined) return null
       const audit = await window.newWorldDesktop.listAiAudit(10)
-      return audit.some(({ outcome }) => outcome === 'rejected') ? { engine, blockedSyntheticClick } : null
+      const decisions = audit.map(({ outcome }) => outcome)
+      return decisions.includes('rejected') && decisions.includes('confirmed')
+        ? { engine, blockedSyntheticClick, acceptedNativeClick: sentNativeConfirm } : null
     }
     const library = await importedLibrary()
     if (testPdf) await printProbe()

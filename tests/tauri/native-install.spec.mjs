@@ -316,7 +316,7 @@ test('WKWebView 写出带正文的两页 A4 PDF', async () => {
   }
 })
 
-test('WKWebView 本地 v1 拒绝通过脚本确认的删除请求', async () => {
+test('WKWebView 本地 v1 拒绝脚本确认并接受原生点击', async () => {
   const root = await mkdtemp(join(tmpdir(), 'new-world-wkwebview-api-'))
   let app
   try {
@@ -339,7 +339,11 @@ test('WKWebView 本地 v1 拒绝通过脚本确认的删除请求', async () => 
     const reply = await fetch(endpoint + '/ideas/' + data.idea.id + '?wait=1', { method: 'DELETE', headers })
     expect(reply.status).toBe(403)
     expect((await reply.json()).error.code).toBe('confirmation_rejected')
-    expect(await app).toMatchObject({ blockedSyntheticClick: true })
+    const confirmed = await fetch(endpoint + '/ideas/' + data.idea.id + '?wait=1', {
+      method: 'DELETE', headers, signal: AbortSignal.timeout(25_000),
+    })
+    expect(confirmed.status).toBe(200)
+    expect(await app).toMatchObject({ blockedSyntheticClick: true, acceptedNativeClick: true })
   } finally {
     await app?.catch(() => {})
     await rm(root, { recursive: true, force: true, maxRetries: 5 })

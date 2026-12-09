@@ -111,6 +111,10 @@ async fn desktop_call(
         return native_smoke::spelling(&window).await;
     }
     #[cfg(all(target_os = "macos", debug_assertions, feature = "native-smoke"))]
+    if main && method == "nativeSmokeConfirm" {
+        return native_smoke::confirm(&window, arg).await;
+    }
+    #[cfg(all(target_os = "macos", debug_assertions, feature = "native-smoke"))]
     if main && method == "nativeSmokeDownloadedText" {
         let path = native_smoke::download_path(window.app_handle())
             .ok_or("Native smoke fixture is disabled")?;
