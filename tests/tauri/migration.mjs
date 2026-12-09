@@ -17,9 +17,10 @@ function environment(root) {
   return { ...process.env, NEW_WORLD_ELECTRON_TEST_APP_DATA: root, NEW_WORLD_DISABLE_INTRO: '1' }
 }
 
-export async function seedElectron(root, providerUrl) {
+export async function seedElectron(root, providerUrl, { paragraphs = false } = {}) {
   const env = environment(root)
   if (providerUrl) Object.assign(env, { NEW_WORLD_TEST_CREDENTIALS: '1', NEW_WORLD_TEST_PROVIDER_URL: providerUrl })
+  if (paragraphs) env.NEW_WORLD_TEST_MANUSCRIPT = 'paragraphs'
   await exec(electronBinary, [fixture], { env, timeout: 30_000 })
 }
 

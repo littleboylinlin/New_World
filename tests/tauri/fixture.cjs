@@ -48,6 +48,7 @@ void app.whenReady().then(async () => {
       await request(indexedDB.deleteDatabase(name))
     }
   })(${collectMigration})`)
+  const paragraph = '窗外落了一夜的雨。清晨，街角的铺子卷起竹帘，热气沿着屋檐散开。\n\n远处有人敲了两下门，又静下来，仿佛在等屋内的脚步声。\n\n'
   await window.webContents.executeJavaScript(`new Promise((resolve, reject) => {
     localStorage.setItem('new-world:appearance', JSON.stringify({ theme: 'beige' }))
     localStorage.setItem('new-world:preference-migration-test', 'from Electron')
@@ -58,7 +59,10 @@ void app.whenReady().then(async () => {
       const books = db.createObjectStore('books', { keyPath: ['library', 'id'] })
       books.createIndex('byLibrary', 'library')
       books.createIndex('byLibraryDigest', ['library', 'digest'], { unique: true })
-      const blob = new File(['跨引擎的正文', 'x'.repeat(300_000), '尾'], '手稿.txt', { type: 'text/plain', lastModified: 1769297000000 })
+      const paragraph = ${JSON.stringify(paragraph)}
+      const manuscript = ${process.env.NEW_WORLD_TEST_MANUSCRIPT === 'paragraphs'}
+        ? paragraph.repeat(Math.ceil(300_000 / paragraph.length)).slice(0, 300_000) : 'x'.repeat(300_000)
+      const blob = new File(['跨引擎的正文', manuscript, '尾'], '手稿.txt', { type: 'text/plain', lastModified: 1769297000000 })
       books.add({ library: 'reference', id, digest: 'legacy-test', title: '旧库手稿', importedAt: 1769297000000,
         format: 'txt', size: blob.size, originalName: blob.name })
       db.createObjectStore('files', { keyPath: ['library', 'id'] }).add({ library: 'reference', id, blob })

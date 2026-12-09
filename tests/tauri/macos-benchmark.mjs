@@ -51,13 +51,13 @@ async function install(dmg, name, directory) {
   return app
 }
 
-async function prepare(root, baseline) {
+async function prepare(root, baseline, paragraphs) {
   await settings(root)
   const manifest = JSON.parse(await readFile(join(baseline, 'public', 'locales', 'manifest.json'), 'utf8'))
   const cache = join(root, 'NewWorld-languages', 'packs', manifest.version)
   await mkdir(cache, { recursive: true })
   await copyFile(join(baseline, 'public', 'locales', manifest.packs['zh-CN'].file), join(cache, 'zh-CN.json'))
-  await seedElectron(root)
+  await seedElectron(root, undefined, { paragraphs })
   await exportElectron(root)
 }
 
@@ -135,27 +135,33 @@ async function bundleBytes(app) {
 
 async function compare(baseline, output) {
   await mkdir(output, { recursive: true })
-  const root = join(output, 'profile')
   const names = ['electron', 'tauri']
   const packages = {
     electron: await dmgIn(join(baseline, 'dist-macos')),
     tauri: await dmgIn(resolve('src-tauri/target/release/bundle/dmg')),
   }
   const report = { arch: arch(), kernel: release(), cpu: cpus()[0]?.model, logicalProcessors: cpus().length,
-    memoryBytes: totalmem(), packages: {}, installedBytes: {}, samples: { electron: [], tauri: [] }, complete: false }
+    memoryBytes: totalmem(), packages: {}, installedBytes: {}, samples: { electron: [], tauri: [] },
+    paragraphSamples: { electron: [], tauri: [] }, complete: false }
+  const profiles = [
+    { root: join(output, 'continuous-profile'), samples: report.samples, paragraphs: false },
+    { root: join(output, 'paragraph-profile'), samples: report.paragraphSamples, paragraphs: true },
+  ]
   try {
-    await prepare(root, baseline)
     const apps = {}
     for (const name of names) {
       const bundle = await install(packages[name], name === 'electron' ? 'New World' : 'New World Tauri', join(output, name))
       report.packages[name] = (await stat(packages[name])).size
       report.installedBytes[name] = await bundleBytes(bundle)
       apps[name] = join(bundle, 'Contents', 'MacOS', name === 'electron' ? 'New World' : 'new-world')
-      await sample(apps[name], root, name)
     }
-    for (let trial = 0; trial < 5; trial++) {
-      for (const name of trial % 2 ? [...names].reverse() : names) {
-        report.samples[name].push(await sample(apps[name], root, name))
+    for (const { root, samples, paragraphs } of profiles) {
+      await prepare(root, baseline, paragraphs)
+      for (const name of names) await sample(apps[name], root, name)
+      for (let trial = 0; trial < 5; trial++) {
+        for (const name of trial % 2 ? [...names].reverse() : names) {
+          samples[name].push(await sample(apps[name], root, name))
+        }
       }
     }
     report.complete = true
@@ -163,7 +169,7 @@ async function compare(baseline, output) {
     const json = JSON.stringify(report, null, 2) + '\n'
     await writeFile(join(output, 'macos-release-results.json'), json)
     console.log(json)
-    await rm(root, { recursive: true, force: true })
+    for (const { root } of profiles) await rm(root, { recursive: true, force: true })
   }
 }
 
