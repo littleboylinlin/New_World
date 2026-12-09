@@ -1,23 +1,32 @@
-use crate::language::Languages;
-use std::path::Path;
+use crate::{error, language::Languages};
+use std::{
+    ffi::OsString,
+    fs,
+    os::windows::ffi::OsStringExt,
+    path::{Path, PathBuf},
+    ptr,
+};
 use tauri::{AppHandle, Manager};
 use windows::{
     core::{w, Interface, HSTRING},
     Win32::{
-        Storage::EnhancedStorage::PKEY_Title,
+        Foundation::PROPERTYKEY,
+        Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_Title},
         System::{
             Com::{
-                CoCreateInstance, CoInitializeEx, CoUninitialize,
+                CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile,
                 StructuredStorage::{PROPVARIANT, PROPVARIANT_0_0, PROPVARIANT_0_0_0},
-                CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+                CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, STGM_READ,
             },
             Variant::VT_LPWSTR,
         },
         UI::Shell::{
             Common::{IObjectArray, IObjectCollection},
-            DestinationList, EnumerableObjectCollection, ICustomDestinationList, IShellLinkW,
+            DestinationList, EnumerableObjectCollection, FOLDERID_Programs, ICustomDestinationList,
+            IShellLinkW,
             PropertiesSystem::IPropertyStore,
-            SHStrDupW, SetCurrentProcessExplicitAppUserModelID, ShellLink,
+            SHGetKnownFolderPath, SHStrDupW, SetCurrentProcessExplicitAppUserModelID, ShellLink,
+            KF_FLAG_DEFAULT, SLGP_RAWPATH,
         },
     },
 };
@@ -39,6 +48,99 @@ impl Drop for ComApartment {
     }
 }
 
+fn set_link_property(
+    link: &IShellLinkW,
+    key: &PROPERTYKEY,
+    value: &HSTRING,
+) -> windows::core::Result<()> {
+    // PROPVARIANT owns the string allocated by SHStrDupW.
+    unsafe {
+        let properties: IPropertyStore = link.cast()?;
+        let mut text = PROPVARIANT::default();
+        text.Anonymous.Anonymous = std::mem::ManuallyDrop::new(PROPVARIANT_0_0 {
+            vt: VT_LPWSTR,
+            Anonymous: PROPVARIANT_0_0_0 {
+                pwszVal: SHStrDupW(value)?,
+            },
+            ..Default::default()
+        });
+        properties.SetValue(key, &text)?;
+        properties.Commit()
+    }
+}
+
+fn start_menu() -> windows::core::Result<PathBuf> {
+    // SHGetKnownFolderPath allocates a null-terminated path with the COM allocator.
+    unsafe {
+        let path = SHGetKnownFolderPath(&FOLDERID_Programs, KF_FLAG_DEFAULT, None)?;
+        let folder = OsString::from_wide(path.as_wide());
+        CoTaskMemFree(Some(path.0.cast()));
+        Ok(folder.into())
+    }
+}
+
+fn canonical_link_path(buffer: &[u16]) -> Option<PathBuf> {
+    let end = buffer.iter().position(|value| *value == 0)?;
+    (end > 0)
+        .then(|| OsString::from_wide(&buffer[..end]))
+        .and_then(|path| fs::canonicalize(path).ok())
+}
+
+pub fn handoff_shortcuts(old: &Path, new: &Path, app_id: &str) -> Result<(), String> {
+    let _apartment = ComApartment::initialize().map_err(error)?;
+    let previous = fs::canonicalize(old).map_err(error)?;
+    let target = HSTRING::from(new.as_os_str());
+    let app_id = HSTRING::from(app_id);
+    let programs = start_menu().map_err(error)?;
+    for folder in dirs::desktop_dir().into_iter().chain([programs]) {
+        let file = folder.join("New World.lnk");
+        match fs::symlink_metadata(&file) {
+            Ok(info) if info.is_file() => {}
+            Err(problem) if problem.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(problem) => return Err(error(problem)),
+            _ => continue,
+        }
+        // Edit the existing shell link without changing its folder, arguments, or custom icon.
+        unsafe {
+            let link: IShellLinkW =
+                CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).map_err(error)?;
+            let storage: IPersistFile = link.cast().map_err(error)?;
+            storage
+                .Load(&HSTRING::from(file.as_os_str()), STGM_READ)
+                .map_err(error)?;
+            let mut name = vec![0; 32768];
+            link.GetPath(&mut name, ptr::null_mut(), SLGP_RAWPATH.0 as u32)
+                .map_err(error)?;
+            if canonical_link_path(&name).as_ref() != Some(&previous) {
+                name.fill(0);
+                link.GetPath(&mut name, ptr::null_mut(), 0).map_err(error)?;
+                if canonical_link_path(&name).as_ref() != Some(&previous) {
+                    continue;
+                }
+            }
+            let mut icon = 0;
+            name.fill(0);
+            if link.GetIconLocation(&mut name, &mut icon).is_ok()
+                && canonical_link_path(&name).as_ref() == Some(&previous)
+            {
+                link.SetIconLocation(&target, icon).map_err(error)?;
+            }
+            link.SetPath(&target).map_err(error)?;
+            set_link_property(&link, &PKEY_AppUserModel_ID, &app_id).map_err(error)?;
+            let staged = tempfile::Builder::new()
+                .suffix(".lnk")
+                .tempfile_in(&folder)
+                .map_err(error)?
+                .into_temp_path();
+            storage
+                .Save(&HSTRING::from(staged.as_os_str()), false)
+                .map_err(error)?;
+            staged.persist(&file).map_err(error)?;
+        }
+    }
+    Ok(())
+}
+
 fn set_task(
     app_id: &HSTRING,
     exe: &Path,
@@ -55,18 +157,7 @@ fn set_task(
         link.SetArguments(w!("--quick-note"))?;
         link.SetDescription(&description)?;
         link.SetIconLocation(&path, 0)?;
-        let properties: IPropertyStore = link.cast()?;
-        let mut caption = PROPVARIANT::default();
-        // PROPVARIANT frees VT_LPWSTR with the COM allocator.
-        caption.Anonymous.Anonymous = std::mem::ManuallyDrop::new(PROPVARIANT_0_0 {
-            vt: VT_LPWSTR,
-            Anonymous: PROPVARIANT_0_0_0 {
-                pwszVal: SHStrDupW(&title)?,
-            },
-            ..Default::default()
-        });
-        properties.SetValue(&PKEY_Title, &caption)?;
-        properties.Commit()?;
+        set_link_property(&link, &PKEY_Title, &title)?;
         let tasks: IObjectCollection =
             CoCreateInstance(&EnumerableObjectCollection, None, CLSCTX_INPROC_SERVER)?;
         tasks.AddObject(&link)?;

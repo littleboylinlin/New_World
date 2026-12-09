@@ -4,6 +4,8 @@ use tauri::{AppHandle, Theme};
 pub mod macos;
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub use windows::handoff_shortcuts;
 
 #[cfg(windows)]
 pub fn system_theme() -> Theme {

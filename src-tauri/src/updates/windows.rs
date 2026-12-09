@@ -10,7 +10,8 @@ pub fn retire_bridge(app: &AppHandle) {
     if !load_json(&app.state::<Paths>().native.join(MARKER))["importedSha256"].is_string() {
         return;
     }
-    let _ = tauri::async_runtime::spawn_blocking(|| {
+    let app_id = app.config().identifier.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
         let Ok(_guard) = RETIREMENT.lock() else {
             return;
         };
@@ -39,6 +40,12 @@ pub fn retire_bridge(app: &AppHandle) {
         }
         let uninstaller = folder.join("Uninstall New World.exe");
         if !fs::symlink_metadata(&uninstaller).is_ok_and(|metadata| metadata.is_file()) {
+            return;
+        }
+        if let Err(problem) =
+            crate::platform::handoff_shortcuts(&folder.join("New World.exe"), &executable, &app_id)
+        {
+            eprintln!("New World could not update the existing shortcuts: {problem}");
             return;
         }
         match Command::new(uninstaller)

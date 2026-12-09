@@ -5,7 +5,6 @@ LangString nwLaunch 2052 "启动 New World"
 LangString nwDesktopShortcut 1033 "Create desktop shortcut"
 LangString nwDesktopShortcut 2052 "创建桌面快捷方式"
 Var nwCreateStartMenu
-Var nwBridgeInstall
 !define NEW_WORLD_ELECTRON_KEY "Software\4863683c-0789-584a-8114-d6f83946fadf"
 
 !macro NSIS_HOOK_PREFINISHPAGE
@@ -31,17 +30,19 @@ Var nwBridgeInstall
     Goto nwCheckProfile
 
   nwCheckContents:
+    ReadRegStr $0 HKCU "${NEW_WORLD_ELECTRON_KEY}" "InstallLocation"
+    StrCmp $0 "$INSTDIR" 0 nwCheckTauri
+    ReadRegDWORD $0 HKCU "${NEW_WORLD_ELECTRON_KEY}" "TauriHandoff"
+    StrCmp $0 1 0 nwCheckTauri
+    IfFileExists "$INSTDIR\New World.exe" 0 nwCheckTauri
+    IfFileExists "$INSTDIR\Uninstall New World.exe" 0 nwCheckTauri
+    IfSilent 0 nwDone
+    StrCpy $NoShortcutMode 1
+    Goto nwDone
+  nwCheckTauri:
     ReadRegStr $0 SHCTX "${UNINSTKEY}" "InstallLocation"
     StrCmp $0 '$\"$INSTDIR$\"' nwDone
     StrCmp $0 "$INSTDIR" nwDone
-    ReadRegStr $0 HKCU "${NEW_WORLD_ELECTRON_KEY}" "InstallLocation"
-    StrCmp $0 "$INSTDIR" 0 nwCheckEmpty
-    ReadRegDWORD $0 HKCU "${NEW_WORLD_ELECTRON_KEY}" "TauriHandoff"
-    StrCmp $0 1 0 nwCheckEmpty
-    IfFileExists "$INSTDIR\New World.exe" 0 nwCheckEmpty
-    IfFileExists "$INSTDIR\Uninstall New World.exe" 0 nwCheckEmpty
-    StrCpy $nwBridgeInstall 1
-    Goto nwDone
   nwCheckEmpty:
     IfFileExists "$INSTDIR\*" 0 nwDone
     FindFirst $0 $1 "$INSTDIR\*"
@@ -77,14 +78,6 @@ Var nwBridgeInstall
   ${If} $nwCreateStartMenu == 1
     StrCpy $NoShortcutMode 0
     Call CreateOrUpdateStartMenuShortcut
-  ${EndIf}
-  ${If} $nwBridgeInstall == 1
-    !insertmacro IsShortcutTarget "$DESKTOP\New World.lnk" "$INSTDIR\New World.exe"
-    Pop $ShortcutTargetMatches
-    ${If} $ShortcutTargetMatches == 1
-      !insertmacro SetShortcutTarget "$DESKTOP\New World.lnk" "$INSTDIR\new-world.exe"
-      !insertmacro SetLnkAppUserModelId "$DESKTOP\New World.lnk"
-    ${EndIf}
   ${EndIf}
 !macroend
 
