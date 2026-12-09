@@ -254,37 +254,35 @@ pub fn call(window: &WebviewWindow, method: &str, args: &[Value]) -> Result<Valu
     let transfers = app.state::<Transfers>();
     let backups = app.state::<Backups>();
     let first = args.first().unwrap_or(&Value::Null);
-    if method == "chooseBackupFolder" {
-        let Some(picked) = window
-            .dialog()
-            .file()
-            .set_parent(window)
-            .set_title(lang.message("backup.chooseFolderTitle"))
-            .set_directory(folder(&config(app))?)
-            .blocking_pick_folder()
-        else {
+    if matches!(method, "chooseBackupFolder" | "openBackup") {
+        let mut dialog = window.dialog().file().set_parent(window);
+        let directory = folder(&config(app))?;
+        if directory.is_dir() {
+            dialog = dialog.set_directory(directory);
+        }
+        let choose = method == "chooseBackupFolder";
+        let picked = if choose {
+            dialog
+                .set_title(lang.message("backup.chooseFolderTitle"))
+                .blocking_pick_folder()
+        } else {
+            dialog
+                .set_title(lang.message("backup.openTitle"))
+                .add_filter(lang.message("backup.files"), &["zip"])
+                .blocking_pick_file()
+        };
+        let Some(picked) = picked else {
             return Ok(Value::Null);
         };
-        let folder = picked.into_path().map_err(error)?;
+        let selected = picked.into_path().map_err(error)?;
+        if !choose {
+            return transfers.read(window.label(), &selected, LIMIT);
+        }
         let _guard = backups.0.lock().unwrap();
         let mut config = config(app);
-        config["folder"] = json!(folder);
+        config["folder"] = json!(selected);
         write_json(&path(app), &config)?;
         return public(app, &config);
-    }
-    if method == "openBackup" {
-        let Some(picked) = window
-            .dialog()
-            .file()
-            .set_parent(window)
-            .set_title(lang.message("backup.openTitle"))
-            .set_directory(folder(&config(app))?)
-            .add_filter(lang.message("backup.files"), &["zip"])
-            .blocking_pick_file()
-        else {
-            return Ok(Value::Null);
-        };
-        return transfers.read(window.label(), &picked.into_path().map_err(error)?, LIMIT);
     }
 
     let _guard = backups.0.lock().unwrap();
