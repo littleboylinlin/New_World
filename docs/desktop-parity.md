@@ -48,42 +48,41 @@
 
 ## Windows x64 Release 同机实测
 
-在同一 GitHub Actions Windows Server 2025 runner 测量 Electron v0.32.0 的已发布安装包和 Tauri `3b168dc` 的 Release 安装包。runner 使用 AMD EPYC 9V74、4 个逻辑处理器、约 16 GiB 内存。两版打开同一测试书库及原稿，关闭开场动画，分别预热一次后交错测量五次。启动时间从发起进程到可访问性树出现「最近项目」，打开写作时间从点击写作到「导入」按钮可用。内存取首页空闲 3 秒后的进程树，工作集包含可能共享的页面。安装目录大小按文件字节累计，WebView2 的系统共享安装占用未测。
+在同一 GitHub Actions Windows Server 2025 runner 测量 Electron v0.32.0 的已发布安装包和 Tauri `7807276` 的 Release 安装包。runner 使用 AMD EPYC 9V74、4 个逻辑处理器、约 16 GiB 内存。两版打开同一测试书库及原稿，关闭开场动画，分别预热一次后交错测量五次。启动时间从发起进程到可访问性树出现「最近项目」，打开写作时间从点击写作到「导入」按钮可用。原稿计时从打开书架上的作品详情直到实际预览的可访问性树读到完整正文。内存取首页空闲 3 秒后的进程树，工作集包含可能共享的页面。安装目录大小按文件字节累计，WebView2 的系统共享安装占用未测。
 
 | 指标 | Electron v0.32.0 | Tauri Release |
 | --- | ---: | ---: |
-| 完整离线安装包 | 100.86 MiB | 293.61 MiB |
-| WebView2 引导安装包 | — | 10.55 MiB |
-| 应用安装目录 | 318.60 MiB | 25.74 MiB |
-| 首页启动中位数 | 780.3 ms | 713.8 ms |
-| 打开写作书架中位数 | 96.0 ms | 135.3 ms |
-| 空闲私有提交内存中位数 | 185.52 MiB | 172.27 MiB |
-| 空闲工作集之和中位数 | 379.47 MiB | 466.17 MiB |
+| 完整离线安装包 | 100.86 MiB | 293.62 MiB |
+| WebView2 引导安装包 | — | 10.70 MiB |
+| 应用安装目录 | 318.60 MiB | 25.78 MiB |
+| 首页启动中位数 | 700.5 ms | 734.3 ms |
+| 打开写作书架中位数 | 84.9 ms | 140.8 ms |
+| 从书架打开原稿中位数 | 349.8 ms | 351.4 ms |
+| 空闲私有提交内存中位数 | 188.28 MiB | 169.57 MiB |
+| 空闲工作集之和中位数 | 382.15 MiB | 467.68 MiB |
 
-两个 Tauri 安装包使用相同 Release 二进制，安装到已有 WebView2 的机器后大小相同。安装包相差 283.06 MiB，差异来自 WebView2 离线安装器和引导程序。引导包在缺少 WebView2 的机器上需要联网下载。大陆初装、无网及网络中断的行为未验证。这一轮 Tauri 到达首页更快，打开写作书架更慢，进程私有提交内存更低，总工作集更高。另一轮在 AMD EPYC 7763 上观测到两项启动操作均变慢。原稿预览的 Windows 采样尚未完成。[五轮原始样本](https://github.com/littleboylinlin/New_World/actions/runs/48044254648/job/147401187362)
-
-较新的 `68a2746` 在有效的 Windows Release 构建中测得完整离线包 293.61 MiB、引导包 10.70 MiB、安装目录 25.75 MiB。原稿打开的自动测量未完成，保留此前有效的启动和内存样本。[安装包原始记录](https://github.com/littleboylinlin/New_World/actions/runs/48253600045/job/148129754447)
+两个 Tauri 安装包使用相同 Release 二进制，安装到已有 WebView2 的机器后大小相同。安装包相差 282.92 MiB，差异来自 WebView2 离线安装器和引导程序。引导包在缺少 WebView2 的机器上需要联网下载。大陆初装、无网及网络中断的行为未验证。本轮 Tauri 的首页和书架耗时较长，打开原稿的中位数接近，私有提交内存较低，工作集总量较高。之前同型号 runner 测得 Tauri 首页更快，两次数据均保留。[五轮原始样本](https://github.com/littleboylinlin/New_World/actions/runs/48255876148/job/148137327414) · [上一组 Windows 同机数据](https://github.com/littleboylinlin/New_World/actions/runs/48044254648/job/147401187362)
 
 ## macOS Release 同机实测
 
-分别在 macOS 15 Apple Silicon 和 Intel runner 上安装 Electron v0.32.0 与 Tauri `68a2746` 的 Release DMG。两版构建均接入测试观察器。Electron 从 `fc5763d` 构建。每组使用同一台 runner、同一书库和同一份 300 kB UTF-8 原稿，关闭开场动画，预热后交错测量五次。观察器在首页、书架和完整原稿正文就绪时记录时间。表中使用中位数。空闲内存取首页空闲三秒后的 RSS 之和，计入 WKWebView 的独立 WebKit 进程，可能包含共享内存。安装占用使用 `du -sk`。
+分别在 macOS 15 Apple Silicon 和 Intel runner 上安装 Electron v0.32.0 与 Tauri `7807276` 的 Release DMG。两版构建均接入测试观察器。Electron 从 `fc5763d` 构建。每组使用同一台 runner、同一书库和同一份 300 kB UTF-8 原稿，关闭开场动画，预热后交错测量五次。该测试原稿包含一个约 30 万字符的连续长串，用来测量完整读取及换行。观察器在首页、书架和完整原稿正文就绪时记录时间。表中使用中位数。空闲内存取首页空闲三秒后的 RSS 之和，计入 WKWebView 的独立 WebKit 进程，可能包含共享内存。安装占用使用 `du -sk`。
 
 | 指标 | Apple M1 Electron | Apple M1 Tauri | Intel i7-8700B Electron | Intel i7-8700B Tauri |
 | --- | ---: | ---: | ---: | ---: |
-| DMG | 117.52 MiB | 11.31 MiB | 122.99 MiB | 11.51 MiB |
-| 应用安装占用 | 260.18 MiB | 30.73 MiB | 269.30 MiB | 31.27 MiB |
-| 首页启动中位数 | 1188.81 ms | 2082.34 ms | 1194.50 ms | 1121.94 ms |
-| 打开写作书架中位数 | 40.60 ms | 39.00 ms | 31.70 ms | 68.00 ms |
-| 从书架打开原稿中位数 | 306.10 ms | 662.00 ms | 74.30 ms | 857.00 ms |
-| 原稿写入页面到下一帧中位数 | 244.80 ms | 547.00 ms | 13.40 ms | 792.00 ms |
-| 空闲 RSS 之和中位数 | 439.22 MiB | 241.92 MiB | 318.98 MiB | 174.24 MiB |
+| DMG | 117.52 MiB | 11.31 MiB | 122.99 MiB | 11.48 MiB |
+| 应用安装占用 | 260.18 MiB | 30.73 MiB | 268.30 MiB | 31.27 MiB |
+| 首页启动中位数 | 1030.34 ms | 2501.15 ms | 1293.98 ms | 1012.05 ms |
+| 打开写作书架中位数 | 36.80 ms | 52.00 ms | 30.70 ms | 60.00 ms |
+| 从书架打开原稿中位数 | 66.00 ms | 668.00 ms | 72.20 ms | 830.00 ms |
+| 原稿写入页面到下一帧中位数 | 13.10 ms | 557.00 ms | 15.60 ms | 765.00 ms |
+| 空闲 RSS 之和中位数 | 438.95 MiB | 240.84 MiB | 324.51 MiB | 174.45 MiB |
 
-Apple M1 runner 为虚拟机，提供 3 个逻辑处理器与 7 GiB 内存。Intel runner 提供 4 个逻辑处理器与 14 GiB 内存。两种 Tauri 构建的 DMG、安装占用与空闲 RSS 均下降。打开原稿的耗时分别增加约 356 ms 和 783 ms，主要等待发生在完整正文进入页面后。Apple Silicon 的首页启动仍较慢。避免无标记时重建全文的修改等待下一轮复测。编辑输入、导入和 PDF 导出尚未完成同机性能采样。[Apple Silicon 原始样本](https://github.com/littleboylinlin/New_World/actions/runs/48253599985/job/148129753943) · [Intel 原始样本](https://github.com/littleboylinlin/New_World/actions/runs/48253599985/job/148129754430) · [前一轮样本](https://github.com/littleboylinlin/New_World/actions/runs/48218294890)
+Apple M1 runner 为虚拟机，提供 3 个逻辑处理器与 7 GiB 内存。Intel runner 提供 4 个逻辑处理器与 14 GiB 内存。两种 Tauri 构建的 DMG、安装占用与空闲 RSS 均下降。完整正文写入页面后到下一帧仍有较长等待。Apple Silicon 的首页启动仍较慢。日常分段原稿、编辑输入、导入和 PDF 导出目前缺少同机性能采样。[Apple Silicon 原始样本](https://github.com/littleboylinlin/New_World/actions/runs/48255876257/job/148137328489) · [Intel 原始样本](https://github.com/littleboylinlin/New_World/actions/runs/48255876257/job/148137328037) · [前一轮样本](https://github.com/littleboylinlin/New_World/actions/runs/48253599985)
 
 ## 发布阻塞项
 
 - **macOS 系统版本与授权**。自选目录使用 WebKit 存储配置，仍需验证 macOS 13、14、系统升级、外接磁盘和断电恢复。使用正式签名安装包核对应用覆盖、钥匙串、开机启动和登录授权。
 - **安装和生产渠道**。需要用正式签名包运行两跳旧版迁移、Tauri 后续更新、失败回滚、带和不带 WebView2 的 Windows 首装，以及大陆网络下 R2 和备用源下载。生产 R2 仍以 v0.32.0 为已发布基线。
-- **回归和性能**。仍需补齐上表未验证的原生用例，完成 Windows 原稿打开及各平台编辑、导出同机采样，并定位 macOS 原稿预览延迟。浏览器 WebKit 的结果只覆盖浏览器。
+- **回归和性能**。仍需补齐上表未验证的原生用例，增加日常分段原稿及各平台编辑、导出同机采样，并继续定位 macOS 原稿预览延迟。浏览器 WebKit 的结果只覆盖浏览器。
 
 安装包和浏览器回归的具体记录见迁移文档。 [迁移与验证](tauri-migration.md) · [PR 检查](https://github.com/littleboylinlin/New_World/pull/126/checks)

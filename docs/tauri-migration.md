@@ -100,7 +100,7 @@ npm run build:tauri -- --debug --no-bundle
 ## 旧书库导入
 
 1. 从 Electron 的原有更新渠道升级到 v0.32.1。打开应用后会自动导出。若旧版有待处理的自选存储位置切换，先在 Electron 完成。
-2. 准备切换时，在 Electron 更新页选择「下载并安装新版」。应用优先从 R2 下载对应平台的安装包，必要时切换至 GitHub。校验安装包后，再保存稿件并导出书库，最后打开安装器并退出过渡版。直接从网站下载安装包时，先正常退出过渡版以完成最后一次导出。
+2. 准备切换时，在 Electron 更新页选择「下载并安装新版」。应用优先从 R2 下载对应平台的安装包，必要时切换至 GitHub。校验安装包后，再保存稿件并导出书库，随后退出过渡版。已安装的 Windows 过渡版会指定原程序目录，新版确认已打开书库后才卸载原程序文件。macOS 在原路径原子交换应用并等待新版书库打开回执，失败时恢复旧应用。原位置不可写时可手动安装。直接从网站下载安装包时，先正常退出过渡版以完成最后一次导出。
 3. 首次打开 Tauri 时会校验并导入。若只找到旧版数据目录，会显示「请先打开一次旧版完成导出」和重试按钮。校验失败也可回 Electron 重做导出。全新安装可以直接创建书库。
 
 导出文件为原选定书库根目录下的 `NewWorld-migration/library.ndjson`。头部记录 `schema` 和 Electron 版本，正文保存两个应用数据库的对象存储、索引、原始记录、Blob、File 和 `new-world:` 偏好。末行的 SHA-256 覆盖此前所有行和换行字节。Electron 先写同目录临时文件并同步，再替换上一次导出。Tauri 验证完成才开启导入，中断的部分库可从头重建。导入成功会记录摘要，以后的开机或重新导出不会把记录追加一遍。如果应用在 WebView 将偏好写入磁盘前退出，下次启动会补回尚未保存的偏好。确认另一次启动已读到保存标记后，Tauri 删除这份临时偏好副本。原 Electron 数据、导出文件及备份都保留。
@@ -111,7 +111,7 @@ npm run build:tauri -- --debug --no-bundle
 
 ### 安装包变化
 
-移除内置 Chromium 旧库读取器时，Linux amd64 同版本调试 deb 从 **135.96 MiB** 降为 **17.84 MiB**。改动后的 Windows Release 实测分别为 **293.61 MiB** 的完整离线包和 **10.55 MiB** 的 WebView2 引导包。正式发布流程仍以离线包为默认。引导包在已安装 WebView2 的 runner 上已验证，缺少运行时的真机及大陆网络待验证。macOS 使用系统 WKWebView。 [Windows 同机数据](desktop-parity.md#windows-x64-release-同机实测)
+移除内置 Chromium 旧库读取器时，Linux amd64 同版本调试 deb 从 **135.96 MiB** 降为 **17.84 MiB**。Windows Release 同机实测为 **293.62 MiB** 的完整离线包和 **10.70 MiB** 的 WebView2 引导包。正式发布流程仍以离线包为默认。引导包在已安装 WebView2 的 runner 上已验证，缺少运行时的真机及大陆网络待验证。macOS 使用系统 WKWebView。 [Windows 同机数据](desktop-parity.md#windows-x64-release-同机实测)
 
 ## 功能状态
 
@@ -143,6 +143,7 @@ dbus-run-session -- xvfb-run -a npm run test:tauri
 ```
 
 Windows 与 macOS 的原生测试需用 `--debug --features native-smoke` 构建，可以用 `NEW_WORLD_TAURI_BINARY` 指定已安装的二进制。
+macOS 原位置切换用例还需要 `NEW_WORLD_ELECTRON_TRANSITION_DMG` 和 `NEW_WORLD_TAURI_TRANSITION_DMG` 指向两份带签名的安装包。CI 使用临时签名、正式应用标识与专用 runner 账户。
 
 | 原有用例 | 迁移验证 |
 | --- | --- |
@@ -156,6 +157,9 @@ Windows 与 macOS 的原生测试需用 `--debug --features native-smoke` 构建
 
 | 环境和提交 | 结果 |
 | --- | --- |
+| 实际安装的 WebView2，Windows x64，`43316fb` | 10 项原有原生用例和 5 项 Rust 测试通过。新增加密备份往返用例通过原生对话框及 Electron 到 Tauri 的恢复，反向步骤尚未通过。[Windows runner](https://github.com/littleboylinlin/New_World/actions/runs/48257394129/job/148142397013) |
+| 实际安装的 WKWebView，`43316fb` | Intel 通过 9 项原生用例，Apple Silicon 通过 8 项。新加的原目录换壳用例在安装准备阶段失败，Apple Silicon 的系统拼写用例本轮另有一次超时。[Intel](https://github.com/littleboylinlin/New_World/actions/runs/48257394129/job/148142397374) · [Apple Silicon](https://github.com/littleboylinlin/New_World/actions/runs/48257394129/job/148142397547) |
+| 实际安装的 WKWebView，`7807276` | 两种架构各通过 9 项原生用例及独立的浏览器编辑回归。新增网页块前进后退、拒绝设备权限和本地 v1 等待原生监听检测。[Intel](https://github.com/littleboylinlin/New_World/actions/runs/48255876141/job/148137328436) · [Apple Silicon](https://github.com/littleboylinlin/New_World/actions/runs/48255876141/job/148137328263) |
 | 实际安装的 WebView2，Windows x64，`68a2746` | 10 项原生用例和 5 项 Rust 测试通过。静默安装创建开始菜单入口，未添加桌面快捷方式。另从 R2 下载并安装 v0.32.0，在并存时卸载 Electron 后复验 `.newworld` 系统关联。[Windows runner](https://github.com/littleboylinlin/New_World/actions/runs/48253599981/job/148129755735) |
 | 实际安装的 WKWebView，`68a2746` | Intel 通过 9 项原生用例、Rust 测试及独立的浏览器编辑用例。Apple Silicon 通过 8 项原生用例，包括原生网页下载覆盖和 AppKit 拼写建议。本地 v1 用例在探针等待监听前超时，未通过。[Intel](https://github.com/littleboylinlin/New_World/actions/runs/48253599981/job/148129755557) · [Apple Silicon](https://github.com/littleboylinlin/New_World/actions/runs/48253599981/job/148129755340) |
 | 实际安装的 WebView2，Windows x64，`d938ae8` | 10 项原生用例和 2 项词典测试通过，覆盖迁移、分页 PDF、本地 v1、DPAPI、启动项、速记、词典右键更正、正文选区存灵感和网页块。新增真实工程冷启动及系统热打开，核对正文和封面 PDF。另验证拒绝安装到书库、自启动保留及卸载保留旧库。[Windows runner](https://github.com/littleboylinlin/New_World/actions/runs/48218294977/job/148011645059) |
