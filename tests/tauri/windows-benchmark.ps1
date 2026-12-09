@@ -82,8 +82,19 @@ function Measure-Launch([string] $File) {
         $open = $work.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
         $timer.Restart()
         $open.Invoke()
-        $source = Wait-Until { Find-Control $window '查看原文 旧库手稿' } 'the link to the original manuscript'
+        $source = Wait-Until {
+            $link = Find-Control $window '查看原文 旧库手稿'
+            if ($link) {
+                try {
+                    if ($link.Current.HasKeyboardFocus) { return $link }
+                    $link.SetFocus()
+                } catch [Windows.Automation.ElementNotAvailableException] {
+                    # The focused work overview can refresh its source list.
+                }
+            }
+        } 'the focused link to the original manuscript'
         $source.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $null = Wait-Until { Find-Control $window '文件预览' } 'the manuscript preview section'
         $null = Wait-Until { Find-DecodedPreview $window } 'the decoded UTF-8 preview of the 300 kB manuscript'
         return @{
             homepageMs = [math]::Round($startup, 1)
