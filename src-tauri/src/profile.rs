@@ -89,7 +89,6 @@ impl Paths {
             "path": self.profile,
             "defaultPath": self.default_profile,
             "custom": self.profile != self.default_profile,
-            "canMove": !cfg!(target_os = "macos"),
             "problem": self.location_problem,
         })
     }
@@ -123,7 +122,11 @@ impl Paths {
                         .any(|dir| self.profile.join(dir).exists()) =>
                 {
                     location::remember_initial(&self.app_data, &self.selection)?;
-                    write_json(&marker, &json!({ "status": "ready" }))?;
+                    let mut ready = json!({ "status": "ready" });
+                    if cfg!(target_os = "macos") {
+                        ready["localWebKitStorage"] = true.into();
+                    }
+                    write_json(&marker, &ready)?;
                     return Ok(json!({ "status": "ready" }));
                 }
                 _ => {}
@@ -194,6 +197,9 @@ impl Paths {
             ("legacyFinish", []) => {
                 location::remember_initial(&self.app_data, &self.selection)?;
                 let mut ready = json!({ "status": "ready", "importedSha256": verified.checksum });
+                if cfg!(target_os = "macos") {
+                    ready["localWebKitStorage"] = true.into();
+                }
                 #[cfg(target_os = "macos")]
                 if let Some(state @ ("on" | "off" | "approval")) =
                     verified.manifest["macosLoginItem"].as_str()

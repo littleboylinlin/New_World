@@ -81,11 +81,9 @@ fn background(value: &Value, system: Theme) -> Color {
     }
 }
 
-pub fn builder<'a>(
-    app: &'a AppHandle,
-    label: &str,
-    page: &str,
-) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
+type Builder<'a> = WebviewWindowBuilder<'a, tauri::Wry, AppHandle>;
+
+fn builder<'a>(app: &'a AppHandle, label: &str, page: &str) -> Builder<'a> {
     let paths = app.state::<Paths>();
     let shell = app.state::<Shell>();
     let saved = load_json(&shell.appearance);
@@ -134,11 +132,6 @@ pub fn builder<'a>(
             }
             NewWindowResponse::Deny
         });
-    #[cfg(all(target_os = "macos", debug_assertions, feature = "native-smoke"))]
-    let builder = match crate::native_smoke::profile(&paths.app_data) {
-        Some(profile) => builder.profile_identifier(profile),
-        None => builder,
-    };
     #[cfg(all(windows, debug_assertions, feature = "native-smoke"))]
     let builder = if std::env::var_os("NEW_WORLD_TAURI_TEST_APP_DATA").is_some() {
         match std::env::var("NEW_WORLD_TAURI_CDP_PORT").ok().and_then(|port| port.parse::<u16>().ok()) {
@@ -151,6 +144,40 @@ pub fn builder<'a>(
         builder
     };
     builder
+}
+
+pub fn build_window(
+    app: &AppHandle,
+    label: &str,
+    page: &str,
+    configure: impl for<'a> FnOnce(Builder<'a>) -> Builder<'a> + Send + 'static,
+) -> tauri::Result<WebviewWindow> {
+    #[cfg(target_os = "macos")]
+    {
+        let build = move |app: &AppHandle, label: &str, page: &str| {
+            let main =
+                objc2::MainThreadMarker::new().ok_or(tauri::Error::FailedToReceiveMessage)?;
+            let config =
+                crate::platform::macos::storage::configuration(&app.state::<Paths>(), main)
+                    .map_err(|problem| tauri::Error::Io(std::io::Error::other(problem)))?;
+            configure(builder(app, label, page).with_webview_configuration(config)).build()
+        };
+        if objc2::MainThreadMarker::new().is_some() {
+            return build(app, label, page);
+        }
+        let (send, receive) = std::sync::mpsc::sync_channel(1);
+        let app_handle = app.clone();
+        let label = label.to_owned();
+        let page = page.to_owned();
+        app.run_on_main_thread(move || {
+            let _ = send.send(build(&app_handle, &label, &page));
+        })?;
+        receive
+            .recv()
+            .map_err(|_| tauri::Error::FailedToReceiveMessage)?
+    }
+    #[cfg(not(target_os = "macos"))]
+    configure(builder(app, label, page)).build()
 }
 
 pub fn open_reference(window: &WebviewWindow, value: &Value) -> Result<Value, String> {
@@ -180,21 +207,23 @@ pub fn open_main(app: &AppHandle, visible: bool) -> tauri::Result<WebviewWindow>
     } else {
         "index.html"
     };
-    let window = builder(app, "main", page)
-        .visible(visible)
-        .skip_taskbar(!visible)
-        .inner_size(1220.0, 850.0)
-        .min_inner_size(480.0, 420.0);
-    #[cfg(target_os = "macos")]
-    let window = window
-        .title_bar_style(tauri::TitleBarStyle::Overlay)
-        .hidden_title(true)
-        .traffic_light_position(tauri::Position::Logical(tauri::LogicalPosition::new(
-            14.0, 16.0,
-        )));
-    #[cfg(not(target_os = "macos"))]
-    let window = window.decorations(false);
-    window.build()
+    build_window(app, "main", page, move |window| {
+        let window = window
+            .visible(visible)
+            .skip_taskbar(!visible)
+            .inner_size(1220.0, 850.0)
+            .min_inner_size(480.0, 420.0);
+        #[cfg(target_os = "macos")]
+        let window = window
+            .title_bar_style(tauri::TitleBarStyle::Overlay)
+            .hidden_title(true)
+            .traffic_light_position(tauri::Position::Logical(tauri::LogicalPosition::new(
+                14.0, 16.0,
+            )));
+        #[cfg(not(target_os = "macos"))]
+        let window = window.decorations(false);
+        window
+    })
 }
 
 pub fn quit(app: &AppHandle) {

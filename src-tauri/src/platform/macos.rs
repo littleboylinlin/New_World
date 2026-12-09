@@ -10,6 +10,8 @@ use objc2_foundation::{NSObject, NSString};
 use std::{cell::RefCell, ptr};
 use tauri::{AppHandle, Manager};
 
+pub mod storage;
+
 const ITEMS: [(&str, &str); 3] = [
     ("capture.title", "tray-capture"),
     ("shelf.newNovel", "tray-novel"),

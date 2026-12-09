@@ -100,7 +100,7 @@ fn valid_target(
     Ok(())
 }
 
-fn copy_tree(source: &Path, target: &Path) -> std::io::Result<()> {
+pub(crate) fn copy_tree(source: &Path, target: &Path) -> std::io::Result<()> {
     fs::create_dir(target)?;
     for child in fs::read_dir(source)? {
         let child = child?;
@@ -216,9 +216,6 @@ pub fn remember_initial(app_data: &Path, selection: &Selection) -> Result<(), St
 }
 
 pub fn schedule(window: &WebviewWindow, reset: bool) -> Result<Value, String> {
-    if cfg!(target_os = "macos") {
-        return Err("WKWebView manages the physical library location".into());
-    }
     let paths = window.state::<Paths>();
     let language = window.state::<Languages>();
     let selected = if reset {

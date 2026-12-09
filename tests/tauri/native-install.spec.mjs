@@ -1,6 +1,7 @@
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { access, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { access, mkdir, mkdtemp, readdir, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -61,6 +62,43 @@ test('WKWebView 校验桥接版导出并保留原稿和偏好', async () => {
     expect((await run(root)).library).toEqual(expectedLibrary)
     await access(archivePath(root))
     await access(join(root, 'NewWorld', 'IndexedDB'))
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+test('WKWebView 把活跃书库与偏好留在自选目录并支持搬迁', async () => {
+  test.setTimeout(150_000)
+  const root = await mkdtemp(join(tmpdir(), 'new-world-macos-storage-'))
+  const original = join(root, 'NewWorld')
+  const source = join(root, '旧版书库')
+  const target = join(root, '新版书库')
+  const location = join(root, 'NewWorld-tauri-location.json')
+  const snapshot = randomUUID()
+  const staging = join(target, `tauri-profile-${snapshot}`, 'tauri-webview')
+  try {
+    await settings(root)
+    await seedElectron(root)
+    await exportElectron(root)
+    await rename(original, source)
+    await writeFile(join(root, 'NewWorld-location.json'), JSON.stringify({ current: source, pending: null }))
+    expect(await run(root)).toMatchObject({ library: expectedLibrary, storage: { path: source, custom: true } })
+    const engineFiles = (directory) => readdir(directory, { recursive: true })
+    expect(await engineFiles(join(source, 'tauri-webview'))).toEqual(expect.arrayContaining([expect.stringMatching(/IndexedDB\.sqlite3$/)]))
+
+    await writeFile(location, JSON.stringify({ current: { root: source, snapshot: null }, pending: { root: target, snapshot }, problem: null }))
+    expect(await run(root)).toMatchObject({ library: expectedLibrary, storage: { path: target, custom: true } })
+    expect(await engineFiles(staging)).toEqual(expect.arrayContaining([expect.stringMatching(/IndexedDB\.sqlite3$/)]))
+    await access(join(source, 'tauri-webview'))
+    await access(join(source, 'IndexedDB'))
+    await access(join(source, 'NewWorld-migration', 'library.ndjson'))
+
+    const occupied = join(root, '其他文件')
+    await mkdir(occupied)
+    await writeFile(join(occupied, '保留.txt'), 'keep')
+    await writeFile(location, JSON.stringify({ current: { root: target, snapshot }, pending: { root: occupied, snapshot: randomUUID() }, problem: null }))
+    expect(await run(root)).toMatchObject({ library: expectedLibrary, storage: { path: target, custom: true, problem: expect.any(String) } })
+    expect(await readFile(join(occupied, '保留.txt'), 'utf8')).toBe('keep')
   } finally {
     await rm(root, { recursive: true, force: true, maxRetries: 5 })
   }

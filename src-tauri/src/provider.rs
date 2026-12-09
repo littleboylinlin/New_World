@@ -40,10 +40,7 @@ impl Default for Provider {
 }
 
 fn open_host(app: &AppHandle) -> tauri::Result<()> {
-    shell::builder(app, LABEL, "index.html")
-        .visible(false)
-        .skip_taskbar(true)
-        .build()?;
+    shell::build_window(app, LABEL, "index.html", |window| window.visible(false).skip_taskbar(true))?;
     Ok(())
 }
 

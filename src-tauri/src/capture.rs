@@ -174,17 +174,19 @@ pub fn open(app: &AppHandle) -> tauri::Result<()> {
     let window = if let Some(window) = app.get_webview_window("capture") {
         window
     } else {
-        shell::builder(app, "capture", "index.html#/capture")
-            .title(app.state::<Languages>().message("capture.title"))
-            .visible(false)
-            .decorations(false)
-            .resizable(false)
-            .minimizable(false)
-            .maximizable(false)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .inner_size(520.0, 390.0)
-            .build()?
+        let title = app.state::<Languages>().message("capture.title");
+        shell::build_window(app, "capture", "index.html#/capture", move |window| {
+            window
+                .title(title)
+                .visible(false)
+                .decorations(false)
+                .resizable(false)
+                .minimizable(false)
+                .maximizable(false)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .inner_size(520.0, 390.0)
+        })?
     };
     if let Ok(cursor) = app.cursor_position() {
         if let Ok(Some(monitor)) = app.monitor_from_point(cursor.x, cursor.y) {

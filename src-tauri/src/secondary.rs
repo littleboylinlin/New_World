@@ -41,11 +41,13 @@ fn open_story(app: &AppHandle, hash: &str) -> Result<(), String> {
         ready: false,
         pending: None,
     });
-    let window = shell::builder(app, &label, &format!("index.html{hash}"))
-        .title(app.state::<Languages>().message("story.title"))
-        .inner_size(1060.0, 760.0)
-        .min_inner_size(420.0, 420.0)
-        .build();
+    let title = app.state::<Languages>().message("story.title");
+    let window = shell::build_window(app, &label, &format!("index.html{hash}"), move |window| {
+        window
+            .title(title)
+            .inner_size(1060.0, 760.0)
+            .min_inner_size(420.0, 420.0)
+    });
     if let Err(problem) = window {
         state.0.lock().unwrap().retain(|story| story.label != label);
         return Err(error(problem));
@@ -86,10 +88,7 @@ pub fn call(window: &WebviewWindow, method: &str, value: &Value) -> Result<Value
     match method {
         "openReadingWindow" if READING.is_match(hash) => {
             let label = format!("reading-{}", Uuid::new_v4());
-            let mut builder = shell::builder(app, &label, &format!("index.html{hash}"))
-                .inner_size(760.0, 820.0)
-                .min_inner_size(360.0, 320.0);
-            if let Ok(position) = window.outer_position() {
+            let position = window.outer_position().ok().map(|position| {
                 let offset = (app
                     .webview_windows()
                     .keys()
@@ -98,11 +97,18 @@ pub fn call(window: &WebviewWindow, method: &str, value: &Value) -> Result<Value
                     + 1)
                     * 36;
                 let scale = window.scale_factor().unwrap_or(1.0);
-                let position = PhysicalPosition::new(position.x + offset, position.y + offset)
-                    .to_logical::<f64>(scale);
-                builder = builder.position(position.x, position.y);
-            }
-            builder.build().map_err(error)?;
+                PhysicalPosition::new(position.x + offset, position.y + offset)
+                    .to_logical::<f64>(scale)
+            });
+            shell::build_window(app, &label, &format!("index.html{hash}"), move |window| {
+                let window = window.inner_size(760.0, 820.0).min_inner_size(360.0, 320.0);
+                if let Some(position) = position {
+                    window.position(position.x, position.y)
+                } else {
+                    window
+                }
+            })
+            .map_err(error)?;
         }
         "openStorySettings" if STORY.is_match(hash) => {
             let mut all = state.0.lock().unwrap();

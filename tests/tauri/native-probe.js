@@ -28,7 +28,7 @@
     }
     const library = await importedLibrary()
     if (testPdf) await printProbe()
-    return { engine, library }
+    return { engine, library, storage: await window.newWorldDesktop.getStorageLocation() }
   }
 
   async function run() {
