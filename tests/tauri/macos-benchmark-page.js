@@ -22,6 +22,8 @@ async function measureDesktop(report) {
     const shelfMs = performance.now() - start
     start = performance.now()
     work.click()
+    const source = await until(() => document.querySelector('a[aria-label="查看原文 旧库手稿"]'))
+    source.click()
     await until(() => document.querySelector('.reading-text')?.textContent?.startsWith('跨引擎的正文'))
     const manuscriptMs = performance.now() - start
     await report({ stage: 'measured', shelfMs, manuscriptMs })

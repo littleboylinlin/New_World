@@ -85,6 +85,8 @@ function Measure-Launch([string] $File) {
         $open = $work.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
         $timer.Restart()
         $open.Invoke()
+        $source = Wait-Until { Find-Control $window '查看原文 旧库手稿' } 'the link to the original manuscript'
+        $source.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
         $null = Wait-Until { Find-DecodedPreview $window } 'the decoded UTF-8 preview of the 300 kB manuscript'
         return @{
             homepageMs = [math]::Round($startup, 1)
