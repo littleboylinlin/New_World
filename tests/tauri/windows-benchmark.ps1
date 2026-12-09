@@ -42,6 +42,21 @@ function Find-Control($Window, [string] $Name) {
     return $Window.FindFirst($scope::Descendants, $condition)
 }
 
+function Get-ClickablePoint($Window, [string] $Name) {
+    return Wait-Until {
+        $control = Find-Control $Window $Name
+        if ($control) {
+            try {
+                $position = [System.Windows.Point]::new(0, 0)
+                if ($control.TryGetClickablePoint([ref]$position)) { return $position }
+                $control.SetFocus()
+            } catch [Windows.Automation.ElementNotAvailableException] {
+                # The book list can refresh while its database queries finish.
+            }
+        }
+    } "the clickable '$Name' link"
+}
+
 function Find-DecodedPreview($Window) {
     $text = [Windows.Automation.PropertyCondition]::new($element::ControlTypeProperty, [Windows.Automation.ControlType]::Text)
     foreach ($control in $Window.FindAll($scope::Descendants, $text)) {
@@ -100,23 +115,11 @@ function Measure-Launch([string] $File) {
         $invoke.Invoke()
         $null = Wait-Until { Find-Control $window '导入' } 'the writing shelf import control'
         $writingMs = $timer.Elapsed.TotalMilliseconds
-        $work = Wait-Until { Find-Control $window '查看 旧库手稿' } 'the manuscript link on the shelf'
-        $open = $work.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
         [void] [BenchmarkWindowInput]::SetForegroundWindow($app.MainWindowHandle)
+        $work = Get-ClickablePoint $window '查看 旧库手稿'
         $timer.Restart()
-        $open.Invoke()
-        $point = Wait-Until {
-            $link = Find-Control $window '查看原文 旧库手稿'
-            if ($link) {
-                try {
-                    $position = [System.Windows.Point]::new(0, 0)
-                    if ($link.TryGetClickablePoint([ref]$position)) { return $position }
-                    $link.SetFocus()
-                } catch [Windows.Automation.ElementNotAvailableException] {
-                    # The focused work overview can refresh its source list.
-                }
-            }
-        } 'the clickable link to the original manuscript'
+        if (![BenchmarkWindowInput]::Click([int]$work.X, [int]$work.Y)) { throw 'The desktop cursor could not open the work' }
+        $point = Get-ClickablePoint $window '查看原文 旧库手稿'
         if (![BenchmarkWindowInput]::Click([int]$point.X, [int]$point.Y)) { throw 'The desktop cursor could not click the original manuscript' }
         $null = Wait-Until { Find-Control $window '文件预览' } 'the manuscript preview section'
         $null = Wait-Until { Find-DecodedPreview $window } 'the decoded UTF-8 preview of the 300 kB manuscript'
