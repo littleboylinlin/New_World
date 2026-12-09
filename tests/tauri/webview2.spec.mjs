@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { chromium, expect, test } from '@playwright/test'
 import { desktopBookChatFlow } from '../desktop/book-chat-flow.mjs'
-import { openWebPane, partitionFiles, startSite } from '../desktop/web-helpers.mjs'
+import { openWebPane, partitionFiles, startSite, webAttachment } from '../desktop/web-helpers.mjs'
 import { editWorkInformation, editorAction, openVersion } from '../editor-helpers.mjs'
 import { fakeAiService } from '../helpers/fake-ai.mjs'
 import { startWork } from '../navigation-helpers.mjs'
@@ -25,7 +25,8 @@ const execute = promisify(execFile)
 const chooseMenuItem = (pid, label) => execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
   fileURLToPath(new URL('./windows-menu.ps1', import.meta.url)), '-AppProcessId', String(pid), '-Item', label], { timeout: 15_000 })
 const chooseFile = (pid, title, path) => execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
-  fileURLToPath(new URL('./windows-file-picker.ps1', import.meta.url)), '-AppProcessId', String(pid), '-Title', title, '-File', path], { timeout: 20_000 })
+  fileURLToPath(new URL('./windows-file-picker.ps1', import.meta.url)), '-AppProcessId', String(pid),
+  ...(title ? ['-Title', title] : []), '-File', path], { timeout: 20_000 })
 
 async function start(profile, args = []) {
   const port = await freePort()
@@ -470,6 +471,13 @@ test('WebView2 网页块在原有分屏内无痕浏览和截屏', async () => {
     await web('navigate', `${site.secureUrl}/page?title=private`)
     await expect(pane.getByRole('heading', { name: '无法安全连接到这个网站' })).toBeVisible()
     expect(await title()).not.toBe('private')
+    const destination = join(root, '网页块的下载.txt')
+    const [started] = await Promise.all([
+      web('navigate', `${site.url}/attachment`),
+      chooseFile(app.pid, undefined, destination),
+    ])
+    expect(started).toBe(true)
+    await expect.poll(() => readFile(destination, 'utf8').catch(() => null)).toBe(webAttachment)
     await pane.getByRole('button', { name: '关闭网页' }).click()
     expect(await partitionFiles(join(root, 'NewWorld'))).toEqual([])
   } finally {

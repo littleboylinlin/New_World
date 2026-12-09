@@ -211,7 +211,7 @@ fn choose_download(state: &PaneState, name: &str, reply: DownloadReply) {
         .file()
         .set_parent(&window)
         .set_file_name(name);
-    if let Some(folder) = dirs::download_dir() {
+    if let Some(folder) = dirs::download_dir().filter(|folder| folder.is_dir()) {
         dialog = dialog.set_directory(folder);
     }
     let app = state.app.clone();

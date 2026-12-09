@@ -36,7 +36,7 @@ public static class BackupFilePicker {
             GetWindowText(window, text, text.Capacity);
             GetClassName(window, kind, kind.Capacity);
             windows.Add(kind.ToString() + " " + text);
-            if (kind.ToString() != "#32770" || text.ToString() != title) return true;
+            if (kind.ToString() != "#32770" || (!String.IsNullOrEmpty(title) && text.ToString() != title)) return true;
             var field = IntPtr.Zero;
             var open = IntPtr.Zero;
             EnumChildWindows(window, delegate(IntPtr child, IntPtr ignored) {
