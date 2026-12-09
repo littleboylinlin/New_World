@@ -308,6 +308,8 @@ async fn desktop_call(
 }
 
 fn main() {
+    #[cfg(all(target_os = "macos", feature = "macos-benchmark"))]
+    benchmark::phase("mainEntered");
     #[cfg(target_os = "macos")]
     if let Some(result) = updates::macos::worker() {
         if let Err(problem) = result {
@@ -353,6 +355,8 @@ fn main() {
             provider::provider_result
         ])
         .setup(|app| {
+            #[cfg(all(target_os = "macos", feature = "macos-benchmark"))]
+            benchmark::phase("applicationReady");
             if updates::enabled(app.handle()) {
                 app.handle()
                     .plugin(tauri_plugin_updater::Builder::new().build())?;
@@ -394,10 +398,14 @@ fn main() {
             if background {
                 app.set_dock_visibility(false);
             }
+            #[cfg(all(target_os = "macos", feature = "macos-benchmark"))]
+            benchmark::phase("windowRequested");
             if let Err(problem) = shell::open_main(app.handle(), !background) {
                 shell::show_startup_error(app.handle(), problem);
                 return Ok(());
             }
+            #[cfg(all(target_os = "macos", feature = "macos-benchmark"))]
+            benchmark::phase("windowCreated");
             if std::env::args().any(|arg| arg == "--quick-note") {
                 let app = app.handle().clone();
                 tauri::async_runtime::spawn(async move {

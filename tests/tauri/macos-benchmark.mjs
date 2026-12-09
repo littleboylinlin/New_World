@@ -20,18 +20,31 @@ async function instrumentBaseline(baseline) {
   let source = await readFile(path, 'utf8')
   const profile = "const appData = app.getPath('appData')"
   const window = '  const contents = mainWindow.webContents\n  harden(contents, mainWindow, true)'
+  const whenReady = '  app.whenReady().then(async () => {'
+  const openWindow = '  mainWindow = new BrowserWindow({'
   const pdf = '  const { canceled, filePath } = await dialog.showSaveDialog(window, {\n    title: t(\'main.savePdf\')'
-  if (![profile, window, pdf].every((hook) => source.includes(hook))) throw new Error('The v0.32.0 benchmark hooks could not be attached')
+  if (![profile, window, pdf, whenReady, openWindow].every((hook) => source.includes(hook))) throw new Error('The v0.32.0 benchmark hooks could not be attached')
   const script = `(${probe})(value => console.log(${JSON.stringify(samplePrefix)} + JSON.stringify(value)), (${print}))`
+  source = `function benchmarkPhase(phase) {
+  if (process.env.NEW_WORLD_MACOS_BENCHMARK) console.log(${JSON.stringify(samplePrefix)} + JSON.stringify({ stage: 'native', phase }))
+}
+benchmarkPhase('mainEntered')
+${source}`
+  source = source.replace(whenReady, `${whenReady}\n    benchmarkPhase('applicationReady')`)
+  source = source.replace(openWindow, `  benchmarkPhase('windowRequested')\n${openWindow}`)
   source = source.replace(profile, `const appData = process.env.NEW_WORLD_MACOS_BENCHMARK || app.getPath('appData')
 if (process.env.NEW_WORLD_MACOS_BENCHMARK) app.setPath('appData', appData)`)
   source = source.replace(pdf, pdf.replace('= await', "= process.env.NEW_WORLD_MACOS_BENCHMARK\n    ? { filePath: join(appData, 'export-smoke.pdf') }\n    : await"))
-  source = source.replace(window, `${window}
+  source = source.replace(window, `  benchmarkPhase('windowCreated')
+${window}
   if (process.env.NEW_WORLD_MACOS_BENCHMARK) {
     contents.on('console-message', (event) => {
       if (event.message?.startsWith(${JSON.stringify(samplePrefix)})) console.log(event.message)
     })
-    contents.on('did-finish-load', () => { void contents.executeJavaScript(${JSON.stringify(script)}) })
+    contents.on('did-finish-load', () => {
+      benchmarkPhase('documentLoaded')
+      void contents.executeJavaScript(${JSON.stringify(script)})
+    })
   }`)
   await writeFile(path, source)
 }
@@ -107,6 +120,7 @@ async function sample(executable, root, engine) {
   let homepage
   let idle
   let measured
+  const startupPhasesMs = {}
   try {
     for await (const line of log) {
       if (!line.startsWith(samplePrefix)) continue
@@ -119,13 +133,18 @@ async function sample(executable, root, engine) {
         measured = result
       } else if (result.stage === 'failed') {
         throw new Error(`${engine}: ${result.error}`)
+      } else if (result.stage === 'native') {
+        startupPhasesMs[result.phase] ??= performance.now() - start
       }
     }
     const [code] = await exited
     if (code !== 0 || !measured || !homepage) throw new Error(`${engine} exited before completing the benchmark (code ${code})`)
+    for (const phase of ['mainEntered', 'applicationReady', 'windowRequested', 'windowCreated', 'documentLoaded']) {
+      if (!Object.hasOwn(startupPhasesMs, phase)) throw new Error(`${engine} did not report ${phase}`)
+    }
     await verifyPdf(root)
     const { shelfMs, manuscriptMs, overviewMs, decodedMs, frameMs, pdfMs } = measured
-    return { ...homepage, shelfMs, manuscriptMs, overviewMs, decodedMs, frameMs, pdfMs, idle: await idle }
+    return { ...homepage, startupPhasesMs, shelfMs, manuscriptMs, overviewMs, decodedMs, frameMs, pdfMs, idle: await idle }
   } finally {
     clearTimeout(timeout)
     log.close()

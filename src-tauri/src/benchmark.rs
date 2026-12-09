@@ -6,8 +6,18 @@ pub fn enabled() -> bool {
         && std::env::var_os("NEW_WORLD_TAURI_TEST_APP_DATA").is_some()
 }
 
+pub fn phase(name: &str) {
+    if enabled() {
+        println!(
+            "New World benchmark {}",
+            serde_json::json!({ "stage": "native", "phase": name })
+        );
+    }
+}
+
 pub fn run(webview: &Webview) {
     if enabled() && webview.label() == "main" {
+        phase("documentLoaded");
         let probe = include_str!("../../tests/tauri/macos-benchmark-page.js");
         let print = include_str!("../../tests/tauri/print-probe.js").trim_start_matches("export ");
         let _ = webview.eval(format!(
