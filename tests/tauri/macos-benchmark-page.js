@@ -14,7 +14,7 @@ async function measureDesktop(report) {
 
   try {
     await until(() => document.querySelector('#main')?.textContent?.includes('最近项目') && window.newWorldDesktop)
-    await report({ stage: 'ready' })
+    await report({ stage: 'ready', rendererMs: performance.now(), focused: document.hasFocus() })
     await new Promise((resolve) => setTimeout(resolve, 4000))
     let start = performance.now()
     document.querySelector('#writing-link').click()
@@ -23,10 +23,25 @@ async function measureDesktop(report) {
     start = performance.now()
     work.click()
     const source = await until(() => document.querySelector('a[aria-label="查看原文 旧库手稿"]'))
-    source.click()
-    await until(() => document.querySelector('.reading-text')?.textContent?.startsWith('跨引擎的正文'))
-    const manuscriptMs = performance.now() - start
-    await report({ stage: 'measured', shelfMs, manuscriptMs })
+    const linkReady = performance.now()
+    const manuscript = () => document.querySelector('.reading-text')?.textContent
+    let decoded
+    const observer = new MutationObserver(() => {
+      if (decoded === undefined && manuscript()?.length === 300_007) decoded = performance.now()
+    })
+    observer.observe(document.querySelector('#main'), { childList: true, subtree: true })
+    try {
+      source.click()
+      await until(() => {
+        const text = manuscript()
+        return text?.length === 300_007 && text.startsWith('跨引擎的正文') && text.endsWith('尾')
+      })
+      const ready = performance.now()
+      await report({ stage: 'measured', shelfMs, manuscriptMs: ready - start,
+        overviewMs: linkReady - start, decodedMs: (decoded ?? ready) - linkReady, frameMs: ready - (decoded ?? ready) })
+    } finally {
+      observer.disconnect()
+    }
     window.newWorldDesktop.closeWindow()
   } catch (error) {
     await report({ stage: 'failed', error: String(error) })

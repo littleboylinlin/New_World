@@ -99,7 +99,7 @@ async function sample(executable, root, engine) {
   void exited.catch(() => {})
   const timeout = setTimeout(() => app.kill(), 40_000)
   const log = createInterface({ input: app.stdout })
-  let homepageMs
+  let homepage
   let idle
   let measured
   try {
@@ -107,7 +107,7 @@ async function sample(executable, root, engine) {
       if (!line.startsWith(samplePrefix)) continue
       const result = JSON.parse(line.slice(samplePrefix.length))
       if (result.stage === 'ready') {
-        homepageMs = performance.now() - start
+        homepage = { homepageMs: performance.now() - start, rendererMs: result.rendererMs, focused: result.focused }
         idle = delay(3000).then(() => memory(app.pid, before, engine))
         void idle.catch(() => {})
       } else if (result.stage === 'measured') {
@@ -117,8 +117,9 @@ async function sample(executable, root, engine) {
       }
     }
     const [code] = await exited
-    if (code !== 0 || !measured || homepageMs === undefined) throw new Error(`${engine} exited before completing the benchmark (code ${code})`)
-    return { homepageMs, shelfMs: measured.shelfMs, manuscriptMs: measured.manuscriptMs, idle: await idle }
+    if (code !== 0 || !measured || !homepage) throw new Error(`${engine} exited before completing the benchmark (code ${code})`)
+    const { shelfMs, manuscriptMs, overviewMs, decodedMs, frameMs } = measured
+    return { ...homepage, shelfMs, manuscriptMs, overviewMs, decodedMs, frameMs, idle: await idle }
   } finally {
     clearTimeout(timeout)
     log.close()
