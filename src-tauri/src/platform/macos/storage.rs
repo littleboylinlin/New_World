@@ -37,7 +37,7 @@ fn path_in(url: Option<Retained<NSURL>>) -> Option<PathBuf> {
 }
 
 fn copy_managed_store(root: &Path, mtm: MainThreadMarker, imported: bool) -> Result<()> {
-    let managed = WKWebsiteDataStore::defaultDataStore(mtm);
+    let managed = unsafe { WKWebsiteDataStore::defaultDataStore(mtm) };
     if !managed.respondsToSelector(sel!(_configuration)) {
         return Err("The earlier WKWebView profile cannot be copied on this macOS version".into());
     }
