@@ -291,6 +291,7 @@ export function mountSettingsView(
   let locked = false
   let loaded = false
   let activeCategory: SettingsCategory = 'general'
+  let providersLoaded = !window.__NEW_WORLD_TAURI__
   let returnHash = readStoredReturnHash()
   let pendingHeadingFocus = false
 
@@ -328,7 +329,7 @@ export function mountSettingsView(
     void refreshCapture?.()
     void refreshLogin?.()
     void refreshAi?.()
-    void refreshProviders()
+    if (providersLoaded) void refreshProviders()
     void refreshStyles()
   }
 
@@ -336,6 +337,10 @@ export function mountSettingsView(
     const changed = category !== activeCategory
     activeCategory = category
     if (!fromWithinSettings) refreshAll()
+    if (category === 'ai' && !providersLoaded) {
+      providersLoaded = true
+      void refreshProviders()
+    }
 
     for (const [id, link] of navLinks) {
       if (id === category) link.setAttribute('aria-current', 'page')
@@ -377,7 +382,7 @@ export function mountSettingsView(
   mountUpdateView(updateCard, saveBeforeLeaving, () => openCategory('updates'), setBusy)
   const refreshBackups = mountBackupView(backupCard, saveBeforeLeaving, setBusy)
   const refreshAi = aiCard && mountAiSettings(aiCard)
-  const refreshProviders = mountProviderSettings(providerCard, routingCard)
+  const refreshProviders = mountProviderSettings(providerCard, routingCard, providersLoaded)
   const refreshStyles = mountStyleLibrary(styleCard)
 
   language.addEventListener('change', () => { applyLanguage.disabled = language.value === locale })
