@@ -20,13 +20,16 @@ impl Languages {
     pub fn new(app_data: &Path) -> Result<Self, String> {
         let root = app_data.join("NewWorld-languages");
         let saved = load_json(&root.join("language.json"));
-        let system = sys_locale::get_locale().unwrap_or_default();
-        let system = system.split(['-', '_']).next().unwrap_or_default();
         let selected = match saved["locale"].as_str() {
             Some("zh-CN") => "zh-CN",
             Some("en") => "en",
-            _ if system.eq_ignore_ascii_case("zh") => "zh-CN",
-            _ => "en",
+            _ => {
+                let system = sys_locale::get_locale().unwrap_or_default();
+                match system.split(['-', '_']).next() {
+                    Some(language) if language.eq_ignore_ascii_case("zh") => "zh-CN",
+                    _ => "en",
+                }
+            }
         };
         let store = Self {
             root,
@@ -74,10 +77,10 @@ impl Languages {
                 pack
             }
         };
-        write_json(
-            &self.root.join("language.json"),
-            &json!({ "locale": locale }),
-        )?;
+        let selection = self.root.join("language.json");
+        if load_json(&selection)["locale"] != locale {
+            write_json(&selection, &json!({ "locale": locale }))?;
+        }
         *current = pack.clone();
         Ok(pack)
     }
