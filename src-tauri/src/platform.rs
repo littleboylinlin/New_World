@@ -1,9 +1,54 @@
-use tauri::AppHandle;
+use tauri::{AppHandle, Theme};
 
 #[cfg(target_os = "macos")]
 pub mod macos;
 #[cfg(windows)]
 mod windows;
+
+#[cfg(windows)]
+pub fn system_theme() -> Theme {
+    use windows_registry::CURRENT_USER;
+
+    let dark = CURRENT_USER
+        .open(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+        .and_then(|key| key.get_u32("AppsUseLightTheme"))
+        .ok()
+        == Some(0);
+    if dark {
+        Theme::Dark
+    } else {
+        Theme::Light
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn system_theme() -> Theme {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+    use objc2_foundation::{NSArray, NSString};
+
+    let Some(main) = MainThreadMarker::new() else {
+        return Theme::Light;
+    };
+    let dark = NSString::from_str("NSAppearanceNameDarkAqua");
+    let names = NSArray::from_slice(&[&*NSString::from_str("NSAppearanceNameAqua"), &*dark]);
+    let application = NSApplication::sharedApplication(main);
+    if application
+        .effectiveAppearance()
+        .bestMatchFromAppearancesWithNames(&names)
+        .as_deref()
+        == Some(dark.as_ref())
+    {
+        Theme::Dark
+    } else {
+        Theme::Light
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn system_theme() -> Theme {
+    Theme::Light
+}
 
 #[cfg(target_os = "macos")]
 pub fn menu(app: &AppHandle) -> tauri::Result<()> {

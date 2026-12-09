@@ -89,6 +89,7 @@ fn builder<'a>(app: &'a AppHandle, label: &str, page: &str) -> Builder<'a> {
     let shell = app.state::<Shell>();
     let saved = load_json(&shell.appearance);
     let selected = &saved["theme"];
+    let selected_theme = theme(selected);
     let dev_url = app.config().build.dev_url.clone();
     let opener = app.clone();
     let info = json!({
@@ -102,8 +103,11 @@ fn builder<'a>(app: &'a AppHandle, label: &str, page: &str) -> Builder<'a> {
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
         .title("New World")
         .disable_drag_drop_handler()
-        .theme(theme(selected))
-        .background_color(background(selected, Theme::Light))
+        .theme(selected_theme)
+        .background_color(background(
+            selected,
+            selected_theme.unwrap_or_else(crate::platform::system_theme),
+        ))
         .data_directory(paths.native.join(crate::location::WEB_DATA))
         .initialization_script(format!(
             "Object.defineProperty(window, '__NEW_WORLD_TAURI__', {{ value: {info} }});"
