@@ -30,17 +30,17 @@ export async function exportElectron(root) {
   })
   const app = spawn(electronBinary, ['.'], { env: environment(root), stdio: ['ignore', 'ignore', 'inherit'] })
   const exited = once(app, 'exit')
-  let contents
   try {
     await expect.poll(async () => {
-      contents = await readFile(path).catch(() => null)
+      const contents = await readFile(path).catch(() => null)
       return Boolean(contents && !prior?.equals(contents))
     }, { timeout: 30_000 }).toBe(true)
   } finally {
     if (app.exitCode === null && app.signalCode === null) app.kill()
     await exited
   }
-  const lines = contents.toString('utf8').trimEnd().split('\n')
+  // A normal Electron shutdown may replace the startup export one last time.
+  const lines = (await readFile(path, 'utf8')).trimEnd().split('\n')
   const checksum = JSON.parse(lines.pop()).sha256
   expect(checksum).toBe(createHash('sha256').update(lines.join('\n') + '\n').digest('hex'))
   expect(JSON.parse(lines[0])).toMatchObject({ kind: 'header', format: 'NewWorld', schema: 1, sourceVersion: '0.32.1' })
