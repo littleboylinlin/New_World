@@ -9,7 +9,7 @@
 | `src/library.ts` 和 `src/documents/` 提供写作库、素材库、归档、回收站、作品信息、多版本和章节管理。单作品搜索、分屏、定时历史版本、字体、页面模式与窗口对照沿用同一书库。 | 复用原模块和 IndexedDB 结构。现有浏览器用例保留。Tauri 已覆盖旧库原稿读取和部分编辑器流程。所有独立窗口、键盘输入法及历史版本还须在三种实际安装包中逐项复测。 |
 | `src/reader-view.ts` 和 `src/annotations/` 提供原文阅读、批注的选区创建、悬浮、切换显示、跳转和重启后恢复。 | 共用前端保留。Electron 安装版的原生用例继续运行。Tauri 三平台的完整批注用例未验证。 |
 | `src/foreshadowing/` 提供伏笔新增、编辑、自动保存、分作品筛选、关联章节、备份及导入导出。 | 共用实现保留。原 Chromium 和浏览器 WebKit 测试继续运行。Tauri 三平台的完整伏笔用例未验证。 |
-| `src/ideas/`、`src/tasks/` 和 `desktop/ipc-guard.cjs` 管理灵感、任务、提醒、定期任务、浏览器和系统通知。 | 共用书库和界面保留，原生通知权限只向主窗口开放。主窗口已接回选区右键保存灵感。已在 Windows 验证正文选区存灵感。休眠唤醒、系统通知及打开指定任务待平台验收。 |
+| `src/ideas/`、`src/tasks/` 和 `desktop/ipc-guard.cjs` 管理灵感、任务、提醒、定期任务、浏览器和系统通知。 | 共用书库和界面保留。macOS 嵌入式 WKWebView 由系统通知中心接管提醒，主窗口读取和请求权限，点通知回到原任务页。已在 Windows 验证正文选区存灵感。实际通知授权、投递、唤醒及通知点击仍待系统验收。 |
 | `desktop/project-files.cjs`、`desktop/main.cjs` 提供中文路径、读写上限、一次性文件句柄、防覆盖当前脏稿、打开文件时调度已有窗口。前端保存并导入 `.newworld` 和多种原稿、电子书格式。 | `project.rs`、`files.rs` 保留限长、一次性令牌、分块传输及原子写入，共用项目与书库格式。Windows 与两种 macOS 已从中文路径冷启动导入工程，经系统文件关联热打开并验证正文保持原样。各原稿格式完整回归待补。 |
 | `src/documents/export.ts` 的文本、Markdown、HTML、DOCX、EPUB 及 PDF；Electron PDF 走 `printToPDF({printBackground:false, preferCSSPageSize:true})`。 | 非 PDF 导出复用原实现。实际 WebView2 和两种 WKWebView 已通过两页 A4 和正文提取。三组 runner 都通过原导出界面的封面用例，验证中文标题、作者、副标题、简介与正文分页。其余版式、图片、字体与实际文件选择器待逐项验收。 |
 | `desktop/window-theme.cjs`、`desktop/language.cjs` 和设置页提供系统/手动主题、深色冷启动、英语与中文语言包、离线重启与界面偏好。 | Rust 读取原生偏好，共用主题及语言设置。原外观偏好经过三平台迁移测试。主题首帧、独立子窗口继承、离线语言安装及所有菜单文案的 Tauri 原生回归尚未齐全。 |
@@ -18,11 +18,11 @@
 
 | v0.32.0 行为及源码 | Tauri 实现与验证状态 |
 | --- | --- |
-| `desktop/web-pane.cjs`、`src/documents/web-keep.ts` 的分屏、移动抽屉、单块隔离会话、地址栏、后退/前进/刷新/停止、同块弹窗、证书错误、拒绝设备与位置权限、阻止本地文件和非网页协议。 | `web_pane/` 提供 WebView2 InPrivate 与 WKWebView 非持久化子视图。三平台安装包覆盖关闭重开后 Cookie、Local Storage 和 IndexedDB 隔离，阻止本地文件和脚本地址，并显示不可信证书错误。WKWebView 同时验证两个网页块隔离及无书库 IPC。Apple Silicon 验证下载完毕后覆盖原文件。原生保存对话框、设备权限、弹窗和完整历史行为仍需逐项实测。 |
+| `desktop/web-pane.cjs`、`src/documents/web-keep.ts` 的分屏、移动抽屉、单块隔离会话、地址栏、后退/前进/刷新/停止、同块弹窗、证书错误、拒绝设备与位置权限、阻止本地文件和非网页协议。 | `web_pane/` 提供 WebView2 InPrivate 与 WKWebView 非持久化子视图。三种架构验收了隔离 Cookie、Local Storage 和 IndexedDB、阻止本地文件和脚本地址、显示不可信证书错误、历史前进后退和拒绝设备权限。两种 WKWebView 另验收了网页块之间的会话隔离、拒绝书库 IPC 和下载完成后覆盖原文件。系统保存对话框、弹窗、刷新和停止操作待补齐原生回归。 |
 | 网页可截屏覆盖原生视图，覆盖层关闭后恢复；分隔线、焦点、上下文菜单与原生视图同步；可复制选区、存灵感/任务、总结选区或全页，并由用户决定是否保存链接。 | 复用原分屏布局、覆盖层、保存和总结流程。原生 WebView 提供选区、标题、正文和截图，三平台验证真实快照与正文读取。仍须对照原套件验证缩放、覆盖恢复、拖动分隔线、原生焦点、下载和选区写入全过程。 |
 | `desktop/spelling.cjs`、`desktop/main.cjs` 的离线美式/英式字典、已知语言 `.bdic` 文件和链接导入、校验、移除和延迟清理。编辑器右键推荐、更正、加入个人词典。 | Rust 还原原 `.bdic` 词条和词缀，使用 Hunspell，保留个人词典及校验格式。原字典设置和原生更正菜单已接回。macOS 继续使用系统拼写，选区菜单调用 AppKit 获取建议。Windows 已验证旧词典列表、移除、正文标记、原生右键更正和学习词汇重启后仍可用。Linux 已验证词形及个人词典。Apple Silicon 已验证系统建议，Mac 的实际菜单选择与标记待验收。实际导入对话框、链接跳转及所有语言词典待复测。 |
 | `desktop/ai-store.cjs` 管理本地 v1 开关、端口、令牌、角色权限、作品范围、审计清理。 | Rust 读写同一 `NewWorld-ai.json` 和 `NewWorld-ai-audit.jsonl`，令牌只保存 SHA-256，设置入口已接回原界面。Linux 原生验证既有令牌、换发立即生效、写入审计和关闭监听。 |
-| `desktop/ai-bridge.cjs` 和 `src/ai/executor.ts` 的 v1 路由、回环监听、浏览器来源拒绝、作品授权、串行请求、最多 20 条待确认请求、等待/轮询、变相删除保护、历史和回收站限制。 | Rust 保留原路由协议并调度同一执行器。Linux 和已安装的 WebView2 覆盖完整端点清单、拦截浏览器来源、历史保护、拒绝合成确认、人工拒绝和批准、重复批准、20 条待确认上限。两种 macOS 的实际 WKWebView 通过合成点击拒绝用例。macOS 本人批准、原版工作内全路由组合、超时和撤权竞态还须补齐原生回归。 |
+| `desktop/ai-bridge.cjs` 和 `src/ai/executor.ts` 的 v1 路由、回环监听、浏览器来源拒绝、作品授权、串行请求、最多 20 条待确认请求、等待/轮询、变相删除保护、历史和回收站限制。 | Rust 保留原路由协议并调度同一执行器。Linux 和已安装的 WebView2 覆盖完整端点清单、拦截浏览器来源、历史保护、拒绝合成确认、拒绝和批准、重复批准、20 条待确认上限。两种 macOS 的实际 WKWebView 均拒绝脚本尝试的合成点击，接受 AppKit 发送的原生点击，并记录人工确认审计。macOS 的全路由组合、超时和撤权竞态还须补齐原生回归。 |
 | `desktop/ai-provider.cjs` 提供应用到模型的协议适配、密钥、取消、设定窗口权限和流式读写。 | Tauri 使用共用适配器及原生 HTTP，经不同窗口权限调用。已测试流式取消及安装后书稿对话。系统凭据迁移见下一节。 |
 
 ## 数据、窗口与系统集成
@@ -63,6 +63,21 @@
 
 两个 Tauri 安装包使用相同 Release 二进制，安装到已有 WebView2 的机器后大小相同。安装包相差 282.92 MiB，差异来自 WebView2 离线安装器和引导程序。引导包在缺少 WebView2 的机器上需要联网下载。大陆初装、无网及网络中断的行为未验证。本轮 Tauri 的首页和书架耗时较长，打开原稿的中位数接近，私有提交内存较低，工作集总量较高。之前同型号 runner 测得 Tauri 首页更快，两次数据均保留。[五轮原始样本](https://github.com/littleboylinlin/New_World/actions/runs/48255876148/job/148137327414) · [上一组 Windows 同机数据](https://github.com/littleboylinlin/New_World/actions/runs/48044254648/job/147401187362)
 
+`fb62b87` 在另一台 Windows Server 2025 runner 上复测。主机为 Intel Xeon Platinum 8370C、4 个逻辑处理器和约 16 GiB 内存。两版各预热一次，使用相同原稿交错测量五次。通过 Windows 原生点击打开作品和原稿，用可访问性树确认完整正文。
+
+| 指标 | Electron v0.32.0 | Tauri Release `fb62b87` |
+| --- | ---: | ---: |
+| 完整离线安装包 | 100.86 MiB | 293.66 MiB |
+| WebView2 引导安装包 | — | 10.73 MiB |
+| 应用安装目录 | 318.60 MiB | 25.73 MiB |
+| 首页启动中位数 | 903.7 ms | 866.0 ms |
+| 打开写作书架中位数 | 108.7 ms | 159.2 ms |
+| 从书架打开原稿中位数 | 293.8 ms | 384.9 ms |
+| 空闲私有提交内存中位数 | 184.14 MiB | 131.76 MiB |
+| 空闲工作集之和中位数 | 378.55 MiB | 373.76 MiB |
+
+本轮 Tauri 的首页启动稍快，书架和原稿打开较慢，空闲私有提交较低。两种 Tauri 安装包的应用目录占用相同。[五轮原始样本](https://github.com/littleboylinlin/New_World/actions/runs/48265527720/job/148169836447)
+
 ## macOS Release 同机实测
 
 分别在 macOS 15 Apple Silicon 和 Intel runner 上安装 Electron v0.32.0 与 Tauri `7807276` 的 Release DMG。两版构建均接入测试观察器。Electron 从 `fc5763d` 构建。每组使用同一台 runner、同一书库和同一份 300 kB UTF-8 原稿，关闭开场动画，预热后交错测量五次。该测试原稿包含一个约 30 万字符的连续长串，用来测量完整读取及换行。观察器在首页、书架和完整原稿正文就绪时记录时间。表中使用中位数。空闲内存取首页空闲三秒后的 RSS 之和，计入 WKWebView 的独立 WebKit 进程，可能包含共享内存。安装占用使用 `du -sk`。
@@ -77,12 +92,37 @@
 | 原稿写入页面到下一帧中位数 | 13.10 ms | 557.00 ms | 15.60 ms | 765.00 ms |
 | 空闲 RSS 之和中位数 | 438.95 MiB | 240.84 MiB | 324.51 MiB | 174.45 MiB |
 
-Apple M1 runner 为虚拟机，提供 3 个逻辑处理器与 7 GiB 内存。Intel runner 提供 4 个逻辑处理器与 14 GiB 内存。两种 Tauri 构建的 DMG、安装占用与空闲 RSS 均下降。完整正文写入页面后到下一帧仍有较长等待。Apple Silicon 的首页启动仍较慢。日常分段原稿、编辑输入、导入和 PDF 导出目前缺少同机性能采样。[Apple Silicon 原始样本](https://github.com/littleboylinlin/New_World/actions/runs/48255876257/job/148137328489) · [Intel 原始样本](https://github.com/littleboylinlin/New_World/actions/runs/48255876257/job/148137328037) · [前一轮样本](https://github.com/littleboylinlin/New_World/actions/runs/48253599985)
+Apple M1 runner 为虚拟机，提供 3 个逻辑处理器与 7 GiB 内存。Intel runner 提供 4 个逻辑处理器与 14 GiB 内存。两种 Tauri 构建的 DMG、安装占用与空闲 RSS 均下降。完整正文写入页面后到下一帧仍有较长等待。Apple Silicon 的首页启动仍较慢。[Apple Silicon 原始样本](https://github.com/littleboylinlin/New_World/actions/runs/48255876257/job/148137328489) · [Intel 原始样本](https://github.com/littleboylinlin/New_World/actions/runs/48255876257/job/148137328037) · [前一轮样本](https://github.com/littleboylinlin/New_World/actions/runs/48253599985)
+
+`ba103a6` 复测加入了约 30 万字符的分段中文原稿。每组连续长文和分段原稿各预热一次，各交错测量五次。同一组的两个桌面版读取相同字节。分段原稿结果如下。
+
+| 指标 | Apple M1 Electron | Apple M1 Tauri | Intel i7-8700B Electron | Intel i7-8700B Tauri |
+| --- | ---: | ---: | ---: | ---: |
+| 首页启动中位数 | 748.50 ms | 2566.15 ms | 998.21 ms | 908.40 ms |
+| 打开写作书架中位数 | 31.60 ms | 41.00 ms | 31.00 ms | 57.00 ms |
+| 从书架打开原稿中位数 | 50.50 ms | 331.00 ms | 59.80 ms | 395.00 ms |
+| 正文写入页面到下一帧中位数 | 8.40 ms | 239.00 ms | 7.10 ms | 328.00 ms |
+| 空闲 RSS 之和中位数 | 437.61 MiB | 199.47 MiB | 321.14 MiB | 145.48 MiB |
+
+两种 Mac 的原稿预览仍较慢，大部分等待发生在正文写入页面之后。将归档和富文本批注代码移至使用时加载后，对比 `ba103a6` 与 `6334d85` 的 Vite Release 产物，Tauri 首页静态依赖的未压缩 JavaScript 从 1,294,595 字节减至 528,412 字节，约减少 59%。[Apple Silicon 样本](https://github.com/littleboylinlin/New_World/actions/runs/48261515491/job/148156294874) · [Intel 样本](https://github.com/littleboylinlin/New_World/actions/runs/48261515491/job/148156294211)
+
+`6fe4f3a` 在相同两种原稿下重测，并增加两页 A4 PDF。两版对相同的打印内容分别运行原生 PDF 导出。观察器提供临时输出路径，从发起打印计时至文件写完，随后逐份校验页数、页面尺寸和正文。
+
+| 场景及指标 | Apple M1 Electron | Apple M1 Tauri | Intel i7-8700B Electron | Intel i7-8700B Tauri |
+| --- | ---: | ---: | ---: | ---: |
+| 连续长文 · 首页 | 1219.58 ms | 3168.40 ms | 999.82 ms | 778.81 ms |
+| 连续长文 · 打开原稿 | 316.20 ms | 728.00 ms | 70.00 ms | 681.00 ms |
+| 连续长文 · PDF | 307.00 ms | 623.00 ms | 245.60 ms | 646.00 ms |
+| 分段原稿 · 首页 | 1050.59 ms | 3190.66 ms | 1188.16 ms | 908.37 ms |
+| 分段原稿 · 打开原稿 | 325.90 ms | 460.00 ms | 72.40 ms | 437.00 ms |
+| 分段原稿 · PDF | 529.10 ms | 320.00 ms | 750.90 ms | 380.00 ms |
+
+同一 PDF 样例在不同测试组的计时有明显波动。配对结果显示两种 Mac 的 Tauri 长文预览仍慢于 Electron，Apple Silicon 的启动耗时仍待改善。Windows 同一提交的 Release 安装包已生成，辅助功能调用未能打开工作详情，采样提前停止。上节保留此前两版各完成五次的 Windows 数据。[Apple Silicon 样本](https://github.com/littleboylinlin/New_World/actions/runs/48263897658/job/148164315215) · [Intel 样本](https://github.com/littleboylinlin/New_World/actions/runs/48263897658/job/148164315788) · [Windows 样本](https://github.com/littleboylinlin/New_World/actions/runs/48263897684/job/148164315062)
 
 ## 发布阻塞项
 
 - **macOS 系统版本与授权**。自选目录使用 WebKit 存储配置，仍需验证 macOS 13、14、系统升级、外接磁盘和断电恢复。使用正式签名安装包核对应用覆盖、钥匙串、开机启动和登录授权。
 - **安装和生产渠道**。需要用正式签名包运行两跳旧版迁移、Tauri 后续更新、失败回滚、带和不带 WebView2 的 Windows 首装，以及大陆网络下 R2 和备用源下载。生产 R2 仍以 v0.32.0 为已发布基线。
-- **回归和性能**。仍需补齐上表未验证的原生用例，增加日常分段原稿及各平台编辑、导出同机采样，并继续定位 macOS 原稿预览延迟。浏览器 WebKit 的结果只覆盖浏览器。
+- **回归和性能**。仍需补齐上表未验证的原生用例，测量各平台的编辑、导入和导出，并继续定位 macOS 原稿预览延迟。浏览器 WebKit 的结果只覆盖浏览器。
 
 安装包和浏览器回归的具体记录见迁移文档。 [迁移与验证](tauri-migration.md) · [PR 检查](https://github.com/littleboylinlin/New_World/pull/126/checks)

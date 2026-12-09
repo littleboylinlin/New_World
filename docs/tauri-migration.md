@@ -157,6 +157,11 @@ macOS 原位置切换用例还需要 `NEW_WORLD_ELECTRON_TRANSITION_DMG` 和 `NE
 
 | 环境和提交 | 结果 |
 | --- | --- |
+| 实际安装的 WebView2，`6fe4f3a` | 5 项 Rust 测试及 9 项 Playwright 通过。网页实际下载打开了 Windows「另存为」，用例未识别文件名控件。加密备份用例亦在选文件助手超时，本轮未通过。已调整选文件脚本，并让过渡版原目录接管独立于 Playwright 结果执行。[Windows runner](https://github.com/littleboylinlin/New_World/actions/runs/48263897654/job/148164315663) |
+| 实际 WebKitGTK，`6fe4f3a` | 本地重建应用后，9 项原生测试通过。备份、工程、批注、文件夹保存及设定相关的 37 项 Chromium 用例和 119 项 Node 测试通过，包含断网后创建备份。 |
+| GitHub Checks，`ba103a6` | Node、Chromium、浏览器 WebKit、Electron 网页块、Windows 和两种 macOS 的 Electron 安装回归均通过。[完整回归](https://github.com/littleboylinlin/New_World/actions/runs/48261515571) |
+| 实际安装的 WKWebView，`ba103a6` | Apple Silicon 和 Intel 各通过 10 项原生用例、8 项 Rust 测试及 8 项浏览器编辑用例。新增本地 v1 人工确认正向验证，脚本尝试仍被拦截，AppKit 原生点击经原确认界面执行，审计记录确认成功。[Apple Silicon](https://github.com/littleboylinlin/New_World/actions/runs/48261515416/job/148156295958) · [Intel](https://github.com/littleboylinlin/New_World/actions/runs/48261515416/job/148156295311) |
+| 实际安装的 WebView2，`ba103a6` | 11 项原生用例、5 项 Rust 测试及常规安装、原目录更新和卸载通过。Electron 过渡安装器已创建中文目录和桌面快捷方式，独立原目录接管用例在读取旧快捷方式目标时失败，尚未执行到 Tauri 接管。[Windows runner](https://github.com/littleboylinlin/New_World/actions/runs/48261515416/job/148156294761) |
 | 实际安装的 WebView2，Windows x64，`111045e` | 11 项原生用例和 5 项 Rust 测试通过。加密备份从 Electron 恢复到 Tauri，再保存新续写并恢复到 Electron，核对原稿、续写和恢复前快照。原路径覆盖的独立用例停在测试脚本创建快捷方式，尚未验证。[Windows runner](https://github.com/littleboylinlin/New_World/actions/runs/48259610319/job/148149855713) |
 | 实际安装的 WKWebView，`111045e` | Apple Silicon 与 Intel 各通过 10 项原生用例、Rust 测试和 8 项独立浏览器用例。两种架构均用临时签名包从过渡版的更新界面下载、校验、原位置切换并核对原书库。[Apple Silicon](https://github.com/littleboylinlin/New_World/actions/runs/48259610319/job/148149855656) · [Intel](https://github.com/littleboylinlin/New_World/actions/runs/48259610319/job/148149855284) |
 | 实际安装的 WebView2，Windows x64，`43316fb` | 10 项原有原生用例和 5 项 Rust 测试通过。新增加密备份往返用例通过原生对话框及 Electron 到 Tauri 的恢复，反向步骤尚未通过。[Windows runner](https://github.com/littleboylinlin/New_World/actions/runs/48257394129/job/148142397013) |
@@ -173,6 +178,8 @@ macOS 原位置切换用例还需要 `NEW_WORLD_ELECTRON_TRANSITION_DMG` 和 `NE
 既有 WebKit 手机卡片连线测试在 `main` 并发环境也触发过 250 ms 帧间隔阈值。Apple Silicon 在 `d580a37` 有一次正文滚动用例失败，`d938ae8` 已通过。保留原断言和重试配置。若 Mac 浏览器编辑回归再次失败，CI 会使用相同 runner 对照 v0.32.0，并保留本次失败状态。[手机卡片连线基线](https://github.com/littleboylinlin/New_World/actions/runs/47857124595/attempts/1) · [正文滚动失败记录](https://github.com/littleboylinlin/New_World/actions/runs/48217212985/job/148008000495)
 
 `111045e` 的浏览器 WebKit 伏笔用例在添加埋设位置后超时。用同一台 Linux 机器和 Playwright WebKit 各重复三次，本分支与 v0.32.0 各复现一次相同超时。本轮 CI 的章节校对曾出现一处字符移位，重试通过。两版各三次本地校对均通过。[本轮浏览器回归](https://github.com/littleboylinlin/New_World/actions/runs/48259610352/job/148149855368)
+
+`6fe4f3a` 的浏览器 WebKit 手机卡片连线测试两次超过原有 250 ms 帧间隔限制，实测 258 ms 和 289 ms。章节校对一次文字匹配失败，重试通过。断言及重试配置保留。[浏览器 WebKit 回归](https://github.com/littleboylinlin/New_World/actions/runs/48263897707/job/148164315767)
 
 macOS 两种架构的 Release 数据已在同机采集，含安装包、安装占用、首页、书架、原稿和空闲内存。[Release 实测](desktop-parity.md#macos-release-同机实测)
 
