@@ -1,6 +1,8 @@
 (() => {
   let blockedSyntheticClick
   let openedDockCapture = false
+  let apiReady = false
+  const report = (value) => window.__TAURI_INTERNALS__.invoke('desktop_call', { method: 'nativeSmokeResult', args: [value] })
 
   async function probe() {
     const engine = navigator.userAgent
@@ -18,6 +20,13 @@
       return result.capture ? { engine, dockMenu: result.titles } : null
     }
     if (testLocalApi) {
+      if (!apiReady) {
+        const { bridge } = await window.newWorldDesktop.getAiState()
+        if (bridge.error) throw new Error(bridge.error)
+        if (!bridge.running) return null
+        apiReady = true
+        await report({ apiReady })
+      }
       const dialog = document.querySelector('dialog.ai-confirm-dialog[open]')
       if (dialog && blockedSyntheticClick === undefined) {
         dialog.querySelector('.ai-danger-btn').click()
@@ -39,9 +48,7 @@
       try { result = await probe() } catch (error) { result = { error: String(error) } }
       if (!result) await new Promise((resolve) => setTimeout(resolve, 100))
     }
-    await window.__TAURI_INTERNALS__.invoke('desktop_call', {
-      method: 'nativeSmokeResult', args: [result ?? { error: 'Application did not render the expected startup state' }],
-    })
+    await report(result ?? { error: 'Application did not render the expected startup state' })
     window.newWorldDesktop.closeWindow()
   }
   void run()

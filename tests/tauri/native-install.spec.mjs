@@ -212,6 +212,9 @@ test('WKWebView 本地 v1 拒绝通过脚本确认的删除请求', async () => 
     app = run(root, { api: true })
     void app.catch(() => {})
     await expect.poll(async () => {
+      try { return JSON.parse(await readFile(join(root, 'native-smoke.json'), 'utf8')) } catch { return {} }
+    }, { timeout: 25_000 }).toMatchObject({ apiReady: true })
+    await expect.poll(async () => {
       try { return (await fetch(endpoint + '/health')).status } catch { return 0 }
     }).toBe(200)
     const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' }
