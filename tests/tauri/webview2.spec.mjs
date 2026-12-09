@@ -3,12 +3,14 @@ import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { access, copyFile, mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { chromium, expect, test } from '@playwright/test'
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import { desktopBookChatFlow } from '../desktop/book-chat-flow.mjs'
 import { openWebPane, partitionFiles, startSite } from '../desktop/web-helpers.mjs'
+import { editWorkInformation, editorAction, openVersion } from '../editor-helpers.mjs'
 import { fakeAiService } from '../helpers/fake-ai.mjs'
 import { startWork } from '../navigation-helpers.mjs'
 import { seedLocalApi, verifyLocalApi } from './local-api.mjs'
@@ -23,10 +25,10 @@ const execute = promisify(execFile)
 const chooseMenuItem = (pid, label) => execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
   fileURLToPath(new URL('./windows-menu.ps1', import.meta.url)), '-AppProcessId', String(pid), '-Item', label], { timeout: 15_000 })
 
-async function start(profile) {
+async function start(profile, args = []) {
   const port = await freePort()
   const endpoint = `http://127.0.0.1:${port}`
-  const child = spawn(tauriBinary, [], {
+  const child = spawn(tauriBinary, args, {
     env: {
       ...process.env,
       NEW_WORLD_TAURI_TEST_APP_DATA: profile,
@@ -152,6 +154,76 @@ test('WebView2 使用 Rust 本地 v1 服务和原有确认界面', async () => {
     const page = await app.firstWindow()
     await expect(page.locator('#main')).toContainText('最近项目')
     await verifyLocalApi(page.evaluate.bind(page), (selector) => page.locator(selector).click(), root, port)
+  } finally {
+    try { await app?.close() } finally { await rm(root, { recursive: true, force: true, maxRetries: 5 }) }
+  }
+})
+
+test('Windows 工程文件冷启动和系统热打开保留正文，原导出界面生成带封面的 PDF', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'new-world-webview2-project-'))
+  const project = join(root, '中文 ✦ 雾港.newworld')
+  let app
+  try {
+    await settings(root)
+    await copyFile(resolve('docs/examples/雾港.newworld'), project)
+    app = await start(root, [project])
+    const page = await app.firstWindow()
+    const preview = page.getByRole('dialog', { name: '导入工程预览' })
+    await expect(preview).toContainText('3 个章节 · 2 个编辑版本')
+    await preview.getByLabel('导入方式').selectOption('preserve')
+    await preview.getByRole('button', { name: '确认导入' }).click()
+    await expect(preview).toBeHidden()
+    await editWorkInformation(page)
+    const information = page.getByRole('dialog', { name: '编辑作品信息', exact: true })
+    await information.getByLabel('作者', { exact: true }).fill('Desktop Author')
+    await information.getByLabel('副标题', { exact: true }).fill('Desktop subtitle')
+    await information.getByLabel('作品简介', { exact: true }).fill('Desktop introduction.\n\nSecond paragraph.')
+    await information.getByRole('button', { name: '保存作品信息', exact: true }).click()
+    await openVersion(page, '初稿')
+    const editor = page.getByRole('textbox', { name: '章节正文', exact: true })
+    await expect(editor).toContainText('灯塔亮了。')
+    await editor.fill('Desktop project manuscript.')
+    await editor.press('Control+s')
+    await expect(page.locator('.save-status')).toHaveText('已保存')
+    await editorAction(page, '导出')
+    const form = page.getByRole('dialog', { name: '导出编辑稿' })
+    await form.getByRole('radio', { name: 'PDF', exact: true }).check()
+    for (const label of ['作品标题及副标题', '作者', '作品简介']) {
+      const option = form.getByRole('checkbox', { name: label, exact: true })
+      await expect(option).not.toBeChecked()
+      await option.check()
+    }
+    await form.getByRole('button', { name: '开始导出', exact: true }).click()
+    await expect(form).toBeHidden()
+    const pdf = getDocument({ data: new Uint8Array(await readFile(join(root, 'export-smoke.pdf'))), useSystemFonts: true })
+    try {
+      const document = await pdf.promise
+      expect(document.numPages).toBeGreaterThanOrEqual(2)
+      const body = async (page) => (await (await document.getPage(page)).getTextContent()).items.map(({ str }) => str).join(' ')
+      const cover = await body(1)
+      expect(cover).toContain('Desktop Author')
+      expect(cover).toContain('Desktop subtitle')
+      expect(cover).toContain('Second paragraph.')
+      expect(cover).not.toContain('Desktop project manuscript.')
+      expect(await body(2)).toContain('Desktop project manuscript.')
+    } finally { await pdf.destroy() }
+
+    await editor.fill('系统热打开时仍在编辑的正文。')
+    await execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      "$prog = (Get-Item 'Registry::HKEY_CLASSES_ROOT\\.newworld').GetValue(''); " +
+      "$handler = (Get-Item ('Registry::HKEY_CLASSES_ROOT\\' + $prog + '\\shell\\open\\command')).GetValue(''); " +
+      "if (!$handler -or !$handler.Contains($env:NEW_WORLD_TAURI_BINARY)) { throw 'The installer did not register the project handler' }; " +
+      'Start-Process -FilePath $env:NEW_WORLD_PROJECT_FILE'], {
+      env: { ...process.env, NEW_WORLD_TAURI_BINARY: tauriBinary, NEW_WORLD_PROJECT_FILE: project, NEW_WORLD_TAURI_TEST_APP_DATA: root },
+      timeout: 20_000,
+    })
+    await expect(preview).toContainText('ID 冲突')
+    await expect(editor).toHaveText('系统热打开时仍在编辑的正文。')
+    await preview.getByRole('button', { name: '取消', exact: true }).click()
+    await editor.press('Control+s')
+    await expect(page.locator('.save-status')).toHaveText('已保存')
+    await page.reload()
+    await expect(editor).toHaveText('系统热打开时仍在编辑的正文。')
   } finally {
     try { await app?.close() } finally { await rm(root, { recursive: true, force: true, maxRetries: 5 }) }
   }
