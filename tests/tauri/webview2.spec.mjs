@@ -344,9 +344,12 @@ test('Windows 继承旧版启动项并遵守系统禁用状态', async () => {
     await reg('add', approvals, '/v', name, '/t', 'REG_BINARY', '/d', '030000000000000000000000', '/f')
     app = await start(root)
     const page = await app.firstWindow()
+    await expect.poll(() => readFile(markerPath(root), 'utf8').then(JSON.parse).then(({ status }) => status).catch(() => null), {
+      timeout: 20_000, message: 'The first launch should finish importing the legacy library before adopting its login setting',
+    }).toBe('ready')
     await expect(page.locator('#main')).toContainText('最近项目')
     expect(await page.evaluate(() => window.newWorldDesktop.getLoginItem())).toBe('off')
-    expect((await reg('query', run, '/v', name)).stdout).toContain(`"${tauriBinary}" --background-login`)
+    await expect.poll(async () => (await reg('query', run, '/v', name)).stdout).toContain(`"${tauriBinary}" --background-login`)
     expect((await reg('query', legacy, '/v', backup)).stdout).toContain(older)
     expect(await page.evaluate(() => window.newWorldDesktop.setLoginItem(true))).toBe('on')
     expect(await page.evaluate(() => window.newWorldDesktop.setLoginItem(false))).toBe('off')
