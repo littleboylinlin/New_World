@@ -1,11 +1,12 @@
 import { access, readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { editWorkInformation } from '../editor-helpers.mjs'
 import { seedElectron, startElectron } from './migration.mjs'
 import { settings } from './native.mjs'
 
 const password = 'harbour-backup-验收'
+const editionName = '新版备份中的续写'
+const editionText = '这段续写从 WebView2 返回 Electron 后仍然完整。'
 
 async function backupPanel(page) {
   await page.evaluate(() => { location.hash = '#/settings/backup' })
@@ -87,11 +88,14 @@ export async function backupRoundTrip(root, startTauri, chooseFile) {
     await expectManuscript(newPage, '旧库手稿')
 
     await newPage.getByRole('link', { name: '返回续写项目' }).click()
-    await editWorkInformation(newPage)
-    const information = newPage.getByRole('dialog', { name: '编辑作品信息', exact: true })
-    await information.getByLabel('作品名', { exact: true }).fill('新版备份中的手稿')
-    await information.getByRole('button', { name: '保存作品信息', exact: true }).click()
-    await expect(newPage.getByRole('heading', { name: '新版备份中的手稿', exact: true })).toBeVisible()
+    await newPage.getByRole('button', { name: '新建续写', exact: true }).click()
+    const form = newPage.getByRole('dialog', { name: '新建续写', exact: true })
+    await form.getByRole('textbox', { name: '续写名称', exact: true }).fill(editionName)
+    await form.getByRole('button', { name: '开始续写' }).click()
+    const body = newPage.getByRole('textbox', { name: '章节正文', exact: true })
+    await body.fill(editionText)
+    await body.press('Control+s')
+    await expect(newPage.locator('.save-status')).toHaveText('已保存')
     await backupPanel(newPage)
     const newBackup = await backUp(newPanel, newFolder)
 
@@ -100,7 +104,10 @@ export async function backupRoundTrip(root, startTauri, chooseFile) {
     }, newBackup)
     await restore(oldPage, oldPanel, async () => {})
     expect((await readdir(oldFolder)).some((name) => name.startsWith('New-World-before-restore-'))).toBe(true)
-    await expectManuscript(oldPage, '新版备份中的手稿')
+    await expectManuscript(oldPage, '旧库手稿')
+    await oldPage.getByRole('link', { name: '返回续写项目' }).click()
+    await oldPage.getByRole('link', { name: editionName, exact: true }).click()
+    await expect(oldPage.getByRole('textbox', { name: '章节正文', exact: true })).toHaveText(editionText)
     await access(oldBackup)
     expect((await stat(newBackup)).size).toBeGreaterThan(0)
   } finally {
