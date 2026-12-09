@@ -16,7 +16,7 @@ test.skip(process.platform !== 'darwin', 'Requires the actual WKWebView in the m
 
 const security = promisify(execFile)
 
-async function run(root, { pdf = false, api = false, dock = false, spelling = false, site, project } = {}) {
+async function run(root, { pdf = false, api = false, dock = false, spelling = false, reminders = false, site, project } = {}) {
   const output = join(root, 'native-smoke.json')
   await unlink(output).catch((error) => { if (error.code !== 'ENOENT') throw error })
   const app = spawn(tauriBinary, project ? [project] : [], {
@@ -24,6 +24,7 @@ async function run(root, { pdf = false, api = false, dock = false, spelling = fa
       ...process.env, NEW_WORLD_TAURI_TEST_APP_DATA: root, NEW_WORLD_TAURI_NATIVE_SMOKE: '1', NEW_WORLD_DISABLE_INTRO: '1',
       ...(pdf ? { NEW_WORLD_TAURI_PDF_SMOKE: '1' } : {}), ...(api ? { NEW_WORLD_TAURI_API_SMOKE: '1' } : {}),
       ...(dock ? { NEW_WORLD_TAURI_DOCK_SMOKE: '1' } : {}),
+      ...(reminders ? { NEW_WORLD_TAURI_REMINDERS_SMOKE: '1' } : {}),
       ...(spelling ? { NEW_WORLD_TAURI_SPELLING_SMOKE: '1' } : {}),
       ...(project ? { NEW_WORLD_TAURI_PROJECT_SMOKE: '1' } : {}),
       ...(site ? { NEW_WORLD_TAURI_WEB_SMOKE_SITE: JSON.stringify({ http: site.url, https: site.secureUrl, attachment: webAttachment }) } : {}),
@@ -311,6 +312,19 @@ test('WKWebView 写出带正文的两页 A4 PDF', async () => {
     await exportElectron(root)
     expect((await run(root, { pdf: true })).library).toEqual(expectedLibrary)
     await verifyPdf(root)
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+test('WKWebView 的原提醒设置显示 macOS 系统通知权限', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'new-world-macos-reminders-'))
+  try {
+    await settings(root)
+    expect((await run(root, { reminders: true })).reminders).toEqual({
+      permission: expect.stringMatching(/^(default|denied|granted)$/),
+      canEnable: true,
+    })
   } finally {
     await rm(root, { recursive: true, force: true, maxRetries: 5 })
   }

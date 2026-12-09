@@ -93,6 +93,11 @@ interface Window {
     readProject?: (token: string) => Promise<{ name: string; bytes: Uint8Array }>
     saveProject?: (name: string, bytes: Uint8Array) => Promise<boolean>
     savePdf?: (name: string, marginMm: number) => Promise<void>
+    taskReminders?: {
+      permission: () => Promise<NotificationPermission | 'unsupported'>
+      requestPermission: () => Promise<NotificationPermission | 'unsupported'>
+      show: (body: string, tag: string) => Promise<void>
+    }
     onCloseRequested: (save: () => Promise<boolean>) => void
     getStorageLocation: () => Promise<StorageState>
     setStorageLocation: () => Promise<StorageResult | null>

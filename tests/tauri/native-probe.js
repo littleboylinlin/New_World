@@ -2,6 +2,7 @@
   let blockedSyntheticClick
   let sentNativeConfirm = false
   let openedDockCapture = false
+  let reminderPermission
   let apiReady = false
   const report = (value) => window.__TAURI_INTERNALS__.invoke('desktop_call', { method: 'nativeSmokeResult', args: [value] })
 
@@ -9,10 +10,30 @@
     const engine = navigator.userAgent
     const alert = document.querySelector('.language-startup[role=alert]')?.textContent
     if (alert) return { engine, alert }
+    if (testReminders && reminderPermission) {
+      const settings = document.querySelector('.task-reminder-controls')
+      if (!settings) return null
+      settings.open = true
+      const status = settings.querySelector('.dialog-help')?.textContent
+      const expected = {
+        default: '尚未授予通知权限。',
+        denied: '通知被拒绝，请在系统或浏览器设置中更改权限。',
+        granted: '已授予通知权限；仍需启用提醒。',
+      }
+      if (status !== expected[reminderPermission]) return null
+      const canEnable = [...settings.querySelectorAll('button')].some((button) => button.textContent === '启用本地提醒' && !button.disabled)
+      return { engine, reminders: { permission: reminderPermission, canEnable } }
+    }
     if (!document.querySelector('#main')?.textContent?.includes('最近项目')) return null
     if (webSite) return { engine, webPanes: await webPanesProbe(webSite) }
     if (testProject) return { engine, project: await projectProbe() }
     if (testSpelling) return { engine, spelling: await window.__TAURI_INTERNALS__.invoke('desktop_call', { method: 'nativeSmokeSpelling', args: [] }) }
+    if (testReminders) {
+      reminderPermission = await window.newWorldDesktop.taskReminders.permission()
+      if (reminderPermission === 'unsupported') throw new Error('macOS notifications are unavailable in the installed app')
+      location.hash = '#/notes/tasks/today'
+      return null
+    }
     if (testDock) {
       const result = await window.__TAURI_INTERNALS__.invoke('desktop_call', {
         method: 'nativeSmokeDock', args: [!openedDockCapture],

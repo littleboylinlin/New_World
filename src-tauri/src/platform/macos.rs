@@ -10,6 +10,7 @@ use objc2_foundation::{NSObject, NSString};
 use std::{cell::RefCell, ptr};
 use tauri::{AppHandle, Manager};
 
+pub mod reminders;
 pub mod spelling;
 pub mod storage;
 

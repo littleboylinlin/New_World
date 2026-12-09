@@ -21,6 +21,7 @@ pub fn run(webview: &Webview) {
         let local_api = std::env::var_os("NEW_WORLD_TAURI_API_SMOKE").is_some();
         let dock = std::env::var_os("NEW_WORLD_TAURI_DOCK_SMOKE").is_some();
         let spelling = std::env::var_os("NEW_WORLD_TAURI_SPELLING_SMOKE").is_some();
+        let reminders = std::env::var_os("NEW_WORLD_TAURI_REMINDERS_SMOKE").is_some();
         let test_project = std::env::var_os("NEW_WORLD_TAURI_PROJECT_SMOKE").is_some();
         let keep_open = std::env::var_os("NEW_WORLD_TAURI_NATIVE_SMOKE")
             .is_some_and(|mode| mode == "keep-open");
@@ -29,7 +30,7 @@ pub fn run(webview: &Webview) {
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
             .unwrap_or(Value::Null);
         let _ = webview.eval(format!(
-            "{{ {library}\n {print}\n {web_panes}\n {project}\n const testPdf = {pdf};\n const testLocalApi = {local_api};\n const testDock = {dock};\n const testSpelling = {spelling};\n const testProject = {test_project};\n const keepOpen = {keep_open};\n const webSite = {web_site};\n {probe}\n }}"
+            "{{ {library}\n {print}\n {web_panes}\n {project}\n const testPdf = {pdf};\n const testLocalApi = {local_api};\n const testDock = {dock};\n const testSpelling = {spelling};\n const testReminders = {reminders};\n const testProject = {test_project};\n const keepOpen = {keep_open};\n const webSite = {web_site};\n {probe}\n }}"
         ));
     }
 }

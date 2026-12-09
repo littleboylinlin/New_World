@@ -260,6 +260,10 @@ async fn desktop_call(
         }
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         "savePdf" if main => pdf::save(&window, &args).await,
+        #[cfg(target_os = "macos")]
+        "taskReminderPermission" | "requestTaskReminderPermission" | "showTaskReminder" if main => {
+            platform::macos::reminders::call(&window, &method, arg).await
+        }
         "getStorageLocation" if main => Ok(window.state::<Paths>().storage()),
         "reportReady" => {
             shell::report_ready(&window);
@@ -375,6 +379,8 @@ fn main() {
             app.manage(capture::Capture::new(app.handle(), &paths.app_data));
             app.manage(local_api::LocalApi::new(app.handle(), &paths.app_data));
             app.manage(paths);
+            #[cfg(target_os = "macos")]
+            platform::macos::reminders::setup(app.handle());
             platform::menu(app.handle())?;
             if let Err(problem) = capture::setup_tray(app.handle()) {
                 eprintln!("Tray unavailable: {problem}");

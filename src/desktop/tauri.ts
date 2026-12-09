@@ -84,6 +84,11 @@ export function installDesktopAdapter() {
     installUpdate: (tag) => update('installSignedUpdate', tag),
     onUpdateProgress: (listener) => on('update-progress', listener),
     savePdf: ['win32', 'darwin', 'linux'].includes(host.platform) ? (name, margin) => call('savePdf', name, margin) : undefined,
+    taskReminders: host.platform === 'darwin' && host.label === 'main' ? {
+      permission: () => call('taskReminderPermission'),
+      requestPermission: () => call('requestTaskReminderPermission'),
+      show: (body, tag) => call('showTaskReminder', { body, tag }),
+    } : undefined,
     openProject: async () => readFile(await call('openProject')),
     readProject: async (token) => {
       const file = await readFile(await call('readProject', token))
