@@ -156,9 +156,12 @@ Windows 与 macOS 的原生测试需用 `--debug --features native-smoke` 构建
 
 | 环境和提交 | 结果 |
 | --- | --- |
+| 实际安装的 WebView2，Windows x64，`68a2746` | 10 项原生用例和 5 项 Rust 测试通过。静默安装创建开始菜单入口，未添加桌面快捷方式。另从 R2 下载并安装 v0.32.0，在并存时卸载 Electron 后复验 `.newworld` 系统关联。[Windows runner](https://github.com/littleboylinlin/New_World/actions/runs/48253599981/job/148129755735) |
+| 实际安装的 WKWebView，`68a2746` | Intel 通过 9 项原生用例、Rust 测试及独立的浏览器编辑用例。Apple Silicon 通过 8 项原生用例，包括原生网页下载覆盖和 AppKit 拼写建议。本地 v1 用例在探针等待监听前超时，未通过。[Intel](https://github.com/littleboylinlin/New_World/actions/runs/48253599981/job/148129755557) · [Apple Silicon](https://github.com/littleboylinlin/New_World/actions/runs/48253599981/job/148129755340) |
 | 实际安装的 WebView2，Windows x64，`d938ae8` | 10 项原生用例和 2 项词典测试通过，覆盖迁移、分页 PDF、本地 v1、DPAPI、启动项、速记、词典右键更正、正文选区存灵感和网页块。新增真实工程冷启动及系统热打开，核对正文和封面 PDF。另验证拒绝安装到书库、自启动保留及卸载保留旧库。[Windows runner](https://github.com/littleboylinlin/New_World/actions/runs/48218294977/job/148011645059) |
 | 实际安装的 WKWebView，Apple Silicon 和 Intel，`d938ae8` | 两种架构各通过 8 项原生用例，覆盖旧库、配置信息、分页及封面 PDF、原生 Dock、网页隔离、钥匙串加密导出、自选物理目录与目标冲突时回退、工程冷启动及系统热打开。两种架构均通过更新回滚与登录项规则测试，各自还通过 8 项独立的 WebKit 浏览器编辑用例。[Apple Silicon](https://github.com/littleboylinlin/New_World/actions/runs/48218294977/job/148011645083) · [Intel](https://github.com/littleboylinlin/New_World/actions/runs/48218294977/job/148011644743) |
 | 实际 WebKitGTK，Linux amd64，`a9404e7` | 通过 8 项原生用例和 5 项 Rust 单测。退出导出用例在 Electron 修改旧库，再在 Tauri 核对最终稿和偏好。另验证目录不可用时显示原生提示，退出后未改动旧路径及位置记录。 |
+| GitHub Checks，`68a2746` | Node、Chromium、Electron 网页块，以及 Windows 和两种 macOS 的 Electron 安装回归通过。原有 WebKit 手机卡片连线帧间隔用例失败。[完整回归](https://github.com/littleboylinlin/New_World/actions/runs/48253600017) |
 | GitHub Checks，`d938ae8` | Node、Chromium、WebKit、Electron 网页块，以及 Windows 和两种 macOS 的 Electron 安装回归均通过。[完整回归](https://github.com/littleboylinlin/New_World/actions/runs/48218294909) |
 
 既有 WebKit 手机卡片连线测试在 `main` 并发环境也触发过 250 ms 帧间隔阈值。Apple Silicon 在 `d580a37` 有一次正文滚动用例失败，`d938ae8` 已通过。保留原断言和重试配置。若 Mac 浏览器编辑回归再次失败，CI 会使用相同 runner 对照 v0.32.0，并保留本次失败状态。[手机卡片连线基线](https://github.com/littleboylinlin/New_World/actions/runs/47857124595/attempts/1) · [正文滚动失败记录](https://github.com/littleboylinlin/New_World/actions/runs/48217212985/job/148008000495)
