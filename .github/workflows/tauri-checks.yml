@@ -101,6 +101,12 @@ jobs:
           $installer = Get-ChildItem 'src-tauri/target/debug/bundle/nsis/*-setup.exe'
           $target = Join-Path $env:RUNNER_TEMP 'New World 过渡安装'
           $old = Join-Path $target 'New World.exe'
+          $root = Join-Path $env:APPDATA 'NewWorld'
+          $marker = Join-Path $root 'NewWorld-tauri-profile.json'
+          if (Test-Path -LiteralPath $marker) { throw 'The transition scenario requires a library that has never opened in Tauri' }
+          $env:NEW_WORLD_DISABLE_INTRO = '1'
+          node --input-type=module -e "import { settings } from './tests/tauri/native.mjs'; import { seedElectron } from './tests/tauri/migration.mjs'; const root = process.env.APPDATA; await settings(root); await seedElectron(root);"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./tests/desktop/installer.ps1 -Installer $bridge.FullName -Directory $target
           $extension = 'HKCU:\Software\Classes\.newworld'
           $projectCommand = 'HKCU:\Software\Classes\New_World Project\shell\open\command'
@@ -109,9 +115,6 @@ jobs:
           $startMenu = Join-Path ([Environment]::GetFolderPath('Programs')) 'New World.lnk'
           $original = Join-Path $target 'resources\原有备份.zip'
           'original backup' | Set-Content -LiteralPath $original
-          $root = Join-Path $env:APPDATA 'NewWorld'
-          $marker = Join-Path $root 'NewWorld-tauri-profile.json'
-          if (Test-Path -LiteralPath $marker) { throw 'The transition scenario requires a library that has never opened in Tauri' }
           $staged = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$target" -Wait -PassThru
           if ($staged.ExitCode -ne 0 -or !(Test-Path -LiteralPath $old) -or (Test-Path -LiteralPath $marker)) {
             throw 'Staging modified the existing app or library before the replacement opened'
@@ -125,10 +128,9 @@ jobs:
               (Get-Item $projectCommand).GetValue('') -ne $oldProject) {
             throw 'Staging changed the original project handler before Tauri opened the library'
           }
-          $env:NEW_WORLD_DISABLE_INTRO = '1'
           $env:NEW_WORLD_TRANSITION_SETUP = $installer.FullName
           $env:NEW_WORLD_TRANSITION_DIRECTORY = $target
-          $checksum = node --input-type=module -e "import { settings } from './tests/tauri/native.mjs'; import { seedElectron, exportElectron } from './tests/tauri/migration.mjs'; import updater from './desktop/windows-update.cjs'; const root = process.env.APPDATA; await settings(root); await seedElectron(root); console.log(await exportElectron(root)); if (!await updater.launchTauriInstaller(process.env.NEW_WORLD_TRANSITION_SETUP, process.env.NEW_WORLD_TRANSITION_DIRECTORY)) process.exitCode = 1;"
+          $checksum = node --input-type=module -e "import { exportElectron } from './tests/tauri/migration.mjs'; import updater from './desktop/windows-update.cjs'; console.log(await exportElectron(process.env.APPDATA)); if (!await updater.launchTauriInstaller(process.env.NEW_WORLD_TRANSITION_SETUP, process.env.NEW_WORLD_TRANSITION_DIRECTORY)) process.exitCode = 1;"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($checksum -notmatch '^[0-9a-f]{64}$') { throw 'Expected a single checksum for the Electron export' }
           $new = Join-Path $target 'new-world.exe'
