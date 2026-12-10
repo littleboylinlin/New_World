@@ -150,6 +150,7 @@
   "export.theChapterPreviewCouldNotBeLoaded": "无法读取章节预览。",
   "export.exportManuscript": "导出编辑稿",
   "export.startExport": "开始导出",
+  "export.saveFailed": "无法保存文件。请检查保存位置后重试。",
   "export.selectAtLeastOneChapter": "请至少选择一章。",
   "export.aSelectedChapterHasBeenRemovedChooseChapters": "所选章节已移除，请重新选择。",
   "export.image144": "［图片］",

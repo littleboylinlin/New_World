@@ -99,6 +99,10 @@ export function installDesktopAdapter() {
       const id = await call<string | null>('saveProject', name, bytes.length)
       return id ? writeFile(id, bytes, 'finishProject') : false
     },
+    async downloadFile(blob, filename) {
+      const id = await call<string | null>('saveDownload', filename, blob.size)
+      if (id) await writeFile(id, blob, 'finishDownload')
+    },
     onCommand: (listener) => {
       on('command', listener)
       if (host.label === 'main') on<string>('selection-idea', (ticket) => {

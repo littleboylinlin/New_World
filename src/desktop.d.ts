@@ -92,6 +92,7 @@ interface Window {
     openProject?: () => Promise<{ name: string; bytes: Uint8Array } | null>
     readProject?: (token: string) => Promise<{ name: string; bytes: Uint8Array }>
     saveProject?: (name: string, bytes: Uint8Array) => Promise<boolean>
+    downloadFile?: (blob: Blob, filename: string) => Promise<void>
     savePdf?: (name: string, marginMm: number) => Promise<void>
     taskReminders?: {
       permission: () => Promise<NotificationPermission | 'unsupported'>

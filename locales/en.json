@@ -150,6 +150,7 @@
   "export.theChapterPreviewCouldNotBeLoaded": "The chapter preview could not be loaded.",
   "export.exportManuscript": "Export manuscript",
   "export.startExport": "Start export",
+  "export.saveFailed": "The file could not be saved. Check the destination and try again.",
   "export.selectAtLeastOneChapter": "Select at least one chapter.",
   "export.aSelectedChapterHasBeenRemovedChooseChapters": "A selected chapter has been removed. Choose chapters again.",
   "export.image144": "[Image]",

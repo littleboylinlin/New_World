@@ -251,6 +251,9 @@ async fn desktop_call(
         }
         "openProject" | "readProject" if main => project::call(&window, &method, &args),
         "saveProject" | "finishProject" if main || story => project::call(&window, &method, &args),
+        "saveDownload" | "finishDownload" if main || story => {
+            files::download(&window, &method, &args)
+        }
         "fileRead" | "fileWrite" | "fileCancel" if main || story => window
             .state::<files::Transfers>()
             .call(window.label(), &method, &args),

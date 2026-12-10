@@ -184,6 +184,18 @@ test('WebView2 从 Electron 导出迁移，重启后只保留一份书库', asyn
     expect(await page.evaluate(importedLibrary)).toEqual(expectedLibrary)
     await page.evaluate(printProbe)
     await verifyPdf(root)
+
+    await page.locator('#writing-link').click()
+    await page.getByRole('link', { name: '查看 旧库手稿', exact: true }).click()
+    await page.getByRole('link', { name: '查看原文 旧库手稿', exact: true }).click()
+    const destination = join(root, '另存的原稿.txt')
+    await Promise.all([
+      page.getByRole('button', { name: '下载原文件', exact: true }).click(),
+      chooseFile(app.pid, undefined, destination),
+    ])
+    await expect.poll(() => readFile(destination, 'utf8').catch(() => null))
+      .toBe('跨引擎的正文' + 'x'.repeat(300_000) + '尾')
+
     await access(archivePath(root))
     await access(join(root, 'NewWorld', 'IndexedDB'))
   } finally {

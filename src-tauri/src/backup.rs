@@ -1,4 +1,9 @@
-use crate::{error, files::Transfers, language::Languages, load_json, vault, write_json, Paths};
+use crate::{
+    error,
+    files::{Transfers, WriteKind},
+    language::Languages,
+    load_json, vault, write_json, Paths,
+};
 use regex::Regex;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -365,25 +370,32 @@ pub fn call(window: &WebviewWindow, method: &str, args: &[Value]) -> Result<Valu
                 .filter(|size| *size > 0 && *size <= LIMIT)
                 .ok_or("Invalid backup size")?;
             fs::create_dir_all(&folder).map_err(error)?;
-            return transfers.write(window.label(), folder.join(name), size, LIMIT);
+            return transfers.write(
+                window.label(),
+                folder.join(name),
+                size,
+                LIMIT,
+                WriteKind::Backup,
+            );
         }
         "finishBackup" => {
             let mut trim = None;
-            let destination = transfers.finish(window.label(), first, "zip", |destination| {
-                if destination.parent() != Some(folder.as_path()) {
-                    return Err("Backup folder changed".into());
-                }
-                let kind = destination
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .and_then(kind)
-                    .ok_or("Invalid backup name")?;
-                let limit = &config["retention"][kind];
-                if !limit.is_null() && excess(&folder, kind, limit)?.is_empty() {
-                    trim = Some(kind.to_owned());
-                }
-                Ok(())
-            })?;
+            let destination =
+                transfers.finish(window.label(), first, WriteKind::Backup, |destination| {
+                    if destination.parent() != Some(folder.as_path()) {
+                        return Err("Backup folder changed".into());
+                    }
+                    let kind = destination
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .and_then(kind)
+                        .ok_or("Invalid backup name")?;
+                    let limit = &config["retention"][kind];
+                    if !limit.is_null() && excess(&folder, kind, limit)?.is_empty() {
+                        trim = Some(kind.to_owned());
+                    }
+                    Ok(())
+                })?;
             if let Some(kind) = trim {
                 if let Ok(plan) = Plan::new(&folder, &kind, &config["retention"][kind.as_str()]) {
                     let _ = plan.prune(&folder);

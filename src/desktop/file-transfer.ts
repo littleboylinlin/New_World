@@ -24,13 +24,16 @@ export async function readFile(descriptor: IncomingFile | null) {
   }
 }
 
-export async function writeFile<T>(id: string, bytes: Uint8Array, finish: string): Promise<T> {
+export async function writeFile<T>(id: string, contents: Uint8Array | Blob, finish: string): Promise<T> {
   try {
-    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-      const end = Math.min(offset + chunkSize, bytes.length)
+    const size = contents instanceof Blob ? contents.size : contents.length
+    for (let offset = 0; offset < size; offset += chunkSize) {
+      const end = Math.min(offset + chunkSize, size)
+      const bytes = contents instanceof Blob
+        ? new Uint8Array(await contents.slice(offset, end).arrayBuffer()) : contents.subarray(offset, end)
       const blocks: string[] = []
-      for (let start = offset; start < end; start += 8192) {
-        blocks.push(String.fromCharCode(...bytes.subarray(start, Math.min(start + 8192, end))))
+      for (let start = 0; start < bytes.length; start += 8192) {
+        blocks.push(String.fromCharCode(...bytes.subarray(start, start + 8192)))
       }
       await call('fileWrite', id, btoa(blocks.join('')))
     }

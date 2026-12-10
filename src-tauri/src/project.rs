@@ -1,4 +1,4 @@
-use crate::files::{file_name, has_extension, Transfers};
+use crate::files::{file_name, has_extension, Transfers, WriteKind};
 use crate::{error, language::Languages, shell};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -105,10 +105,10 @@ pub fn call(window: &WebviewWindow, method: &str, args: &[Value]) -> Result<Valu
             if !has_extension(&path, "newworld") {
                 return Err("Invalid project filename".into());
             }
-            transfers.write(owner, path, size, LIMIT)
+            transfers.write(owner, path, size, LIMIT, WriteKind::Project)
         }
         "finishProject" => {
-            transfers.finish(owner, first, "newworld", |_| Ok(()))?;
+            transfers.finish(owner, first, WriteKind::Project, |_| Ok(()))?;
             Ok(json!(true))
         }
         _ => Err("Invalid project request".into()),
