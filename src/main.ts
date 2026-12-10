@@ -11,9 +11,16 @@ async function start() {
     return
   }
   installDesktopAdapter()
-  if (window.__NEW_WORLD_TAURI__?.label === 'main') {
+  const tauriMain = window.__NEW_WORLD_TAURI__?.label === 'main'
+  let credentials: Promise<void> | undefined
+  if (tauriMain) {
     const { prepareLegacyProfile } = await import('./desktop/legacy-profile')
     if (!await prepareLegacyProfile()) return
+    const platform = window.newWorldDesktop?.platform
+    if (platform === 'win32' || platform === 'darwin') {
+      credentials = call<void>('legacyRecoverCredentials').catch(console.error)
+      if (platform === 'win32') await credentials
+    }
   }
   // Every text field in the main window and the quick note window uses the same caret and reading box.
   const { installFieldTyping } = await import('./typing/field-typing')
@@ -62,7 +69,8 @@ async function start() {
       const { showNotice } = await import('./undo')
       showNotice(t('macUpdate.restoredOldVersion'))
     }
-    if (window.__NEW_WORLD_TAURI__?.label === 'main') {
+    if (tauriMain) {
+      await credentials
       const { showLegacyCredentialNotice } = await import('./desktop/legacy-credentials')
       await showLegacyCredentialNotice().catch(console.error)
     }

@@ -53,6 +53,13 @@ pub fn recover(app: &AppHandle) {
     let Ok(keychain) = SecKeychain::default_for_domain(SecPreferencesDomain::User) else {
         return;
     };
+    #[cfg(all(debug_assertions, feature = "native-smoke"))]
+    if let Err(problem) =
+        crate::native_smoke::seed_transfer_key(&paths, &keychain, SERVICE, envelope.key_id)
+    {
+        eprintln!("New World Keychain fixture: {problem}");
+        return;
+    }
     let Ok((key, item)) = keychain.find_generic_password(SERVICE, &envelope.key_id.to_string())
     else {
         return;

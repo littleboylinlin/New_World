@@ -129,12 +129,17 @@ async fn desktop_call(
     let story = window.label().starts_with("story-")
         && secondary::active(window.app_handle(), window.label());
     match method.as_str() {
-        #[cfg(any(windows, target_os = "macos"))]
+        #[cfg(windows)]
         "legacyRecoverCredentials" if main => {
             let app = window.app_handle().clone();
             tauri::async_runtime::spawn_blocking(move || legacy_credentials::recover(&app))
                 .await
                 .map_err(error)?;
+            Ok(Value::Null)
+        }
+        #[cfg(target_os = "macos")]
+        "legacyRecoverCredentials" if main => {
+            legacy_credentials::recover(window.app_handle()).await?;
             Ok(Value::Null)
         }
         "legacyCredentialNotice" if main => Ok(legacy_credentials::notice(window.app_handle())),
@@ -152,6 +157,10 @@ async fn desktop_call(
         | "providerRelease"
             if main || story =>
         {
+            #[cfg(target_os = "macos")]
+            if matches!(method.as_str(), "providerCall" | "providerStart") {
+                legacy_credentials::recover(window.app_handle()).await?;
+            }
             provider::dispatch(&window, &method, &args).await
         }
         "providerLoad"
@@ -234,6 +243,10 @@ async fn desktop_call(
         | "showBackupFolder"
             if main =>
         {
+            #[cfg(target_os = "macos")]
+            if method == "getBackupPassword" {
+                legacy_credentials::recover(window.app_handle()).await?;
+            }
             backup::call(&window, &method, &args)
         }
         "openProject" | "readProject" if main => project::call(&window, &method, &args),
@@ -378,6 +391,8 @@ fn main() {
             app.manage(secondary::Secondary::default());
             app.manage(updates::Updates::default());
             app.manage(provider::Provider::default());
+            #[cfg(target_os = "macos")]
+            app.manage(legacy_credentials::Recovery::default());
             #[cfg(any(windows, target_os = "linux"))]
             app.manage(spelling::Spelling::default());
             app.manage(capture::Capture::new(app.handle(), &paths.app_data));

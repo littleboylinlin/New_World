@@ -29,6 +29,7 @@
     if (testProject) return { engine, project: await projectProbe() }
     if (testSpelling) return { engine, spelling: await window.__TAURI_INTERNALS__.invoke('desktop_call', { method: 'nativeSmokeSpelling', args: [] }) }
     if (testCredentialProfile) {
+      await report({ credentialHome: true })
       const desktop = window.newWorldDesktop
       const password = await desktop.getBackupPassword()
       const connection = await desktop.aiProvider.call('testConnection', { profileId: testCredentialProfile })

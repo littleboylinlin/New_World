@@ -9,7 +9,23 @@ pub use windows::recover;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-pub use macos::recover;
+#[derive(Default)]
+pub struct Recovery(tokio::sync::OnceCell<()>);
+
+#[cfg(target_os = "macos")]
+pub async fn recover(app: &AppHandle) -> Result<(), String> {
+    let recovery = app.state::<Recovery>();
+    recovery
+        .0
+        .get_or_try_init(|| async {
+            let app = app.clone();
+            tauri::async_runtime::spawn_blocking(move || macos::recover(&app))
+                .await
+                .map_err(crate::error)
+        })
+        .await?;
+    Ok(())
+}
 
 #[cfg(any(windows, target_os = "macos"))]
 mod transfer {

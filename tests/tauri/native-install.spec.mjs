@@ -329,7 +329,10 @@ test('macOS 已授权的钥匙串可恢复模型密钥和备份密码，即使�
     const [backupBefore, providerBefore] = await Promise.all([readFile(backup, 'utf8'), readFile(provider, 'utf8')])
     const { id, credentialEntry } = JSON.parse(providerBefore).profiles[0]
     const source = JSON.stringify({
-      models: [{ fingerprint: digest(credentialEntry.encrypted), secret: 'migration-fixture-model-key' }],
+      models: [{
+        fingerprint: digest(credentialEntry.encrypted),
+        secret: JSON.stringify({ apiKey: 'migration-fixture-model-key' }),
+      }],
       backup: { fingerprint: digest(JSON.parse(backupBefore).password), secret: 'migration-fixture-backup-password' },
     })
     const key = randomBytes(32)
@@ -337,17 +340,14 @@ test('macOS 已授权的钥匙串可恢复模型密钥和备份密码，即使�
     const cipher = createCipheriv('aes-256-gcm', key, nonce)
     cipher.setAAD(Buffer.from(`NewWorld macOS credential migration v1:${keyId}`))
     const encrypted = Buffer.concat([cipher.update(source), cipher.final(), cipher.getAuthTag()]).toString('base64')
-    const command = `add-generic-password -s ${service} -a ${keyId} -T ${JSON.stringify(tauriBinary)} -X ${key.toString('hex')}\n`
-    key.fill(0)
-    // Trust only the installed test binary to emulate a previously granted login Keychain permission.
-    const client = spawn('/usr/bin/security', ['-q', '-i'], { stdio: ['pipe', 'ignore', 'inherit'], timeout: 15_000 })
-    const exited = once(client, 'close')
-    client.stdin.end(command)
-    expect((await exited)[0]).toBe(0)
+    // The installed test app creates its own fixture item after the library opens.
+    const fixture = join(root, 'native-smoke-transfer-key')
+    try { await writeFile(fixture, key, { mode: 0o600, flag: 'wx' }) } finally { key.fill(0) }
     await writeFile(path, JSON.stringify({ version: 1, keyId, iv: nonce.toString('base64'), encrypted }), { mode: 0o600 })
     await writeFile(join(root, 'NewWorld-tauri-credential-notice.json'), JSON.stringify({ model: true, backup: true }))
     expect((await run(root, { credentialProfile: id })).credentials).toEqual({ backup: true, provider: true })
     expect(fake.requests.at(-1)?.headers.authorization).toBe('Bearer migration-fixture-model-key')
+    await expect(access(fixture)).rejects.toMatchObject({ code: 'ENOENT' })
     await unlink(path)
     expect((await run(root, { credentialProfile: id })).credentials).toEqual({ backup: true, provider: true })
     expect(fake.requests.at(-1)?.headers.authorization).toBe('Bearer migration-fixture-model-key')

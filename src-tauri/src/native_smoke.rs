@@ -39,6 +39,49 @@ pub fn run(webview: &Webview) {
     }
 }
 
+pub fn seed_transfer_key(
+    paths: &Paths,
+    keychain: &security_framework::os::macos::keychain::SecKeychain,
+    service: &str,
+    id: uuid::Uuid,
+) -> Result<(), String> {
+    use crate::{error, load_json};
+    use std::{
+        fs,
+        io::Read,
+        thread,
+        time::{Duration, Instant},
+    };
+    use zeroize::Zeroizing;
+
+    if !enabled() || std::env::var_os("NEW_WORLD_TAURI_CREDENTIALS_SMOKE").is_none() {
+        return Ok(());
+    }
+    let fixture = paths.app_data.join("native-smoke-transfer-key");
+    let mut file = match fs::File::open(&fixture) {
+        Ok(file) => file,
+        Err(problem) if problem.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(problem) => return Err(error(problem)),
+    };
+    let mut key = Zeroizing::new([0u8; 32]);
+    file.read_exact(key.as_mut()).map_err(error)?;
+    drop(file);
+    fs::remove_file(fixture).map_err(error)?;
+
+    // Wait for the installed WebView to render the library while Keychain access is pending.
+    let output = paths.app_data.join("native-smoke.json");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while load_json(&output)["credentialHome"] != true {
+        if Instant::now() >= deadline {
+            return Err("The library did not open while Keychain access was pending".into());
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    keychain
+        .add_generic_password(service, &id.to_string(), key.as_ref())
+        .map_err(error)
+}
+
 pub async fn spelling(window: &WebviewWindow) -> Result<Value, String> {
     use crate::platform::macos::spelling::suggestions;
 
