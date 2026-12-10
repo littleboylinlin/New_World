@@ -51,7 +51,8 @@ async function start(profile, args = []) {
         try { return (await fetch(endpoint + '/json/version', { signal: AbortSignal.timeout(1000) })).ok } catch { return false }
       }, { timeout: 30_000, message: 'The installed WebView2 should expose its loopback CDP endpoint' }).toBe(true),
     ])
-    const browser = await chromium.connectOverCDP(endpoint)
+    // Keep the installed app in charge of downloads and their native destination.
+    const browser = await chromium.connectOverCDP(endpoint, { noDefaults: true })
     const context = browser.contexts()[0]
     function reportStartupError(page) {
       page.on('console', (message) => {
