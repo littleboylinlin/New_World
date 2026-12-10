@@ -16,7 +16,7 @@ use windows::{
             Com::{
                 CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile,
                 StructuredStorage::{PROPVARIANT, PROPVARIANT_0_0, PROPVARIANT_0_0_0},
-                CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, STGM_READ,
+                CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, STGM_READ, STGM_READWRITE,
             },
             Variant::VT_LPWSTR,
         },
@@ -120,22 +120,23 @@ pub fn handoff_shortcuts(old: &Path, new: &Path, app_id: &str) -> Result<(), Str
             }
             let mut icon = 0;
             name.fill(0);
-            if link.GetIconLocation(&mut name, &mut icon).is_ok()
-                && canonical_link_path(&name).as_ref() == Some(&previous)
-            {
+            let replace_icon = link.GetIconLocation(&mut name, &mut icon).is_ok()
+                && canonical_link_path(&name).as_ref() == Some(&previous);
+            let staged = tempfile::tempdir_in(&folder).map_err(error)?;
+            let copy = staged.path().join("New World.lnk");
+            fs::copy(&file, &copy).map_err(error)?;
+            let copy_name = HSTRING::from(copy.as_os_str());
+            // Commit shell properties on a writable copy before replacing the original link.
+            storage.Load(&copy_name, STGM_READWRITE).map_err(error)?;
+            if replace_icon {
                 link.SetIconLocation(&target, icon).map_err(error)?;
             }
             link.SetPath(&target).map_err(error)?;
             set_link_property(&link, &PKEY_AppUserModel_ID, &app_id).map_err(error)?;
-            let staged = tempfile::Builder::new()
-                .suffix(".lnk")
-                .tempfile_in(&folder)
-                .map_err(error)?
-                .into_temp_path();
-            storage
-                .Save(&HSTRING::from(staged.as_os_str()), false)
-                .map_err(error)?;
-            staged.persist(&file).map_err(error)?;
+            storage.Save(&copy_name, true).map_err(error)?;
+            drop(storage);
+            drop(link);
+            fs::rename(copy, &file).map_err(error)?;
         }
     }
     Ok(())

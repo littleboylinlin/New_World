@@ -157,6 +157,19 @@ jobs:
             Get-Process -Name 'New World','new-world' -ErrorAction SilentlyContinue |
               Select-Object Id, Path, MainWindowHandle, MainWindowTitle | Format-Table -AutoSize
             Write-Output "Old program removed: $(!(Test-Path -LiteralPath $old)). Old uninstaller removed: $(!(Test-Path -LiteralPath (Join-Path $target 'Uninstall New World.exe')))."
+            foreach ($link in @($desktop, $startMenu)) {
+              if (Test-Path -LiteralPath $link) { Write-Output ([InstallerWindow]::ShortcutTarget($link)) }
+            }
+            if ($app -and $app.CloseMainWindow() -and $app.WaitForExit(15000)) {
+              $errors = Join-Path $env:RUNNER_TEMP 'new-world-handoff-stderr.txt'
+              $retry = Start-Process -FilePath $new -RedirectStandardError $errors -PassThru
+              try {
+                Start-Sleep -Seconds 5
+                Get-Content -LiteralPath $errors -ErrorAction SilentlyContinue
+              } finally {
+                if (!$retry.HasExited) { [void]$retry.CloseMainWindow() }
+              }
+            }
             throw 'Tauri did not open the migrated library and finish replacing the previous app'
           }
           if ((Get-Content -LiteralPath $original -Raw).Trim() -ne 'original backup') { throw 'Replacement removed a file from the original installation path' }
