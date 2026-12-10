@@ -45,6 +45,11 @@ export async function exportElectron(root) {
     await exited
   }
   // A normal Electron shutdown may replace the startup export one last time.
+  return verifyExport(root)
+}
+
+export async function verifyExport(root) {
+  const path = archivePath(root)
   const lines = (await readFile(path, 'utf8')).trimEnd().split('\n')
   const checksum = JSON.parse(lines.pop()).sha256
   expect(checksum).toBe(createHash('sha256').update(lines.join('\n') + '\n').digest('hex'))

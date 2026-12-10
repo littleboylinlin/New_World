@@ -36,7 +36,7 @@ function launchInstaller(path, args, options) {
     child.once('error', reject)
     child.once('spawn', () => {
       child.unref()
-      resolve()
+      resolve(child)
     })
   })
 }
@@ -45,11 +45,10 @@ async function launchTauriInstaller(path, installDir) {
   const installed = await stat(join(installDir, 'Uninstall New World.exe')).catch(() => undefined)
   if (!installed?.isFile()) return false
   // NSIS reads the final /D= argument literally, including spaces in the installation path.
-  await launchInstaller(path, ['/S', '/R', `/D=${installDir}`], {
+  return launchInstaller(path, ['/S', '/R', `/D=${installDir}`], {
     argv0: `"${path}"`,
     windowsVerbatimArguments: true,
   })
-  return true
 }
 
 function createWindowsUpdater({ network, connection, cache, installDir, version }) {
