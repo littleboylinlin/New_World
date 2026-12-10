@@ -107,11 +107,11 @@ npm run build:tauri -- --debug --no-bundle
 
 各平台将活跃书库放在所选目录下的 `tauri-webview`。macOS 借助 WebKit 存储配置保留 IndexedDB 和偏好的物理位置，所有本地窗口使用同一数据存储。文件搬迁时先完成副本，再切换位置，原目录继续保留。macOS 15 的 Intel 和 Apple Silicon runner 验证了迁移、再搬迁和目标冲突时回退。已登记的书库目录不可用时，启动显示原生提示并保留位置和待搬迁记录。配置依赖 WebKit SPI，macOS 13、14、外接磁盘和系统升级后的路径仍需实测。
 
-模型密钥和自动备份密码优先通过系统加密存储交接。Windows 通过当前账户 DPAPI 保护过渡文件。macOS 使用钥匙串保护加密导出的密钥，可能需要用户在系统提示中授权。旧密文保持原样。系统拒绝访问或凭据无法解封时，应用会列出需要重新录入的项目。已有加密备份仍可用原密码手动恢复。
+模型密钥和自动备份密码优先通过系统加密存储交接。Windows 通过当前账户 DPAPI 保护过渡文件。macOS 使用钥匙串保护加密导出的密钥，可能需要用户在系统提示中授权。书库可在等待系统授权时打开，模型调用和加密备份会等待凭据交接。旧密文保持原样。系统拒绝访问或凭据无法解封时，应用会列出需要重新录入的项目。已有加密备份仍可用原密码手动恢复。
 
 ### 安装包变化
 
-移除内置 Chromium 旧库读取器时，Linux amd64 同版本调试 deb 从 **135.96 MiB** 降为 **17.84 MiB**。Windows Release 同机实测为 **293.62 MiB** 的完整离线包和 **10.70 MiB** 的 WebView2 引导包。正式发布流程仍以离线包为默认。引导包在已安装 WebView2 的 runner 上已验证，缺少运行时的真机及大陆网络待验证。macOS 使用系统 WKWebView。 [Windows 同机数据](desktop-parity.md#windows-x64-release-同机实测)
+移除内置 Chromium 旧库读取器时，Linux amd64 同版本调试 deb 从 **135.96 MiB** 降为 **17.84 MiB**。Windows x64 Release `7ab9530` 实测为 **293.68 MiB** 的完整离线包和 **10.76 MiB** 的 WebView2 引导包。正式发布流程以离线包为默认。引导包在已安装 WebView2 的 runner 上已验证，缺少运行时的真机及大陆网络待验证。macOS 使用系统 WKWebView。 [Windows 同机数据](desktop-parity.md#windows-x64-release-同机实测)
 
 ## 功能状态
 
@@ -157,6 +157,11 @@ macOS 原位置切换用例还需要 `NEW_WORLD_ELECTRON_TRANSITION_DMG` 和 `NE
 
 | 环境和提交 | 结果 |
 | --- | --- |
+| 实际安装的 WKWebView，`7ab9530` | Apple Silicon 通过 11/12 项，包含原位置换壳及通知权限。Intel 通过 9/12 项，通知权限通过，原位置换壳及本地 v1 确认用例本轮未完成。两种架构的钥匙串恢复均在打开书架前超时。之后已改为授权等待期间继续打开书库，须复验。 [Apple Silicon](https://github.com/littleboylinlin/New_World/actions/runs/48460183526/job/148858289291) · [Intel](https://github.com/littleboylinlin/New_World/actions/runs/48460183526/job/148858289011) |
+| 实际安装的 WebView2，`7ab9530` | 6 项 Rust 测试、12/13 项原生 Playwright 通过。网页下载路径仍无文件，发现 CDP 默认覆盖了浏览器下载路径，已改用原生默认行为待复验。原路径安装通过新旧程序并存时的快捷方式和文件关联断言，随后未观测到新版打开并完成接管。下轮独立读取已安装过渡版的导出和 NSIS 退出状态。 [Windows runner](https://github.com/littleboylinlin/New_World/actions/runs/48460183526/job/148858289271) |
+| GitHub Checks，`7ab9530` | Node、Chromium、浏览器 WebKit、Electron 网页块、Windows 和两种 macOS 的 Electron 安装回归全部通过。 [原有套件](https://github.com/littleboylinlin/New_World/actions/runs/48460183430) |
+| 实际 WebKitGTK，`b3c85db` | 9 项应用原生用例、5 项 Linux Rust 测试及 119 项 Node 测试通过。 |
+| 实际安装的 WebView2，`0c67d99` | 5 项 Rust 测试及 13 项 Playwright 中的 12 项通过，包括旧版启动项、字典选择器和加密备份往返。网页下载通过真实保存对话框选择路径，文件未写出。原目录升级用例在准备旧库时遇到已被升级的数据库版本，已调整为安装前准备。 [Windows runner](https://github.com/littleboylinlin/New_World/actions/runs/48268515192/job/148179994470) |
 | 实际安装的 WebView2，`6fe4f3a` | 5 项 Rust 测试及 9 项 Playwright 通过。网页实际下载打开了 Windows「另存为」，用例未识别文件名控件。加密备份用例亦在选文件助手超时，本轮未通过。已调整选文件脚本，并让过渡版原目录接管独立于 Playwright 结果执行。[Windows runner](https://github.com/littleboylinlin/New_World/actions/runs/48263897654/job/148164315663) |
 | 实际 WebKitGTK，`6fe4f3a` | 本地重建应用后，9 项原生测试通过。备份、工程、批注、文件夹保存及设定相关的 37 项 Chromium 用例和 119 项 Node 测试通过，包含断网后创建备份。 |
 | GitHub Checks，`ba103a6` | Node、Chromium、浏览器 WebKit、Electron 网页块、Windows 和两种 macOS 的 Electron 安装回归均通过。[完整回归](https://github.com/littleboylinlin/New_World/actions/runs/48261515571) |
