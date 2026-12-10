@@ -1,11 +1,14 @@
-use super::{choose_download, menu_action, web_url, Failure, MenuAction, PaneState, Reply};
+use super::{
+    choose_download, menu_action, web_url, DownloadReplacement, Failure, MenuAction, PaneState,
+    Reply,
+};
 use crate::{error, language::Languages};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::json;
 use std::{
     cell::{Cell, RefCell},
     ffi::c_void,
-    path::Path,
+    path::{Path, PathBuf},
     rc::Rc,
 };
 use tauri::{Manager, WebviewWindow};
@@ -17,6 +20,7 @@ use webview2_com::{
     LaunchingExternalUriSchemeEventHandler, Microsoft::Web::WebView2::Win32::*,
     NavigationCompletedEventHandler, NavigationStartingEventHandler,
     ServerCertificateErrorDetectedEventHandler, SourceChangedEventHandler,
+    StateChangedEventHandler,
 };
 use windows::{
     core::{Interface, BOOL, HSTRING, PWSTR},
@@ -488,16 +492,17 @@ unsafe fn download(
         state,
         name,
         Box::new(move |path| {
-            let accepted = match path {
-                Some(path) => match args.SetResultFilePath(&HSTRING::from(path.as_os_str())) {
-                    Ok(()) => true,
-                    Err(problem) => {
-                        eprintln!("WebView2 download destination: {problem}");
-                        false
-                    }
-                },
-                None => false,
-            };
+            #[cfg(all(debug_assertions, feature = "native-smoke"))]
+            if path.is_none() && std::env::var_os("NEW_WORLD_TAURI_TEST_APP_DATA").is_some() {
+                eprintln!("WebView2 download: the save dialog returned no destination");
+            }
+            let accepted = path.is_some_and(|path| match stage_download(&args, path) {
+                Ok(()) => true,
+                Err(problem) => {
+                    eprintln!("WebView2 download destination: {problem}");
+                    false
+                }
+            });
             if !accepted {
                 let _ = args.SetCancel(true);
             }
@@ -507,6 +512,46 @@ unsafe fn download(
         }),
     );
     Ok(())
+}
+
+unsafe fn stage_download(
+    args: &ICoreWebView2DownloadStartingEventArgs,
+    path: PathBuf,
+) -> Result<(), String> {
+    let replacement = DownloadReplacement::stage(path).map_err(error)?;
+    let staged = HSTRING::from(replacement.staged_file().as_os_str());
+    let pending = RefCell::new(Some(replacement));
+    let operation = args.DownloadOperation().map_err(error)?;
+    operation
+        .add_StateChanged(
+            &StateChangedEventHandler::create(Box::new(move |operation, _| {
+                let Some(operation) = operation else {
+                    return Ok(());
+                };
+                let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
+                operation.State(&mut state)?;
+                if state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS {
+                    return Ok(());
+                }
+                if let Some(replacement) = pending.borrow_mut().take() {
+                    if state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
+                        if let Err(problem) = replacement.finish() {
+                            eprintln!("New World download: {problem}");
+                        }
+                    } else {
+                        let mut reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default();
+                        operation.InterruptReason(&mut reason)?;
+                        if reason != COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED {
+                            eprintln!("WebView2 download interrupted ({})", reason.0);
+                        }
+                    }
+                }
+                Ok(())
+            })),
+            &mut 0,
+        )
+        .map_err(error)?;
+    args.SetResultFilePath(&staged).map_err(error)
 }
 
 unsafe fn png(stream: &IStream) -> Result<String, String> {

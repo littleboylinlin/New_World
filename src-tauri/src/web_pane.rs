@@ -11,7 +11,13 @@ use windows::NativePane;
 use crate::error;
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::{cell::RefCell, collections::BTreeMap, path::PathBuf, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::BTreeMap,
+    fs, io,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 use tauri::{AppHandle, Emitter, Manager, Url, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
@@ -86,6 +92,55 @@ impl PaneState {
 struct Download {
     pane: String,
     reply: DownloadReply,
+}
+
+struct DownloadReplacement {
+    _directory: tempfile::TempDir,
+    staged: PathBuf,
+    target: PathBuf,
+}
+
+impl DownloadReplacement {
+    fn stage(target: PathBuf) -> io::Result<Self> {
+        let parent = target
+            .parent()
+            .ok_or_else(|| io::Error::other("Invalid download destination"))?;
+        let name = target
+            .file_name()
+            .ok_or_else(|| io::Error::other("Invalid download filename"))?;
+        let directory = tempfile::tempdir_in(parent)?;
+        let staged = directory.path().join(name);
+        Ok(Self {
+            _directory: directory,
+            staged,
+            target,
+        })
+    }
+
+    fn staged_file(&self) -> &Path {
+        &self.staged
+    }
+
+    fn finish(self) -> io::Result<()> {
+        fs::rename(&self.staged, &self.target)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn keeps_the_old_download_until_the_replacement_finishes() {
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("download.txt");
+    fs::write(&target, "old download").unwrap();
+    let interrupted = DownloadReplacement::stage(target.clone()).unwrap();
+    fs::write(interrupted.staged_file(), "partial").unwrap();
+    drop(interrupted);
+    assert_eq!(fs::read_to_string(&target).unwrap(), "old download");
+
+    let complete = DownloadReplacement::stage(target.clone()).unwrap();
+    fs::write(complete.staged_file(), "new download").unwrap();
+    complete.finish().unwrap();
+    assert_eq!(fs::read_to_string(&target).unwrap(), "new download");
 }
 
 thread_local! {

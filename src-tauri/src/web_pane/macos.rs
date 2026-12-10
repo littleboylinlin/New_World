@@ -1,4 +1,7 @@
-use super::{choose_download, lookup, menu_action, web_url, Failure, MenuAction, PaneState, Reply};
+use super::{
+    choose_download, lookup, menu_action, web_url, DownloadReplacement, Failure, MenuAction,
+    PaneState, Reply,
+};
 use crate::{error, language::Languages};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use block2::{Block, RcBlock};
@@ -21,7 +24,7 @@ use objc2_web_kit::{
     WKNavigationResponsePolicy, WKPermissionDecision, WKSecurityOrigin, WKUIDelegate, WKWebView,
 };
 use serde_json::json;
-use std::{cell::RefCell, collections::HashMap, fs, path::PathBuf, ptr::NonNull, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, fs, ptr::NonNull, rc::Rc};
 use tauri::{Manager, WebviewWindow};
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtDarwin, WebViewExtMacOS};
 
@@ -35,46 +38,6 @@ struct Delegates {
     state: Rc<PaneState>,
     ui: Retained<ProtocolObject<dyn WKUIDelegate>>,
     replacements: Rc<RefCell<HashMap<usize, DownloadReplacement>>>,
-}
-
-struct DownloadReplacement {
-    directory: tempfile::TempDir,
-    target: PathBuf,
-}
-
-impl DownloadReplacement {
-    fn stage(target: PathBuf) -> std::io::Result<Self> {
-        let parent = target
-            .parent()
-            .ok_or_else(|| std::io::Error::other("Invalid download destination"))?;
-        let directory = tempfile::tempdir_in(parent)?;
-        Ok(Self { directory, target })
-    }
-
-    fn staged_file(&self) -> PathBuf {
-        self.directory.path().join("attachment")
-    }
-
-    fn finish(self) -> std::io::Result<()> {
-        fs::rename(self.staged_file(), &self.target)
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn keeps_the_old_download_until_the_replacement_finishes() {
-    let directory = tempfile::tempdir().unwrap();
-    let target = directory.path().join("download.txt");
-    fs::write(&target, "old download").unwrap();
-    let interrupted = DownloadReplacement::stage(target.clone()).unwrap();
-    fs::write(interrupted.staged_file(), "partial").unwrap();
-    drop(interrupted);
-    assert_eq!(fs::read_to_string(&target).unwrap(), "old download");
-
-    let complete = DownloadReplacement::stage(target.clone()).unwrap();
-    fs::write(complete.staged_file(), "new download").unwrap();
-    complete.finish().unwrap();
-    assert_eq!(fs::read_to_string(&target).unwrap(), "new download");
 }
 
 fn download_id(download: &WKDownload) -> usize {
@@ -219,7 +182,7 @@ define_class!(
                     Ok(info) if info.is_file() || info.is_symlink() => {
                         // WebKit requires a new download path. Keep the old file until the transfer finishes.
                         let replacement = DownloadReplacement::stage(path).ok()?;
-                        let staged = replacement.staged_file();
+                        let staged = replacement.staged_file().to_path_buf();
                         replacements.borrow_mut().insert(id, replacement);
                         Some(staged)
                     }
