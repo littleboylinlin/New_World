@@ -10,8 +10,8 @@
 | `src/reader-view.ts` 和 `src/annotations/` 提供原文阅读、批注的选区创建、悬浮、切换显示、跳转和重启后恢复。 | 共用前端保留。Electron 安装版的原生用例继续运行。Tauri 三平台的完整批注用例未验证。 |
 | `src/foreshadowing/` 提供伏笔新增、编辑、自动保存、分作品筛选、关联章节、备份及导入导出。 | 共用实现保留。原 Chromium 和浏览器 WebKit 测试继续运行。Tauri 三平台的完整伏笔用例未验证。 |
 | `src/ideas/`、`src/tasks/` 和 `desktop/ipc-guard.cjs` 管理灵感、任务、提醒、定期任务、浏览器和系统通知。 | 共用书库和界面保留。macOS 嵌入式 WKWebView 由系统通知中心接管提醒，主窗口读取和请求权限，点通知回到原任务页。Apple Silicon 安装版已验证原任务设置显示系统权限状态。Windows 已验证正文选区存灵感。实际授权提示、投递、唤醒及通知点击仍待系统验收。 |
-| `desktop/project-files.cjs`、`desktop/main.cjs` 提供中文路径、读写上限、一次性文件句柄、防覆盖当前脏稿、打开文件时调度已有窗口。前端保存并导入 `.newworld` 和多种原稿、电子书格式。 | `project.rs`、`files.rs` 保留限长、一次性令牌、分块传输及原子写入，共用项目与书库格式。Windows 与两种 macOS 已从中文路径冷启动导入工程，经系统文件关联热打开并验证正文保持原样。各原稿格式完整回归待补。 |
-| `src/documents/export.ts` 的文本、Markdown、HTML、DOCX、EPUB 及 PDF；Electron PDF 走 `printToPDF({printBackground:false, preferCSSPageSize:true})`。 | 非 PDF 导出复用原实现。实际 WebView2 和两种 WKWebView 已通过两页 A4 和正文提取。三组 runner 都通过原导出界面的封面用例，验证中文标题、作者、副标题、简介与正文分页。其余版式、图片、字体与实际文件选择器待逐项验收。 |
+| `desktop/project-files.cjs`、`desktop/main.cjs` 提供中文路径、读写上限、一次性文件句柄、防覆盖当前脏稿、打开文件时调度已有窗口。前端保存并导入 `.newworld` 和多种原稿、电子书格式。 | `project.rs`、`files.rs` 保留限长、一次性令牌、分块传输及原子写入，共用项目与书库格式。Windows 与两种 macOS 已从中文路径冷启动导入工程，经系统文件关联热打开并验证正文保持原样。Linux 通过实际 GTK 对话框保存了迁移后的 300,021 字节原稿，逐字节一致。各原稿格式完整回归待补。 |
+| `src/documents/export.ts` 输出文本、Markdown、HTML、DOCX、EPUB 及 PDF。Electron PDF 走 `printToPDF({printBackground:false, preferCSSPageSize:true})`。 | 非 PDF 导出复用原生成代码，已接入原生保存对话框与分块落盘。实际 WebView2 和两种 WKWebView 已通过两页 A4 和正文提取。三组 runner 都通过原导出界面的封面用例，验证中文标题、作者、副标题、简介与正文分页。其余版式、图片、字体及 Mac 实际文件选择器待逐项验收。 |
 | `desktop/window-theme.cjs`、`desktop/language.cjs` 和设置页提供系统/手动主题、深色冷启动、英语与中文语言包、离线重启与界面偏好。 | Rust 读取原生偏好，共用主题及语言设置。原外观偏好经过三平台迁移测试。主题首帧、独立子窗口继承、离线语言安装及所有菜单文案的 Tauri 原生回归尚未齐全。 |
 
 ## 网页块、词典和协作
@@ -32,7 +32,7 @@
 | `desktop/storage-location.cjs` 的默认和自选目录、待重启切换、更改失败时仍可打开原库。 | Tauri 保留原选择并使用独立的 WebView 书库。macOS 通过 WebKit 存储配置把数据库和偏好写入用户目录。Linux 与两种 macOS 的实际应用已验证保留源数据、搬迁后读取及失败回退。已验证找不到登记的书库时保留位置及待搬迁记录，目录恢复后继续处理。Linux 验证了原生错误提示。macOS 13、14、外接磁盘和系统升级后的兼容性未验证。 |
 | v0.32.0 的 IndexedDB、应用偏好和原生 JSON 配置保持不变。 | 过渡版自动生成带版本及 SHA-256 的 NDJSON。保留键、索引、原稿、附件和偏好，损坏/缺失可重试，导入中断可恢复，重复启动保留一份书库。Linux 已验证断点边界、自选目录及过渡版正常退出时的新编辑重新导出。正式安装器故障及断电后恢复尚未在真机验证。 |
 | `desktop/backup.cjs` 与原生处理器管理日/周备份、立即备份、自选备份路径、手动/自动加密、保护现有 ZIP、恢复前快照和带名单确认的清理。 | 原 ZIP 格式保留，Tauri 接入原计划和分块读写。Windows 验证 Electron 与 WebView2 互相恢复加密备份，核对原稿、新续写和恢复前快照。Linux 原生验证分块落盘。Mac 原生备份往返、日周调度及清理仍待验收。 |
-| Electron 用系统 `safeStorage` 保存模型密钥和自动备份密码。 | Windows 原生用例验证 DPAPI → Credential Manager，密钥实际用于请求，备份密码可读，旧密文和去除过渡文件后的新凭据保留。macOS 实际过渡版已验证钥匙串保护的加密导出与重复导出。新版在等待钥匙串授权时继续打开书库，模型请求和加密备份读取凭据时等待授权结果。授权提示及正式签名应用读取仍需真机验证。跨账号或系统拒绝解封时应用会显示需重新录入的项目。 |
+| Electron 用系统 `safeStorage` 保存模型密钥和自动备份密码。 | Windows 原生用例验证 DPAPI → Credential Manager，密钥实际用于请求，备份密码可读，旧密文和去除过渡文件后的新凭据保留。macOS 过渡版已验证钥匙串加密导出与重复导出。Apple Silicon 的已安装应用用授权的测试条目恢复旧密钥，确认等待钥匙串期间书架可用，备份密码及模型请求在重启后仍可读取。正式签名应用的授权提示仍需真机验证。跨账号或系统拒绝解封时应用会显示需重新录入的项目。 |
 | `desktop/capture.cjs`、`desktop/main.cjs` 的可改全局快捷键、失效或冲突提示、系统托盘、最近作品、速记小窗、关闭时保存、退出和后台恢复。 | Rust 的 global-shortcut、托盘、窗口事件及原样渲染器已接入。真实 Windows/macOS 的托盘、快捷键冲突、休眠后恢复和系统菜单测试仍需补齐。 |
 | Windows 任务栏速记入口，macOS Dock 的速记、新建小说及灵感入口；`desktop/login-item.cjs` 的开机启动及系统登录项识别。 | Windows 原生用例验证启动项继承、系统禁用及速记参数。实际任务栏右键显示待人工验收。macOS 用例验证 AppKit Dock 菜单与速记窗口。macOS 接回 `mainAppService` 及 Apple 登录事件。签名配置沿用原安装身份，代码保持系统待授权及已禁用状态。应用覆盖后实际登录未验证。 |
 | `desktop/main.cjs` 的菜单快捷键、窗口最大化/最小化、全屏、Mac 原生标题栏、对照/设定窗口、跨窗口同步、反馈和默认浏览器链接。 | 大部分窗口命令已接入 Rust；前端沿用原布局。需补齐系统窗口布局、主/副窗口权限、Cmd 保存、编辑快捷键及重新打开焦点的三平台对照。 |
@@ -41,7 +41,7 @@
 
 | v0.32.0 行为及源码 | Tauri 实现与验证状态 |
 | --- | --- |
-| `desktop/installer.nsh` 的当前用户安装、目录选择、书库目录拒装、原目录覆盖、桌面/开始菜单快捷方式、卸载清理和原书库保留。 | Windows NSIS 已验证书库目录拒装、Tauri 原路径覆盖、开机启动、静默安装只新增开始菜单快捷方式、卸载保留旧库及卸载 v0.32.0 后仍可正常打开 `.newworld`。过渡版到 Tauri 的原目录覆盖已接入，等待原生安装回归。已手动选择打开方式后的交接、安装失败后快捷方式和应用的恢复仍需验收。 |
+| `desktop/installer.nsh` 的当前用户安装、目录选择、书库目录拒装、原目录覆盖、桌面/开始菜单快捷方式、卸载清理和原书库保留。 | Windows NSIS 已验证书库目录拒装、Tauri 原路径覆盖、开机启动、静默安装只新增开始菜单快捷方式、卸载保留旧库及卸载 v0.32.0 后仍可正常打开 `.newworld`。原目录换壳已运行到新版打开书库，并核对过渡版导出摘要。旧程序及卸载器仍留在原路径，快捷方式和文件关联的最终接管仍需复验。已手动选择打开方式后的交接、安装失败后的恢复仍需验收。 |
 | `desktop/macos-install.cjs`、`desktop/macos-replace.cjs`、`desktop/macos-swap.js` 校验架构和应用标识、原路径替换、重启和坏包启动失败回滚。 | 两个架构均用临时签名安装包通过过渡版更新页、原位置交换和接回书库。后续 Tauri 更新先校验发布签名、应用架构和签名身份，再备份活跃 WebView 书库并交换 app，以打开书库作为回执。两种架构通过原生文件交换与原书库恢复测试。正式签名包、实际新版失败后的书库读写及硬中断仍待验证。 |
 | `desktop/update-download.cjs` / `desktop/update-partial.cjs` 先选镜像，按 4 MiB 分块、最多六路、断点续传、损坏重试与 GitHub 回退。 | Electron 过渡版复用旧下载器。Rust Tauri 签名更新支持 R2/GitHub 回退、4 MiB 分块、最多六路并发、磁盘续传和版本绑定验签。不支持 Range 时走整包。Rust 单测覆盖恢复已完成块、更换签名时丢弃旧进度以及备用来源仅下载失败块。正式签名更新及失败回滚待真机验证。 |
 | `site/worker.js` 和 `mirror-release.yml` 让中国大陆默认使用 dl.writenewworld.com，其他地区默认使用 GitHub，并允许用户手动切换来源。 | R2 发布流程已纳入 Tauri 安装器、更新包、签名和清单；官网按原规则生成 Tauri 下载链接，Electron 语言包仍指向自身版本目录。镜像链接、备用地址和签名字段有本地用例。实际生产 Tauri 发布、R2 对象及中国大陆节点下载未验证。 |

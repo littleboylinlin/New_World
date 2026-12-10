@@ -157,6 +157,10 @@ macOS 原位置切换用例还需要 `NEW_WORLD_ELECTRON_TRANSITION_DMG` 和 `NE
 
 | 环境和提交 | 结果 |
 | --- | --- |
+| 实际 WebKitGTK，`6ccfaca` | 9 项原生用例、6 项 Rust 测试及 24 项批注、备份和工程 Chromium 用例通过。另从真实迁移书库的「下载原文件」进入 GTK 保存对话框，保存的 300,021 字节与旧原稿逐字节一致。 |
+| 实际安装的 WKWebView，Apple Silicon，`0348ba3` | 12 项原生用例、8 项 Rust 测试及 8 项独立的 WebKit 编辑用例通过。使用已授权的钥匙串测试条目恢复旧版模型密钥及备份密码，验证授权等待期间仍能打开书架，移除交接文件后重启仍可用。 [Apple Silicon runner](https://github.com/littleboylinlin/New_World/actions/runs/48462444705/job/148865921789) |
+| 实际安装的 WKWebView，Intel，`0348ba3` | 11/12 项原生、8 项 Rust 和 8 项浏览器编辑用例通过。原位置换壳、已授权钥匙串交接、本地 v1 及通知权限通过。系统拼写服务超时，未返回原断言要求的拼写建议。 [Intel runner](https://github.com/littleboylinlin/New_World/actions/runs/48462444705/job/148865921707) |
+| 实际安装的 WebView2，`0348ba3` | 6 项 Rust 测试、12/13 项原生 Playwright 通过。网页下载仍未写到所选文件。已安装的 Electron 过渡版生成了可验证的实际导出，Tauri 从中文安装路径启动后登记了相同摘要。旧程序和卸载器仍在原目录。 [Windows runner](https://github.com/littleboylinlin/New_World/actions/runs/48462444705/job/148865921447) |
 | 实际安装的 WKWebView，`7ab9530` | Apple Silicon 通过 11/12 项，包含原位置换壳及通知权限。Intel 通过 9/12 项，通知权限通过，原位置换壳及本地 v1 确认用例本轮未完成。两种架构的钥匙串恢复均在打开书架前超时。之后已改为授权等待期间继续打开书库，须复验。 [Apple Silicon](https://github.com/littleboylinlin/New_World/actions/runs/48460183526/job/148858289291) · [Intel](https://github.com/littleboylinlin/New_World/actions/runs/48460183526/job/148858289011) |
 | 实际安装的 WebView2，`7ab9530` | 6 项 Rust 测试、12/13 项原生 Playwright 通过。网页下载路径仍无文件，发现 CDP 默认覆盖了浏览器下载路径，已改用原生默认行为待复验。原路径安装通过新旧程序并存时的快捷方式和文件关联断言，随后未观测到新版打开并完成接管。下轮独立读取已安装过渡版的导出和 NSIS 退出状态。 [Windows runner](https://github.com/littleboylinlin/New_World/actions/runs/48460183526/job/148858289271) |
 | GitHub Checks，`7ab9530` | Node、Chromium、浏览器 WebKit、Electron 网页块、Windows 和两种 macOS 的 Electron 安装回归全部通过。 [原有套件](https://github.com/littleboylinlin/New_World/actions/runs/48460183430) |
