@@ -13,14 +13,14 @@
     if (testReminders && reminderPermission) {
       const settings = document.querySelector('.task-reminder-controls')
       if (!settings) return null
-      settings.open = true
-      const status = settings.querySelector('.dialog-help')?.textContent
+      if (!settings.open) settings.open = true
       const expected = {
         default: '尚未授予通知权限。',
         denied: '通知被拒绝，请在系统或浏览器设置中更改权限。',
         granted: '已授予通知权限；仍需启用提醒。',
       }
-      if (status !== expected[reminderPermission]) return null
+      const statuses = Array.from(settings.querySelectorAll('.dialog-help'), (item) => item.textContent)
+      if (!statuses.includes(expected[reminderPermission])) return null
       const canEnable = [...settings.querySelectorAll('button')].some((button) => button.textContent === '启用本地提醒' && !button.disabled)
       return { engine, reminders: { permission: reminderPermission, canEnable } }
     }
