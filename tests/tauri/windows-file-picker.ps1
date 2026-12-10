@@ -9,6 +9,12 @@ using System.Text;
 
 public static class NativeFilePicker {
     private delegate bool Visitor(IntPtr window, IntPtr unused);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Rect {
+        public int Left, Top, Right, Bottom;
+    }
+
     [DllImport("user32.dll")] private static extern bool EnumWindows(Visitor callback, IntPtr unused);
     [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, Visitor callback, IntPtr unused);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
@@ -16,6 +22,10 @@ public static class NativeFilePicker {
     [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr window);
     [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr window);
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out Rect rect);
+    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] private static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -28,6 +38,16 @@ public static class NativeFilePicker {
         uint flags, uint timeout, out IntPtr result);
 
     public static bool Visible(IntPtr dialog) { return IsWindowVisible(dialog); }
+
+    private static bool ClickSave(IntPtr dialog, IntPtr button) {
+        SetForegroundWindow(dialog);
+        Rect rect;
+        if (!GetWindowRect(button, out rect) ||
+            !SetCursorPos((rect.Left + rect.Right) / 2, (rect.Top + rect.Bottom) / 2)) return false;
+        mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
+        mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+        return true;
+    }
 
     public static string Select(int pid, string title, string file, out IntPtr submitted) {
         var windows = new List<string>();
@@ -76,7 +96,7 @@ public static class NativeFilePicker {
             if (SendMessageTimeout(field, 0x000D, (IntPtr)entered.Capacity, entered, 2, 2000, out result) == IntPtr.Zero || entered.ToString() != file)
                 throw new InvalidOperationException("The filename field did not retain the requested path");
             var clicked = String.IsNullOrEmpty(title)
-                ? PostMessage(open, 0x00F5, IntPtr.Zero, IntPtr.Zero) // BM_CLICK in the Save As dialog
+                ? ClickSave(window, open)
                 : PostMessage(GetParent(open), 0x0111, (IntPtr)1, open); // WM_COMMAND / IDOK
             if (clicked) selected = window;
             return !clicked;
