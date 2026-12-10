@@ -192,7 +192,9 @@ jobs:
           workspaces: src-tauri
           cache-on-failure: true
       - run: npm ci
+        id: macos-dependencies
       - name: Build DMG
+        id: macos-bundle
         shell: bash
         env:
           APPLE_SIGNING_IDENTITY: '-'
@@ -233,9 +235,11 @@ jobs:
           npm run test:tauri
           echo 'Playwright verified the bridge migration in the installed app using a WKWebView probe.' >> "$GITHUB_STEP_SUMMARY"
       - name: Test macOS desktop modules
+        if: ${{ !cancelled() && steps.macos-bundle.outcome == 'success' }}
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
       - name: Run existing editor Playwright cases in WebKit
         id: editor-webkit
+        if: ${{ !cancelled() && steps.macos-dependencies.outcome == 'success' }}
         run: |
           npx playwright install webkit
           npx playwright test --project=webkit \
