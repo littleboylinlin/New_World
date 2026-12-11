@@ -133,6 +133,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   if (!uninstaller || !await stat(uninstaller).catch(() => false)) return
   expect(await runSetup(uninstaller, installDir, '_?=')).toBe(0)
+  await rm(uninstaller, { force: true, maxRetries: 10, retryDelay: 100 })
   for (const key of ['Run', 'Explorer\\StartupApproved\\Run']) {
     await expect(setup('reg.exe', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\' + key, '/v', 'NewWorldBackground']))
       .rejects.toHaveProperty('code', 1)
@@ -151,7 +152,7 @@ test.afterAll(async () => {
     await expect(stat(installedApp)).rejects.toHaveProperty('code', 'ENOENT')
   } finally {
     await setup('reg.exe', ['delete', runKey, '/v', 'NewWorldBackground', '/f']).catch(() => {})
-    await rm(uninstaller, { force: true }).catch(() => {})
+    await rm(uninstaller, { force: true, maxRetries: 10, retryDelay: 100 }).catch(() => {})
   }
 })
 
