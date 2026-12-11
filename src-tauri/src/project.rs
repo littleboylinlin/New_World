@@ -17,7 +17,7 @@ pub fn queue(app: &AppHandle, paths: impl IntoIterator<Item = PathBuf>) {
     let Some(projects) = app.try_state::<Projects>() else {
         return;
     };
-    let mut pending = projects.0.lock().unwrap();
+    let mut pending = crate::lock(&projects.0);
     for path in paths {
         if pending.len() == 8 {
             break;
@@ -52,11 +52,7 @@ pub fn call(window: &WebviewWindow, method: &str, args: &[Value]) -> Result<Valu
                 .as_str()
                 .and_then(|token| Uuid::parse_str(token).ok())
                 .ok_or("Invalid project request")?;
-            let path = window
-                .state::<Projects>()
-                .0
-                .lock()
-                .unwrap()
+            let path = crate::lock(&window.state::<Projects>().0)
                 .remove(&token)
                 .ok_or("Invalid project request")?;
             transfers.read(owner, &path, LIMIT)

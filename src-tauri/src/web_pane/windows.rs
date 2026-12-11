@@ -492,10 +492,6 @@ unsafe fn download(
         state,
         name,
         Box::new(move |path| {
-            #[cfg(all(debug_assertions, feature = "native-smoke"))]
-            if std::env::var_os("NEW_WORLD_TAURI_TEST_APP_DATA").is_some() {
-                eprintln!("WebView2 download: native save dialog returned {path:?}");
-            }
             let accepted = path.is_some_and(|path| match stage_download(&args, path) {
                 Ok(()) => true,
                 Err(problem) => {
@@ -522,8 +518,6 @@ unsafe fn stage_download(
     let staged = HSTRING::from(replacement.staged_file().as_os_str());
     let pending = RefCell::new(Some(replacement));
     let operation = args.DownloadOperation().map_err(error)?;
-    let inspect = cfg!(all(debug_assertions, feature = "native-smoke"))
-        && std::env::var_os("NEW_WORLD_TAURI_TEST_APP_DATA").is_some();
     operation
         .add_StateChanged(
             &StateChangedEventHandler::create(Box::new(move |operation, _| {
@@ -537,17 +531,13 @@ unsafe fn stage_download(
                 }
                 if let Some(replacement) = pending.borrow_mut().take() {
                     if state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
-                        if inspect {
-                            eprintln!("WebView2 download completed");
-                        }
                         if let Err(problem) = replacement.finish() {
                             eprintln!("New World download: {problem}");
                         }
                     } else {
                         let mut reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default();
                         operation.InterruptReason(&mut reason)?;
-                        if inspect || reason != COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED
-                        {
+                        if reason != COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED {
                             eprintln!("WebView2 download interrupted ({})", reason.0);
                         }
                     }

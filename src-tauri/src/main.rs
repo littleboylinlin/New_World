@@ -68,6 +68,12 @@ fn error(problem: impl std::fmt::Display) -> String {
     problem.to_string()
 }
 
+fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 #[tauri::command]
 async fn desktop_call(
     window: WebviewWindow,

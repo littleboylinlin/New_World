@@ -107,7 +107,7 @@ type Result = std::result::Result<Value, String>;
 fn complete(send: oneshot::Sender<Result>) -> impl Fn(Result) {
     let send = Mutex::new(Some(send));
     move |result| {
-        if let Some(send) = send.lock().unwrap().take() {
+        if let Some(send) = crate::lock(&send).take() {
             let _ = send.send(result);
         }
     }

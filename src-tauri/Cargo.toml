@@ -22,7 +22,6 @@ subtle = "2"
 sys-locale = "0.3"
 tauri = { version = "2", features = ["image-png", "tray-icon"] }
 tauri-plugin-global-shortcut = "2"
-tauri-plugin-autostart = "2"
 tauri-plugin-dialog = { version = "2", default-features = false, features = ["gtk3"] }
 tauri-plugin-opener = "2"
 tauri-plugin-http = { version = "2", default-features = false, features = ["rustls-tls", "charset", "http2"] }
@@ -31,6 +30,9 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2.14.1"
 tempfile = "3"
 uuid = { version = "1", features = ["v4", "serde"] }
+
+[target.'cfg(not(any(windows, target_os = "macos")))'.dependencies]
+tauri-plugin-autostart = "2"
 
 [target.'cfg(windows)'.dependencies]
 wry = "0.58"

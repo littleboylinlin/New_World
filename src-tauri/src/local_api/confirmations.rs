@@ -1,4 +1,6 @@
-use super::{dispatch_error, failure, store::now, Client, LocalApi, Operation, Permission, Reply};
+use super::{
+    dispatch_error, failure, store::now, AuditEntry, Client, LocalApi, Operation, Permission, Reply,
+};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -137,8 +139,8 @@ impl LocalApi {
             "action": action, "impact": impact, "expiresAt": expires_at,
         });
         let denial = {
-            let store = self.store.lock().unwrap();
-            let mut state = self.confirmations.lock().unwrap();
+            let store = crate::lock(&self.store);
+            let mut state = crate::lock(&self.confirmations);
             if state.len() == MAX_PENDING {
                 Some((
                     429,
@@ -176,30 +178,30 @@ impl LocalApi {
             }
         };
         if let Some((status, code, message)) = denial {
-            self.audit(
-                Some(&client),
-                &method,
-                &path,
-                &action,
-                "denied",
+            self.audit(AuditEntry {
+                client: Some(&client),
+                method: &method,
+                path: &path,
+                action: &action,
+                outcome: "denied",
                 status,
-                &summary,
-                code,
-                None,
-            );
+                summary: &summary,
+                reason: code,
+                confirm_id: None,
+            });
             return failure(status, code, message);
         }
-        self.audit(
-            Some(&client),
-            &method,
-            &path,
-            &action,
-            "pending_confirmation",
-            202,
-            &summary,
-            "",
-            Some(&id),
-        );
+        self.audit(AuditEntry {
+            client: Some(&client),
+            method: &method,
+            path: &path,
+            action: &action,
+            outcome: "pending_confirmation",
+            status: 202,
+            summary: &summary,
+            reason: "",
+            confirm_id: Some(&id),
+        });
         super::shell::show(&self.app);
         if self
             .app
@@ -211,7 +213,7 @@ impl LocalApi {
                 "confirmation_ui_unavailable",
                 "Unable to open confirmation dialog in New_World UI.",
             );
-            self.confirmations.lock().unwrap().finish(
+            crate::lock(&self.confirmations).finish(
                 &id,
                 "failed",
                 Value::Null,
@@ -254,7 +256,7 @@ impl LocalApi {
     }
 
     pub(super) fn cancel_confirmations(&self, client: Option<&str>, reason: &str) {
-        let mut state = self.confirmations.lock().unwrap();
+        let mut state = crate::lock(&self.confirmations);
         let ids: Vec<_> = state
             .pending
             .iter()
@@ -274,7 +276,7 @@ impl LocalApi {
     }
 
     fn expire(&self, id: &str) {
-        let mut state = self.confirmations.lock().unwrap();
+        let mut state = crate::lock(&self.confirmations);
         let Some(entry) = state.pending.get(id) else {
             return;
         };
@@ -299,17 +301,17 @@ impl LocalApi {
         );
         drop(state);
         self.close_prompt(id, "timed_out");
-        self.audit(
-            Some(&client),
-            &method,
-            &path,
-            &action,
-            "timed_out",
-            408,
-            &summary,
-            "timed_out",
-            Some(id),
-        );
+        self.audit(AuditEntry {
+            client: Some(&client),
+            method: &method,
+            path: &path,
+            action: &action,
+            outcome: "timed_out",
+            status: 408,
+            summary: &summary,
+            reason: "timed_out",
+            confirm_id: Some(id),
+        });
     }
 
     fn authorize_confirmation(
@@ -318,7 +320,7 @@ impl LocalApi {
         work: Option<&str>,
         requested: Option<Permission>,
     ) -> Result<Client, &'static str> {
-        let store = self.store.lock().unwrap();
+        let store = crate::lock(&self.store);
         let latest = store.client(&client.id).filter(|latest| {
             latest.enabled
                 && latest.same_token(client)
@@ -337,7 +339,7 @@ impl LocalApi {
 
     pub(super) async fn confirm(&self, id: &str, approved: bool) -> Value {
         let (operation, client, action, fingerprint, impact, summary) = {
-            let mut state = self.confirmations.lock().unwrap();
+            let mut state = crate::lock(&self.confirmations);
             state.prune();
             let Some(entry) = state.pending.get_mut(id) else {
                 let status = state
@@ -355,8 +357,11 @@ impl LocalApi {
                 self.expire(id);
                 return json!({ "ok": false, "status": "timed_out" });
             }
+            let Some(operation) = entry.operation.take() else {
+                return json!({ "ok": false, "status": "executing" });
+            };
             (
-                entry.operation.take().unwrap(),
+                operation,
                 entry.client.clone(),
                 entry.action.clone(),
                 entry.fingerprint.clone(),
@@ -371,24 +376,24 @@ impl LocalApi {
                 "User rejected the operation.",
                 id,
             );
-            self.confirmations.lock().unwrap().finish(
+            crate::lock(&self.confirmations).finish(
                 id,
                 "rejected",
                 Value::Null,
                 reply.1["error"].clone(),
                 reply,
             );
-            self.audit(
-                Some(&client),
-                "UI",
-                "confirm-dialog",
-                &action,
-                "rejected",
-                403,
-                &summary,
-                "user_rejected",
-                Some(id),
-            );
+            self.audit(AuditEntry {
+                client: Some(&client),
+                method: "UI",
+                path: "confirm-dialog",
+                action: &action,
+                outcome: "rejected",
+                status: 403,
+                summary: &summary,
+                reason: "user_rejected",
+                confirm_id: Some(id),
+            });
             return json!({ "ok": true, "status": "rejected" });
         }
         let work = operation.route.params["bookId"]
@@ -401,24 +406,24 @@ impl LocalApi {
                 "Permission or scope was revoked before execution.",
                 id,
             );
-            self.confirmations.lock().unwrap().finish(
+            crate::lock(&self.confirmations).finish(
                 id,
                 "rejected",
                 Value::Null,
                 reply.1["error"].clone(),
                 reply,
             );
-            self.audit(
-                Some(&client),
-                "UI",
-                "confirm-dialog",
-                &action,
-                "denied",
-                403,
-                &summary,
-                code,
-                Some(id),
-            );
+            self.audit(AuditEntry {
+                client: Some(&client),
+                method: "UI",
+                path: "confirm-dialog",
+                action: &action,
+                outcome: "denied",
+                status: 403,
+                summary: &summary,
+                reason: code,
+                confirm_id: Some(id),
+            });
             return json!({ "ok": false, "status": "rejected", "code": code });
         }
         let result = {
@@ -443,24 +448,24 @@ impl LocalApi {
                 .as_str()
                 .unwrap_or("Confirmed operation failed during execution.");
             let reply = confirmation_error(status, code, message, id);
-            self.confirmations.lock().unwrap().finish(
+            crate::lock(&self.confirmations).finish(
                 id,
                 "failed",
                 Value::Null,
                 reply.1["error"].clone(),
                 reply,
             );
-            self.audit(
-                Some(&client),
-                "UI",
-                "confirm-dialog",
-                &action,
-                "error",
+            self.audit(AuditEntry {
+                client: Some(&client),
+                method: "UI",
+                path: "confirm-dialog",
+                action: &action,
+                outcome: "error",
                 status,
                 summary,
-                result["auditReason"].as_str().unwrap_or(code),
-                Some(id),
-            );
+                reason: result["auditReason"].as_str().unwrap_or(code),
+                confirm_id: Some(id),
+            });
             return json!({ "ok": false, "status": "failed", "code": code, "message": message });
         }
         let data = result["data"].clone();
@@ -468,24 +473,18 @@ impl LocalApi {
             200,
             json!({ "ok": true, "status": "completed", "confirmationId": id, "data": data }),
         );
-        self.confirmations.lock().unwrap().finish(
-            id,
-            "completed",
-            data.clone(),
-            Value::Null,
-            reply,
-        );
-        self.audit(
-            Some(&client),
-            "UI",
-            "confirm-dialog",
-            &action,
-            "confirmed",
-            200,
+        crate::lock(&self.confirmations).finish(id, "completed", data.clone(), Value::Null, reply);
+        self.audit(AuditEntry {
+            client: Some(&client),
+            method: "UI",
+            path: "confirm-dialog",
+            action: &action,
+            outcome: "confirmed",
+            status: 200,
             summary,
-            result["auditReason"].as_str().unwrap_or(""),
-            Some(id),
-        );
+            reason: result["auditReason"].as_str().unwrap_or(""),
+            confirm_id: Some(id),
+        });
         json!({ "ok": true, "status": "completed", "data": data })
     }
 }

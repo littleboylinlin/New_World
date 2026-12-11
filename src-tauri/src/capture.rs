@@ -12,10 +12,11 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 const DEFAULT_SHORTCUT: &str = "Control+Alt+N";
 const TRAY: &str = "new-world";
 const MODIFIERS: [&str; 5] = ["Control", "Alt", "Shift", "Command", "Super"];
-static WORK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^#/(original|reference)/[0-9a-f-]{36}$").unwrap());
+static WORK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^#/(original|reference)/[0-9a-f-]{36}$").expect("valid work hash pattern")
+});
 static VALID_KEY: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?:[A-Z0-9`=\[\]\\;',./-]|F(?:[1-9]|1[0-9]|2[0-4])|num[0-9]|Space|Tab|Return|Backspace|Escape|Delete|Insert|Home|End|PageUp|PageDown|Left|Right|Up|Down|Plus|PrintScreen|numadd|numsub|nummult|numdiv|numdec)$").unwrap()
+    Regex::new(r"^(?:[A-Z0-9`=\[\]\\;',./-]|F(?:[1-9]|1[0-9]|2[0-4])|num[0-9]|Space|Tab|Return|Backspace|Escape|Delete|Insert|Home|End|PageUp|PageDown|Left|Right|Up|Down|Plus|PrintScreen|numadd|numsub|nummult|numdiv|numdec)$").expect("valid shortcut key pattern")
 });
 
 pub struct Capture {
@@ -152,7 +153,7 @@ impl Capture {
         let (display, parsed) = saved["shortcut"]
             .as_str()
             .and_then(normalize)
-            .unwrap_or_else(|| normalize(DEFAULT_SHORTCUT).unwrap());
+            .unwrap_or_else(|| normalize(DEFAULT_SHORTCUT).expect("valid default shortcut"));
         let active = parsed.filter(|shortcut| register(app, *shortcut));
         Self {
             file,
@@ -223,12 +224,12 @@ pub fn call(window: &WebviewWindow, method: &str, value: &Value) -> Result<Value
     let app = window.app_handle();
     let capture = app.state::<Capture>();
     match method {
-        "getCaptureState" => return Ok(capture.shortcut.lock().unwrap().state()),
+        "getCaptureState" => return Ok(crate::lock(&capture.shortcut).state()),
         "setCaptureShortcut" => {
             let Some((display, shortcut)) = value.as_str().and_then(normalize) else {
                 return Ok(json!({ "ok": false, "error": "invalid" }));
             };
-            let mut binding = capture.shortcut.lock().unwrap();
+            let mut binding = crate::lock(&capture.shortcut);
             if binding.display == display && binding.active == shortcut {
                 return Ok(json!({ "ok": true, "state": binding.state() }));
             }
@@ -260,7 +261,7 @@ pub fn call(window: &WebviewWindow, method: &str, value: &Value) -> Result<Value
             return Ok(json!({ "ok": true, "state": state }));
         }
         "setRecentWorks" => {
-            *capture.recent.lock().unwrap() = value
+            *crate::lock(&capture.recent) = value
                 .as_array()
                 .into_iter()
                 .flatten()
@@ -293,7 +294,7 @@ pub fn tray_exists(app: &AppHandle) -> bool {
 fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let capture = app.state::<Capture>();
     let lang = app.state::<Languages>();
-    let state = capture.shortcut.lock().unwrap().state();
+    let state = crate::lock(&capture.shortcut).state();
     let shortcut = state["label"].as_str().unwrap_or_default();
     let mut title = lang.message("capture.title");
     if state["registered"] == true && !shortcut.is_empty() {
@@ -305,7 +306,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     menu.append(&item("tray-capture", title)?)?;
     menu.append(&item("tray-novel", lang.message("writing.create"))?)?;
     let recent = Submenu::new(app, lang.message("tray.recent"), true)?;
-    let works = capture.recent.lock().unwrap();
+    let works = crate::lock(&capture.recent);
     if works.is_empty() {
         recent.append(&MenuItem::new(
             app,

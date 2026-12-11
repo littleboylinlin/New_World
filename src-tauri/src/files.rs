@@ -88,7 +88,7 @@ impl Transfers {
     }
 
     fn insert(&self, owner: &str, data: TransferData, remaining: u64) -> Result<Uuid, String> {
-        let mut map = self.0.lock().unwrap();
+        let mut map = crate::lock(&self.0);
         map.retain(|_, transfer| transfer.touched.elapsed() < Duration::from_secs(300));
         if map.len() >= 16 {
             return Err("Too many open file transfers".into());
@@ -112,7 +112,7 @@ impl Transfers {
             .and_then(Value::as_str)
             .and_then(|id| Uuid::parse_str(id).ok())
             .ok_or("Invalid file transfer")?;
-        let mut map = self.0.lock().unwrap();
+        let mut map = crate::lock(&self.0);
         let transfer = map
             .get_mut(&id)
             .filter(|item| item.owner == owner)
@@ -172,7 +172,7 @@ impl Transfers {
             .as_str()
             .and_then(|id| Uuid::parse_str(id).ok())
             .ok_or("Invalid file transfer")?;
-        let mut map = self.0.lock().unwrap();
+        let mut map = crate::lock(&self.0);
         let transfer = map.get(&id).ok_or("Invalid file transfer")?;
         if transfer.owner != owner || transfer.remaining != 0 {
             return Err("Incomplete file transfer".into());
@@ -180,12 +180,15 @@ impl Transfers {
         if !matches!(&transfer.data, TransferData::Write { kind: actual, .. } if *actual == kind) {
             return Err("Invalid file transfer".into());
         }
+        let Some(removed) = map.remove(&id) else {
+            return Err("Invalid file transfer".into());
+        };
         let TransferData::Write {
             mut file,
             destination,
             digest,
             ..
-        } = map.remove(&id).unwrap().data
+        } = removed.data
         else {
             return Err("Invalid file transfer".into());
         };
@@ -211,10 +214,7 @@ impl Transfers {
     }
 
     pub fn clear(&self, owner: &str) {
-        self.0
-            .lock()
-            .unwrap()
-            .retain(|_, transfer| transfer.owner != owner);
+        crate::lock(&self.0).retain(|_, transfer| transfer.owner != owner);
     }
 }
 

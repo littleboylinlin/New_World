@@ -19,7 +19,7 @@ const LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 const DAY: u64 = 24 * 60 * 60 * 1000;
 const KINDS: [&str; 2] = ["auto-backup", "before-restore"];
 static NAME: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^New-World-(auto-backup|backup|before-restore)-\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])-(?:[01]\d|2[0-3])[0-5]\d[0-5]\d\.zip$").unwrap()
+    Regex::new(r"^New-World-(auto-backup|backup|before-restore)-\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])-(?:[01]\d|2[0-3])[0-5]\d[0-5]\d\.zip$").expect("valid backup filename pattern")
 });
 
 #[derive(Default)]
@@ -72,7 +72,7 @@ pub(crate) fn recover_credentials<'a>(
     recover: impl Fn(&str) -> Option<&'a str>,
 ) -> Result<(), String> {
     let backups = app.state::<Backups>();
-    let _guard = backups.0.lock().unwrap();
+    let _guard = crate::lock(&backups.0);
     let file = password_file(app);
     if file.exists() {
         return Ok(());
@@ -283,14 +283,14 @@ pub fn call(window: &WebviewWindow, method: &str, args: &[Value]) -> Result<Valu
         if !choose {
             return transfers.read(window.label(), &selected, LIMIT);
         }
-        let _guard = backups.0.lock().unwrap();
+        let _guard = crate::lock(&backups.0);
         let mut config = config(app);
         config["folder"] = json!(selected);
         write_json(&path(app), &config)?;
         return public(app, &config);
     }
 
-    let _guard = backups.0.lock().unwrap();
+    let _guard = crate::lock(&backups.0);
     let mut config = config(app);
     let folder = folder(&config)?;
     match method {

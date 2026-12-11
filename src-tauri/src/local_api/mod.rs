@@ -60,6 +60,18 @@ struct Operation {
     body: Value,
 }
 
+struct AuditEntry<'a> {
+    client: Option<&'a Client>,
+    method: &'a str,
+    path: &'a str,
+    action: &'a str,
+    outcome: &'a str,
+    status: u16,
+    summary: &'a str,
+    reason: &'a str,
+    confirm_id: Option<&'a str>,
+}
+
 impl LocalApi {
     pub fn new(app: &AppHandle, root: &Path) -> Arc<Self> {
         let confirm_timeout = if cfg!(debug_assertions) {
@@ -92,13 +104,13 @@ impl LocalApi {
 
     async fn state(&self) -> Value {
         let server = self.server.lock().await;
-        let store = self.store.lock().unwrap();
+        let store = crate::lock(&self.store);
         let mut state = store.state();
         state["bridge"] = json!({
             "running": server.listener.as_ref().is_some_and(|listener| !listener.is_finished()),
             "enabled": store.enabled(), "host": "127.0.0.1", "configuredPort": store.port(),
             "port": server.listening_port.unwrap_or(store.port()), "error": server.error,
-            "pendingConfirmations": self.confirmations.lock().unwrap().len(),
+            "pendingConfirmations": crate::lock(&self.confirmations).len(),
         });
         state
     }
@@ -106,7 +118,7 @@ impl LocalApi {
     async fn sync(self: &Arc<Self>) {
         let mut server = self.server.lock().await;
         let (enabled, port) = {
-            let store = self.store.lock().unwrap();
+            let store = crate::lock(&self.store);
             (store.enabled(), store.port())
         };
         if enabled
@@ -159,7 +171,7 @@ impl LocalApi {
 
     pub fn reset(app: &AppHandle) {
         let api = app.state::<Arc<Self>>();
-        let mut dispatch = api.dispatch.lock().unwrap();
+        let mut dispatch = crate::lock(&api.dispatch);
         dispatch.ready = false;
         dispatch.receiver = None;
         drop(dispatch);
@@ -168,7 +180,7 @@ impl LocalApi {
 
     pub async fn ready(window: &WebviewWindow) {
         let api = window.state::<Arc<Self>>();
-        api.dispatch.lock().unwrap().ready = true;
+        crate::lock(&api.dispatch).ready = true;
         api.sync().await;
     }
 
@@ -176,7 +188,7 @@ impl LocalApi {
         let call_id = Uuid::new_v4();
         let (sender, receiver) = oneshot::channel();
         {
-            let mut state = self.dispatch.lock().unwrap();
+            let mut state = crate::lock(&self.dispatch);
             if !state.ready {
                 return dispatch_error(
                     503,
@@ -195,7 +207,7 @@ impl LocalApi {
             )
             .is_err()
         {
-            self.dispatch.lock().unwrap().receiver = None;
+            crate::lock(&self.dispatch).receiver = None;
             return dispatch_error(
                 503,
                 "renderer_unavailable",
@@ -203,7 +215,7 @@ impl LocalApi {
             );
         }
         let result = timeout(Duration::from_secs(15), receiver).await;
-        self.dispatch.lock().unwrap().receiver = None;
+        crate::lock(&self.dispatch).receiver = None;
         match result {
             Ok(Ok(value)) => value,
             Ok(Err(_)) => dispatch_error(
@@ -216,7 +228,7 @@ impl LocalApi {
     }
 
     fn dispatch_result(&self, id: &Value, value: &Value) {
-        let mut state = self.dispatch.lock().unwrap();
+        let mut state = crate::lock(&self.dispatch);
         let call_id = id.as_str().and_then(|id| Uuid::parse_str(id).ok());
         if state
             .receiver
@@ -229,25 +241,20 @@ impl LocalApi {
         }
     }
 
-    fn audit(
-        &self,
-        client: Option<&Client>,
-        method: &str,
-        path: &str,
-        action: &str,
-        outcome: &str,
-        status: u16,
-        summary: &str,
-        reason: &str,
-        id: Option<&str>,
-    ) {
-        let mut entry = json!({
-            "clientId": client.map(|client| &client.id), "clientName": client.map(|client| &client.name),
-            "method": method, "path": path, "action": action, "outcome": outcome, "statusCode": status,
-            "targetSummary": summary.chars().take(240).collect::<String>(),
-            "reason": reason.chars().take(240).collect::<String>(), "confirmId": id,
+    fn audit(&self, entry: AuditEntry<'_>) {
+        let mut record = json!({
+            "clientId": entry.client.map(|client| &client.id),
+            "clientName": entry.client.map(|client| &client.name),
+            "method": entry.method,
+            "path": entry.path,
+            "action": entry.action,
+            "outcome": entry.outcome,
+            "statusCode": entry.status,
+            "targetSummary": entry.summary.chars().take(240).collect::<String>(),
+            "reason": entry.reason.chars().take(240).collect::<String>(),
+            "confirmId": entry.confirm_id,
         });
-        let _ = self.store.lock().unwrap().append_audit(&mut entry);
+        let _ = crate::lock(&self.store).append_audit(&mut record);
     }
 
     async fn request(self: &Arc<Self>, request: Request) -> Reply {
@@ -293,7 +300,7 @@ impl LocalApi {
             );
         }
         let (enabled, client) = {
-            let store = self.store.lock().unwrap();
+            let store = crate::lock(&self.store);
             (
                 store.enabled(),
                 bearer(&parts.headers).and_then(|token| store.authenticate(token)),
@@ -315,21 +322,21 @@ impl LocalApi {
         };
         let Some(client) = client else {
             let token = bearer(&parts.headers).is_some();
-            self.audit(
-                None,
+            self.audit(AuditEntry {
+                client: None,
                 method,
                 path,
-                operation.route.action,
-                "denied",
-                401,
-                "",
-                if token {
+                action: operation.route.action,
+                outcome: "denied",
+                status: 401,
+                summary: "",
+                reason: if token {
                     "invalid_token"
                 } else {
                     "missing_bearer_token"
                 },
-                None,
-            );
+                confirm_id: None,
+            });
             return failure(
                 401,
                 "unauthorized",
@@ -341,17 +348,17 @@ impl LocalApi {
             );
         };
         if let Some((code, message)) = denied(&operation, &client) {
-            self.audit(
-                Some(&client),
+            self.audit(AuditEntry {
+                client: Some(&client),
                 method,
                 path,
-                operation.route.action,
-                "denied",
-                403,
-                "",
-                &code,
-                None,
-            );
+                action: operation.route.action,
+                outcome: "denied",
+                status: 403,
+                summary: "",
+                reason: &code,
+                confirm_id: None,
+            });
             return failure(
                 403,
                 if code.starts_with("missing_") {
@@ -362,22 +369,22 @@ impl LocalApi {
                 &message,
             );
         }
-        if let Err(problem) = self.store.lock().unwrap().touch(&client.id) {
+        if let Err(problem) = crate::lock(&self.store).touch(&client.id) {
             return failure(500, "internal_error", &problem);
         }
         match operation.route.action {
             "capabilities" => {
-                self.audit(
-                    Some(&client),
+                self.audit(AuditEntry {
+                    client: Some(&client),
                     method,
                     path,
-                    "capabilities",
-                    "allowed",
-                    200,
-                    "",
-                    "",
-                    None,
-                );
+                    action: "capabilities",
+                    outcome: "allowed",
+                    status: 200,
+                    summary: "",
+                    reason: "",
+                    confirm_id: None,
+                });
                 return (
                     200,
                     json!({ "ok": true, "apiVersion": "v1", "data": {
@@ -391,20 +398,20 @@ impl LocalApi {
                 let id = operation.route.params["confirmationId"]
                     .as_str()
                     .unwrap_or_default();
-                if let Some(value) = self.confirmations.lock().unwrap().status(id, &client.id) {
+                if let Some(value) = crate::lock(&self.confirmations).status(id, &client.id) {
                     return (200, json!({ "ok": true, "data": value }));
                 }
-                self.audit(
-                    Some(&client),
+                self.audit(AuditEntry {
+                    client: Some(&client),
                     method,
                     path,
-                    "confirmation.get",
-                    "denied",
-                    404,
-                    "",
-                    "confirmation_not_found",
-                    Some(id),
-                );
+                    action: "confirmation.get",
+                    outcome: "denied",
+                    status: 404,
+                    summary: "",
+                    reason: "confirmation_not_found",
+                    confirm_id: Some(id),
+                });
                 return failure(
                     404,
                     "confirmation_not_found",
@@ -417,17 +424,17 @@ impl LocalApi {
             match read_body(&parts.headers, body).await {
                 Ok(value) => operation.body = value,
                 Err((status, code, message)) => {
-                    self.audit(
-                        Some(&client),
+                    self.audit(AuditEntry {
+                        client: Some(&client),
                         method,
                         path,
-                        operation.route.action,
-                        "error",
+                        action: operation.route.action,
+                        outcome: "error",
                         status,
-                        "",
-                        code,
-                        None,
-                    );
+                        summary: "",
+                        reason: code,
+                        confirm_id: None,
+                    });
                     return failure(status, code, message);
                 }
             }
@@ -451,17 +458,17 @@ impl LocalApi {
             )
         {
             let code = "history_protection_non_bypassable";
-            self.audit(
-                Some(&client),
+            self.audit(AuditEntry {
+                client: Some(&client),
                 method,
                 path,
-                operation.route.action,
-                "denied",
-                403,
-                "",
-                code,
-                None,
-            );
+                action: operation.route.action,
+                outcome: "denied",
+                status: 403,
+                summary: "",
+                reason: code,
+                confirm_id: None,
+            });
             return failure(
                 403,
                 code,
@@ -471,7 +478,7 @@ impl LocalApi {
         let result = {
             let _guard = self.operations.lock().await;
             let latest = {
-                let store = self.store.lock().unwrap();
+                let store = crate::lock(&self.store);
                 store.client(&client.id).filter(|latest| {
                     store.enabled()
                         && latest.enabled
@@ -480,17 +487,17 @@ impl LocalApi {
                 })
             };
             let Some(latest) = latest else {
-                self.audit(
-                    Some(&client),
+                self.audit(AuditEntry {
+                    client: Some(&client),
                     method,
                     path,
-                    operation.route.action,
-                    "denied",
-                    403,
-                    "",
-                    "permission_revoked",
-                    None,
-                );
+                    action: operation.route.action,
+                    outcome: "denied",
+                    status: 403,
+                    summary: "",
+                    reason: "permission_revoked",
+                    confirm_id: None,
+                });
                 return failure(
                     403,
                     "permission_revoked",
@@ -513,20 +520,20 @@ impl LocalApi {
             409 => "conflict",
             _ => "error",
         };
-        self.audit(
-            Some(&client),
+        self.audit(AuditEntry {
+            client: Some(&client),
             method,
             path,
-            operation.route.action,
+            action: operation.route.action,
             outcome,
             status,
-            result["targetSummary"].as_str().unwrap_or_default(),
-            result["auditReason"]
+            summary: result["targetSummary"].as_str().unwrap_or_default(),
+            reason: result["auditReason"]
                 .as_str()
                 .or_else(|| result["code"].as_str())
                 .unwrap_or_default(),
-            None,
-        );
+            confirm_id: None,
+        });
         (status, payload)
     }
 
@@ -540,23 +547,23 @@ impl LocalApi {
         match method {
             "getAiState" => Ok(api.state().await),
             "setAiEnabled" => {
-                api.store.lock().unwrap().set_enabled(*arg == true)?;
+                crate::lock(&api.store).set_enabled(*arg == true)?;
                 api.sync().await;
                 Ok(api.state().await)
             }
             "setAiPort" => {
-                api.store.lock().unwrap().set_port(arg)?;
+                crate::lock(&api.store).set_port(arg)?;
                 api.sync().await;
                 Ok(api.state().await)
             }
             "createAiClient" => {
-                let (client, token) = api.store.lock().unwrap().create(arg)?;
+                let (client, token) = crate::lock(&api.store).create(arg)?;
                 Ok(json!({ "state": api.state().await, "client": client.public(), "token": token }))
             }
             "updateAiClient" => {
                 let id = arg.as_str().ok_or("Invalid AI client")?;
                 let updated = {
-                    let mut store = api.store.lock().unwrap();
+                    let mut store = crate::lock(&api.store);
                     let previous = store.client(id).ok_or("AI client not found.")?;
                     let updated = store.update(id, args.get(1).unwrap_or(&Value::Null))?;
                     if updated.authorization_changed(&previous) {
@@ -569,23 +576,21 @@ impl LocalApi {
             }
             "rotateAiToken" => {
                 let id = arg.as_str().ok_or("Invalid AI client")?;
-                let (client, token) = api.store.lock().unwrap().rotate(id)?;
+                let (client, token) = crate::lock(&api.store).rotate(id)?;
                 api.cancel_confirmations(Some(id), "client_revoked");
                 Ok(json!({ "state": api.state().await, "client": client.public(), "token": token }))
             }
             "deleteAiClient" => {
                 let id = arg.as_str().ok_or("Invalid AI client")?;
-                api.store.lock().unwrap().delete(id)?;
+                crate::lock(&api.store).delete(id)?;
                 api.cancel_confirmations(Some(id), "client_deleted");
                 Ok(api.state().await)
             }
-            "listAiAudit" => Ok(json!(api
-                .store
-                .lock()
-                .unwrap()
-                .audit(arg.as_u64().unwrap_or(100).min(500) as usize))),
+            "listAiAudit" => Ok(json!(
+                crate::lock(&api.store).audit(arg.as_u64().unwrap_or(100).min(500) as usize)
+            )),
             "clearAiAudit" => {
-                api.store.lock().unwrap().clear_audit()?;
+                crate::lock(&api.store).clear_audit()?;
                 Ok(json!([]))
             }
             "aiDispatchResult" => {

@@ -262,7 +262,7 @@ pub fn quit(app: &AppHandle) {
 pub fn settings(app: &AppHandle) {
     show(app);
     let shell = app.state::<Shell>();
-    let mut commands = shell.commands.lock().unwrap();
+    let mut commands = crate::lock(&shell.commands);
     if commands.ready {
         let _ = app.emit_to("main", "new-world:open-settings", ());
     } else {
@@ -286,7 +286,7 @@ pub fn command(app: &AppHandle, value: Value, show_window: bool) {
         show(app);
     }
     let shell = app.state::<Shell>();
-    let mut commands = shell.commands.lock().unwrap();
+    let mut commands = crate::lock(&shell.commands);
     if commands.ready {
         let _ = app.emit_to("main", "new-world:command", value);
     } else if commands.queued.len() < 64 {
@@ -299,7 +299,7 @@ pub fn report_ready(window: &WebviewWindow) {
         return;
     }
     let shell = window.state::<Shell>();
-    let mut commands = shell.commands.lock().unwrap();
+    let mut commands = crate::lock(&shell.commands);
     for command in commands.queued.drain(..) {
         let _ = window.emit_to("main", "new-world:command", command);
     }
@@ -371,7 +371,7 @@ pub fn call(window: &WebviewWindow, method: &str, arg: &Value) -> Result<Value, 
         }
         "reloadForLanguage" => {
             crate::provider::clear_owner(window.app_handle(), window.label());
-            shell.commands.lock().unwrap().ready = false;
+            crate::lock(&shell.commands).ready = false;
             window.reload().map_err(error)?;
         }
         _ => return Err("Invalid window operation".into()),
@@ -395,7 +395,7 @@ pub fn window_event(window: &Window, event: &WindowEvent) {
     match event {
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
-            if !shell.commands.lock().unwrap().ready {
+            if !crate::lock(&shell.commands).ready {
                 // The startup screen has no editor to save. Close the provider window and tray too.
                 window.app_handle().exit(0);
                 return;

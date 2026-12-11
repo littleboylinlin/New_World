@@ -41,11 +41,11 @@ impl Languages {
     }
 
     pub fn current(&self) -> Value {
-        self.current.lock().unwrap().clone()
+        crate::lock(&self.current).clone()
     }
 
     pub fn message(&self, key: &str) -> String {
-        self.current.lock().unwrap()["messages"][key]
+        crate::lock(&self.current)["messages"][key]
             .as_str()
             .unwrap_or(key)
             .to_owned()
@@ -57,7 +57,7 @@ impl Languages {
             Some("zh-CN") => ("zh-CN", ZH),
             _ => return Err("Unsupported language".into()),
         };
-        let mut current = self.current.lock().unwrap();
+        let mut current = crate::lock(&self.current);
         let version = self.manifest["version"]
             .as_str()
             .ok_or("Invalid language manifest")?;

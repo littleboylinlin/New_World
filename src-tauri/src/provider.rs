@@ -61,13 +61,7 @@ pub fn provider_result(window: WebviewWindow, id: String, result: Value) -> Resu
         return Err("Invalid provider host".into());
     }
     let id = Uuid::parse_str(&id).map_err(error)?;
-    if let Some(sender) = window
-        .state::<Provider>()
-        .pending
-        .lock()
-        .unwrap()
-        .remove(&id)
-    {
+    if let Some(sender) = crate::lock(&window.state::<Provider>().pending).remove(&id) {
         let _ = sender.send(result);
     }
     Ok(())
@@ -134,7 +128,7 @@ pub async fn dispatch(
     let id = Uuid::new_v4();
     let (sender, receiver) = oneshot::channel();
     {
-        let mut pending = provider.pending.lock().unwrap();
+        let mut pending = crate::lock(&provider.pending);
         if pending.len() >= 64 {
             return Err("Too many provider requests".into());
         }
@@ -150,7 +144,7 @@ pub async fn dispatch(
             .ok_or("Provider request did not complete".into()),
         Err(problem) => Err(error(problem)),
     };
-    provider.pending.lock().unwrap().remove(&id);
+    crate::lock(&provider.pending).remove(&id);
     result
 }
 
@@ -164,7 +158,7 @@ pub fn clear_owner(app: &AppHandle, label: &str) {
     let provider = app.state::<Provider>();
     if label == LABEL {
         provider.host.send_replace(None);
-        provider.pending.lock().unwrap().clear();
+        crate::lock(&provider.pending).clear();
     } else if let Some(host) = provider.host.borrow().as_ref() {
         let _ = host.send(json!({ "operation": "providerClearOwner", "owner": label, "args": [] }));
     }
@@ -208,7 +202,7 @@ pub(crate) fn recover_credentials<'a>(
     recover: impl Fn(&str) -> Option<&'a str>,
 ) -> Result<(), String> {
     let provider = app.state::<Provider>();
-    let _guard = provider.state_file.lock().unwrap();
+    let _guard = crate::lock(&provider.state_file);
     let paths = app.state::<Paths>();
     let profile = &paths.native;
     let path = profile.join("NewWorld-tauri-ai-providers.json");
@@ -246,7 +240,7 @@ pub(crate) fn recover_credentials<'a>(
 
 pub fn storage(window: &WebviewWindow, method: &str, arg: &Value) -> Result<Value, String> {
     let provider = window.state::<Provider>();
-    let _guard = provider.state_file.lock().unwrap();
+    let _guard = crate::lock(&provider.state_file);
     let profile = &window.state::<Paths>().native;
     let path = profile.join("NewWorld-tauri-ai-providers.json");
     let load = || load_config(profile, &path);

@@ -9,13 +9,13 @@ const UUID: &str = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
 const CARD: &str = "card=[a-zA-Z0-9%*+._-]{1,2300}";
 static READING: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^#/compare/(original|reference)/[0-9a-f-]{36}/(file|[0-9a-f-]{36}/[0-9a-f-]{36})$")
-        .unwrap()
+        .expect("valid reading route pattern")
 });
 static STORY: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(r"^#/story-settings/(original|reference)/{UUID}(?:\?edition={UUID}&chapter={UUID}(?:&{CARD})?|\?{CARD})?$")).unwrap()
+    Regex::new(&format!(r"^#/story-settings/(original|reference)/{UUID}(?:\?edition={UUID}&chapter={UUID}(?:&{CARD})?|\?{CARD})?$")).expect("valid story settings route pattern")
 });
 static JUMP: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^#/(original|reference)/([0-9a-f-]{36})/(original|[0-9a-f-]{36})\?storyJump=[0-9a-f-]{36}$").unwrap()
+    Regex::new(r"^#/(original|reference)/([0-9a-f-]{36})/(original|[0-9a-f-]{36})\?storyJump=[0-9a-f-]{36}$").expect("valid story jump route pattern")
 });
 
 #[derive(Default)]
@@ -35,7 +35,7 @@ fn scope(hash: &str) -> &str {
 fn open_story(app: &AppHandle, hash: &str) -> Result<(), String> {
     let label = format!("story-{}", Uuid::new_v4());
     let state = app.state::<Secondary>();
-    state.0.lock().unwrap().push(Story {
+    crate::lock(&state.0).push(Story {
         label: label.clone(),
         scope: scope(hash).into(),
         ready: false,
@@ -49,17 +49,14 @@ fn open_story(app: &AppHandle, hash: &str) -> Result<(), String> {
             .min_inner_size(420.0, 420.0)
     });
     if let Err(problem) = window {
-        state.0.lock().unwrap().retain(|story| story.label != label);
+        crate::lock(&state.0).retain(|story| story.label != label);
         return Err(error(problem));
     }
     Ok(())
 }
 
 pub fn active(app: &AppHandle, label: &str) -> bool {
-    app.state::<Secondary>()
-        .0
-        .lock()
-        .unwrap()
+    crate::lock(&app.state::<Secondary>().0)
         .iter()
         .any(|story| story.label == label)
 }
@@ -68,10 +65,7 @@ pub fn call(window: &WebviewWindow, method: &str, value: &Value) -> Result<Value
     let app = window.app_handle();
     let state = app.state::<Secondary>();
     if method == "reportStoryReady" {
-        if let Some(story) = state
-            .0
-            .lock()
-            .unwrap()
+        if let Some(story) = crate::lock(&state.0)
             .iter_mut()
             .find(|story| story.label == window.label())
         {
@@ -111,7 +105,7 @@ pub fn call(window: &WebviewWindow, method: &str, value: &Value) -> Result<Value
             .map_err(error)?;
         }
         "openStorySettings" if STORY.is_match(hash) => {
-            let mut all = state.0.lock().unwrap();
+            let mut all = crate::lock(&state.0);
             let front = all
                 .iter()
                 .rfind(|story| story.scope == scope(hash))
@@ -146,10 +140,7 @@ pub fn call(window: &WebviewWindow, method: &str, value: &Value) -> Result<Value
             }
         }
         "newStoryWindow" if STORY.is_match(hash) => {
-            if !state
-                .0
-                .lock()
-                .unwrap()
+            if !crate::lock(&state.0)
                 .iter()
                 .any(|story| story.label == window.label() && story.scope == scope(hash))
             {
@@ -160,10 +151,7 @@ pub fn call(window: &WebviewWindow, method: &str, value: &Value) -> Result<Value
         "openStoryEditor" => {
             if hash != "#/settings/ai" {
                 let target = JUMP.captures(hash).ok_or("Invalid story editor route")?;
-                let allowed = state
-                    .0
-                    .lock()
-                    .unwrap()
+                let allowed = crate::lock(&state.0)
                     .iter()
                     .find(|story| story.label == window.label())
                     .and_then(|story| story.scope.strip_prefix("#/story-settings/"))
@@ -190,7 +178,7 @@ pub fn window_event(window: &Window, event: &WindowEvent) {
         return;
     }
     let state = window.state::<Secondary>();
-    let mut stories = state.0.lock().unwrap();
+    let mut stories = crate::lock(&state.0);
     if let Some(index) = stories
         .iter()
         .position(|story| story.label == window.label())
