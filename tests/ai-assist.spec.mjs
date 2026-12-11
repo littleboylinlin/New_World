@@ -149,6 +149,7 @@ test('编辑建议处的正文后，该处建议失效，其余跟着位置移�
     await expect(panel).toContainText('还有 3 处修改待处理')
     // Accept the first, then delete text right next to the last one: only that one is dropped.
     await textArea(page).getByRole('button', { name: '采用第 1 处修改' }).click()
+    await expect(panel).toContainText('已采用 1 处。')
     await page.keyboard.press('ControlOrMeta+End')
     for (let i = 0; i < 3; i++) await page.keyboard.press('Backspace')
     await expect(panel).toContainText('1 处因正文改动已失效')

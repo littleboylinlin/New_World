@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 
-const root = new URL('../../src/', import.meta.url).pathname
+const root = fileURLToPath(new URL('../../src/', import.meta.url))
 
 // Looping animations keep their own rhythm; everything else reads the shared tokens.
 const loops = ['.progress-spinner', '.typing-caret::after', '.web-summary-streaming::after', '.ai-assist-streaming::after']
