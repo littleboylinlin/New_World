@@ -6,7 +6,7 @@ import { desktopBookChatFlow } from './book-chat-flow.mjs'
 import { desktopStoryAiFlow } from './story-ai-flow.mjs'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { promisify } from 'node:util'
@@ -46,10 +46,10 @@ async function openSettingsCategory(page, category, locale = 'zh-CN') {
   return category ? settingsPage.locator(`.settings-panel[data-category="${category}"]`) : settingsPage
 }
 
-async function runSetup(path, directory = '') {
+async function runSetup(path, directory = '', flag = '/D=') {
   const { stdout } = await setup('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-    "$params = '/S'; if ($env:NEW_WORLD_SETUP_DIR) { $params += ' /D=' + $env:NEW_WORLD_SETUP_DIR }; $process = Start-Process -FilePath $env:NEW_WORLD_SETUP_FILE -ArgumentList $params -PassThru -Wait; Write-Output $process.ExitCode"], {
-    env: { ...process.env, NEW_WORLD_SETUP_FILE: resolve(path), NEW_WORLD_SETUP_DIR: directory }, timeout: 90_000,
+    "$params = '/S'; if ($env:NEW_WORLD_SETUP_DIR) { $params += ' ' + $env:NEW_WORLD_SETUP_FLAG + $env:NEW_WORLD_SETUP_DIR }; $process = Start-Process -FilePath $env:NEW_WORLD_SETUP_FILE -ArgumentList $params -PassThru -Wait; Write-Output $process.ExitCode"], {
+    env: { ...process.env, NEW_WORLD_SETUP_FILE: resolve(path), NEW_WORLD_SETUP_DIR: directory, NEW_WORLD_SETUP_FLAG: flag }, timeout: 90_000,
   })
   return Number(stdout.trim())
 }
@@ -132,7 +132,7 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   if (!uninstaller || !await stat(uninstaller).catch(() => false)) return
-  expect(await runSetup(uninstaller)).toBe(0)
+  expect(await runSetup(uninstaller, installDir, '_?=')).toBe(0)
   for (const key of ['Run', 'Explorer\\StartupApproved\\Run']) {
     await expect(setup('reg.exe', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\' + key, '/v', 'NewWorldBackground']))
       .rejects.toHaveProperty('code', 1)
@@ -145,12 +145,13 @@ test.afterAll(async () => {
   const tauriCommand = `"${join(tmpdir(), 'New World Tauri', 'new-world.exe')}" --background-login`
   await setup('reg.exe', ['add', runKey, '/v', 'NewWorldBackground', '/t', 'REG_SZ', '/d', tauriCommand, '/f'])
   try {
-    expect(await runSetup(uninstaller)).toBe(0)
+    expect(await runSetup(uninstaller, installDir, '_?=')).toBe(0)
     const { stdout } = await setup('reg.exe', ['query', runKey, '/v', 'NewWorldBackground'])
     expect(stdout).toContain(tauriCommand)
     await expect(stat(installedApp)).rejects.toHaveProperty('code', 'ENOENT')
   } finally {
     await setup('reg.exe', ['delete', runKey, '/v', 'NewWorldBackground', '/f']).catch(() => {})
+    await rm(uninstaller, { force: true }).catch(() => {})
   }
 })
 
