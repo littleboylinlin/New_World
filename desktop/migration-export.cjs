@@ -11,14 +11,14 @@ const chunkSize = 256 * 1024
 
 function createMigrationExporter(profile, version, session, appData, safeStorage, login) {
   let previous = Promise.resolve()
-  return () => {
-    const job = previous.then(() => exportProfile(profile, version, session, appData, safeStorage, login))
+  return ({ final = false } = {}) => {
+    const job = previous.then(() => exportProfile(profile, version, session, appData, safeStorage, login, final))
     previous = job.catch(() => {})
     return job
   }
 }
 
-async function exportProfile(profile, version, session, appData, safeStorage, login) {
+async function exportProfile(profile, version, session, appData, safeStorage, login, final) {
   const directory = join(profile, 'NewWorld-migration')
   const target = join(directory, 'library.ndjson')
   const temp = join(directory, '.library.ndjson.tmp')
@@ -35,7 +35,9 @@ async function exportProfile(profile, version, session, appData, safeStorage, lo
     await file.writeFile(bytes)
   }
   try {
-    await session.flushStorageData()
+    // Startup reads a transaction in the same session while the renderer is still
+    // opening its databases. Only flush after saving for shutdown or installation.
+    if (final) await session.flushStorageData()
     await write({ kind: 'header', format: 'NewWorld', schema: 1, sourceVersion: version })
     reader = new WebContentsView({
       webPreferences: {

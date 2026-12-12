@@ -605,12 +605,21 @@ test('应用内下载校验、原目录覆盖安装和自动重启后保留下�
   const obsolete = join(installDir, 'resources', 'obsolete-previous-version.txt')
   await writeFile(obsolete, 'must disappear')
 
+  const snapshot = join(process.env.APPDATA, 'NewWorld', 'NewWorld-migration', 'library.ndjson')
+  const exportTime = () => stat(snapshot).then((info) => info.mtimeMs, (problem) => {
+    if (problem.code !== 'ENOENT') throw problem
+    return 0
+  })
+  const previousExport = await exportTime()
   let app = await launch(testInfo)
   let restarted = 0
   try {
     const priorPid = app.process().pid
     const page = await app.firstWindow()
     expect(await app.evaluate(({ app }) => app.getVersion())).toBe(previous)
+    await expect(page.locator('#app-version')).toHaveText('v' + previous)
+    await expect.poll(exportTime, { timeout: 30_000 }).toBeGreaterThan(previousExport)
+    console.log('Installed update fixture published its initial library export')
     const requests = await mockUpdateDownload(app, release, { filePath: installer })
     await withoutMirror(page)
     await page.route(releaseList, (route) => route.fulfill({

@@ -256,7 +256,7 @@ ipcMain.handle('new-world:open-tauri-transition', async (event, tag) => {
   try {
     if (!await matchesInstaller(download.path, installer.size, installer.sha256)) return false
     if (await macInstaller?.canReplace()) plan = await macInstaller.prepare(download.path, tag, { tauri: true })
-    await exportMigration()
+    await exportMigration({ final: true })
     if (plan) await macInstaller.install(plan)
     else {
       const installedOnWindows = app.isPackaged && process.platform === 'win32'
@@ -1123,7 +1123,7 @@ if (!app.requestSingleInstanceLock()) {
     event.preventDefault()
     if (migrationFinalizing) return
     migrationFinalizing = true
-    void exportMigration().catch((error) => {
+    void exportMigration({ final: true }).catch((error) => {
       console.warn('New World final migration export:', error.code || error.message)
       dialog.showErrorBox('New World', '未能导出最新书库。请检查磁盘空间和写入权限，重新打开过渡版并正常退出后再升级。\nThe latest library export failed. Check disk space and permissions, then reopen and quit the bridge version before upgrading.')
     }).finally(() => { migrationFinalized = true; app.quit() })

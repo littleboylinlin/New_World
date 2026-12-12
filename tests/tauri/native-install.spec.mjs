@@ -9,7 +9,7 @@ import { _electron, expect, test } from '@playwright/test'
 import { partitionFiles, startSite, webAttachment } from '../desktop/web-helpers.mjs'
 import { fakeAiService } from '../helpers/fake-ai.mjs'
 import { seedLocalApi, token } from './local-api.mjs'
-import { archivePath, expectedLibrary, exportElectron, markerPath, seedElectron } from './migration.mjs'
+import { archivePath, expectedLibrary, exportElectron, markerPath, seedElectron, verifyExport } from './migration.mjs'
 import { freePort, settings, tauriBinary } from './native.mjs'
 import { verifyCoverPdf, verifyPdf } from './pdf.mjs'
 
@@ -121,6 +121,14 @@ test('Mac 过渡版原位置安装 Tauri 并接回旧书库', async () => {
     }))
     app.on('console', (message) => console.log('Mac application:', message.text()))
     const page = await app.firstWindow({ timeout: 20_000 })
+    await expect(page.locator('#app-version')).toHaveText('v0.32.1')
+    // Do not reload the main page while the first export is still opening the same databases.
+    await expect.poll(() => access(archivePath(root)).then(() => true, (problem) => {
+      if (problem.code !== 'ENOENT') throw problem
+      return false
+    }), { timeout: 30_000 }).toBe(true)
+    await verifyExport(root)
+    console.log('Installed bridge opened the library and published its initial export')
     const tag = 'v0.33.0'
     const name = `New-World-Tauri-${tag.slice(1)}-macos-${process.arch}.dmg`
     const base = `https://github.com/littleboylinlin/New_World/releases/download/${tag}/`
@@ -151,6 +159,7 @@ test('Mac 过渡版原位置安装 Tauri 并接回旧书库', async () => {
         }
       }
     }, { updateDmg, mirror, release, size: bytes.length })
+    console.log('Transition download sources configured')
     await page.reload({ timeout: 30_000 })
     await expect(page.locator('#app-version')).toHaveText('v0.32.1')
     await expect(page.locator('#update-banner')).toContainText(tag)
@@ -161,6 +170,7 @@ test('Mac 过渡版原位置安装 Tauri 并接回旧书库', async () => {
     await Promise.race([closed, error.waitFor({ state: 'visible', timeout: 90_000 }).then(async () => {
       throw new Error(await error.textContent())
     }).catch((problem) => { if (!page.isClosed()) throw problem })])
+    console.log('Transition installer requested, checking startup receipt')
     let update
     await expect.poll(async () => {
       update = await result(resultPath)
