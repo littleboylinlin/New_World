@@ -25,19 +25,29 @@ async function saveVerifiedInstaller(request, installer, path, progress) {
   }
 }
 
-function launchInstaller(path, installDir) {
+function launchInstaller(path, args, options) {
   return new Promise((resolve, reject) => {
-    const child = spawn(path, ['/S', '--updated', '--force-run'], {
+    const child = spawn(path, args, {
       detached: true,
       stdio: 'ignore',
       windowsHide: true,
-      env: { ...process.env, NEW_WORLD_UPDATE_INSTALL_DIR: installDir },
+      ...options,
     })
     child.once('error', reject)
     child.once('spawn', () => {
       child.unref()
-      resolve()
+      resolve(child)
     })
+  })
+}
+
+async function launchTauriInstaller(path, installDir) {
+  const installed = await stat(join(installDir, 'Uninstall New World.exe')).catch(() => undefined)
+  if (!installed?.isFile()) return false
+  // NSIS reads the final /D= argument literally, including spaces in the installation path.
+  return launchInstaller(path, ['/S', '/R', `/D=${installDir}`], {
+    argv0: `"${path}"`,
+    windowsVerbatimArguments: true,
   })
 }
 
@@ -81,7 +91,9 @@ function createWindowsUpdater({ network, connection, cache, installDir, version 
     installing = true
     try {
       if (!await matchesInstaller(ready.path, ready.size, ready.sha256)) throw new UpdateError(invalidPackage)
-      await launchInstaller(ready.path, installDir)
+      await launchInstaller(ready.path, ['/S', '--updated', '--force-run'], {
+        env: { ...process.env, NEW_WORLD_UPDATE_INSTALL_DIR: installDir },
+      })
     } catch (error) {
       await removeDownload(ready.directory)
       ready = undefined
@@ -93,4 +105,4 @@ function createWindowsUpdater({ network, connection, cache, installDir, version 
   return { download, install }
 }
 
-module.exports = { createWindowsUpdater, UpdateError }
+module.exports = { createWindowsUpdater, launchTauriInstaller, UpdateError }

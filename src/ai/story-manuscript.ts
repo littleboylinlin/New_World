@@ -11,6 +11,7 @@ import type { ImportedBook } from '../library'
 import type { StoryWork } from '../story-settings/model'
 import { readStorySettings } from '../story-settings/store'
 import { readBookContext } from './book-context'
+import { storyQuoteOffsets } from './story-quote'
 
 export type StorySource = { kind: 'edition'; edition: Edition } | { kind: 'original'; book: ImportedBook }
 
@@ -69,14 +70,6 @@ export interface StoryAnchor {
   after: string
   occurrence: number
   total: number
-}
-
-export function storyQuoteOffsets(text: string, quote: string) {
-  const offsets: number[] = []
-  if (quote) {
-    for (let start = text.indexOf(quote); start >= 0; start = text.indexOf(quote, start + 1)) offsets.push(start)
-  }
-  return offsets
 }
 
 function quotePlaces(blocks: readonly TextBlock[], quote: string) {

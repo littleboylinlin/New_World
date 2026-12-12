@@ -58,7 +58,7 @@ test('全库备份包含独立任务，旧备份恢复保留任务，新备份�
     const dialog = page.getByRole('dialog', { name: '从备份恢复', exact: true })
     await expect(dialog).toContainText(expected)
     await dialog.getByRole('button', { name: '替换当前书库', exact: true }).click()
-    await expect(dialog).toBeHidden()
+    await expect(page.getByText('已从备份恢复 0 部作品。')).toBeVisible()
     await page.goto('/#/tasks')
   }
   await restore(old, '现有任务数据将保留')
@@ -123,7 +123,7 @@ test('全库任务附件按原字节恢复，损坏附件拒绝且原书库不�
   await (await chooser).setFiles(path)
   let form = page.getByRole('dialog', { name: '从备份恢复', exact: true })
   await form.getByRole('button', { name: '替换当前书库', exact: true }).click()
-  await expect(form).toBeHidden()
+  await expect(page.getByText('已从备份恢复 0 部作品。')).toBeVisible()
   await page.goto('/#/tasks')
   await page.getByRole('button', { name: '带附件的任务', exact: true }).click()
   download = page.waitForEvent('download')

@@ -64,7 +64,7 @@ Simplified Chinese and English are supported. The Windows installer bundles both
 
 Pick a language in "Settings → General" and apply it. The app saves your text first, then fetches any language pack not yet downloaded; if the download fails, the current language is kept. Downloaded languages work offline, and the selected language persists across restarts and upgrades. Work titles, chapter titles, and body text never change with the interface language. The web version picks the browser language on first visit and requests only the pack it needs.
 
-Language preferences and the desktop language cache are stored in `%APPDATA%\NewWorld-languages`, unaffected by library storage changes. Normal uninstalls keep the cache. For offline pack placement, put the required pack from the same release at `%APPDATA%\NewWorld-languages\packs\0.32.0\zh-CN.json` or `en.json`; it is used once verification passes.
+Language preferences and the desktop language cache are stored in `%APPDATA%\NewWorld-languages`, unaffected by library storage changes. Normal uninstalls keep the cache. For offline pack placement, put the required pack from the same release at `%APPDATA%\NewWorld-languages\packs\<version>\zh-CN.json` or `en.json`; it is used once verification passes.
 
 The app bar at the top of the window doubles as the title bar and can be dragged to move the window; the minimize, maximize/restore, and close buttons at the top-right are drawn by the app and show no system tooltip on hover. Zoom with `Ctrl` + `+`, `-`, `0`; fullscreen with `F11`. In full screen the top-right buttons become “Exit full screen” and close, and on macOS the app bar takes back the space of the traffic lights. Desktop libraries and browser libraries are stored separately; existing browser data remains accessible in the original browser and address.
 
@@ -254,7 +254,7 @@ The desktop app opens the same production build with Electron. On Windows, `npm 
 
 To publish a new version, specify the version and `windows`/`macos` target platforms explicitly in `release.json`; Mac-only releases do not upload a Windows installer. Bump `package.json` and the lockfile in the same PR and add `docs/releases/v<version>.md`. After merging to `main`, CI creates the official Release once Web, Windows, and both Mac chip checks pass, uploading installers and SHA-256 checksum files. You can also run Checks manually on `main` with a matching stable version tag to retry publishing. The artifact manifest is verified before publishing, rejecting files that do not match the target platforms.
 
-Interface copy lives in `locales/zh-CN.json` and `locales/en.json`. The build checks that keys and interpolation parameters match, then generates standalone language packs and a verification manifest. Desktop installers include the manifest but not the packs; the Release provides both language files, and the installer and app fetch only the selected language. After changing copy, update both source files and ship them with the next release.
+Interface copy lives in `locales/zh-CN.json` and `locales/en.json`. The build checks that keys and interpolation parameters match, then generates standalone language packs and a verification manifest. Windows and Tauri desktop packages bundle or embed both language packs alongside the manifest, while manifest-only builds download and verify only the selected language; after changing copy, update both source files and ship them with the next release.
 
 ## License
 

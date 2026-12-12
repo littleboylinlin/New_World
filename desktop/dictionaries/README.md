@@ -15,3 +15,10 @@ Electron in use; update both files when upgrading Electron.
 the settings, by importing a file or by entering an https link; the app checks the name and the
 `BDic` header and saves the file in the same `Dictionaries` folder. Regenerate the catalog together
 with the two files when upgrading Electron.
+
+The Tauri desktop shell reads the same `.bdic` files and uses the [Hunspell 1.7 engine bundled in
+hunspell-sys 0.3.1](https://crates.io/api/v1/crates/hunspell-sys/0.3.1/download) under the Mozilla
+Public License 1.1 (`COPYING.MPL`). The corresponding source is in `vendor/` in that crate archive.
+The original Hunspell and MySpell notices and the Rust binding notices ship under `licenses/hunspell/`.
+[hunspell-rs 0.4.0](https://crates.io/crates/hunspell-rs/0.4.0) uses the Apache License 2.0
+(`COPYING.Apache`).

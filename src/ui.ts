@@ -153,6 +153,15 @@ export function fileDetails(book: Book) {
 }
 
 export function downloadFile(blob: Blob, filename: string) {
+  const desktop = window.newWorldDesktop
+  if (desktop?.downloadFile) {
+    void desktop.downloadFile(blob, filename).catch(async (error) => {
+      console.error('New World download:', error)
+      const { showNotice } = await import('./undo')
+      showNotice(t('export.saveFailed'))
+    })
+    return
+  }
   const url = URL.createObjectURL(new Blob([blob], { type: 'application/octet-stream' }))
   const anchor = element('a')
   anchor.href = url

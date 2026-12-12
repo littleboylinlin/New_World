@@ -1,5 +1,4 @@
 import { createConfirmController } from './confirm-dialog'
-import { executeAiDispatch } from './executor'
 import type { AiDispatchRequest } from './types'
 
 let installed = false
@@ -27,6 +26,7 @@ export function mountAiDesktopHost(): void {
   desktop.onAiDispatch((packet) => {
     void (async () => {
       try {
+        const { executeAiDispatch } = await import('./executor')
         const result = await executeAiDispatch(packet.payload as unknown as AiDispatchRequest)
         desktop.sendAiDispatchResult?.(packet.callId, result)
       } catch (error) {

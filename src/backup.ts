@@ -1,7 +1,6 @@
 // A backup is one zip file with the whole library: a manifest of every record and the original
 // files beside it. It can be AES-256 encrypted with a password. Restoring replaces the library.
 
-import { BlobReader, BlobWriter, ZipReader, ZipWriter } from '@zip.js/zip.js'
 import type { FileEntry } from '@zip.js/zip.js'
 import { t } from './i18n'
 import { committed, coverOf, libraryChanges, libraryStores, openDatabase, resultOf } from './library'
@@ -13,7 +12,6 @@ import type { Idea } from './ideas'
 import { validateWorkMetadata } from './work-metadata'
 import { taskStores, validateTasks } from './tasks/model'
 import { styleChanges, styleStore } from './ai/styles'
-import { clearAllBaselines } from './ai/guard'
 import { validBookChats } from './ai/book-chat-model'
 import type { BookChat } from './ai/book-chat-model'
 import { validForeshadowingRows, validTrashedForeshadowing } from './foreshadowing/model'
@@ -272,6 +270,7 @@ export async function createBackup(password?: string) {
   }
 
   const options = password ? { password, encryptionStrength: 3 as const } : {}
+  const { BlobReader, BlobWriter, ZipWriter } = await import('@zip.js/zip.js')
   const zip = new ZipWriter(new BlobWriter('application/zip'), { useWebWorkers: false, ...options })
   await zip.add(manifestName, new BlobReader(new Blob([JSON.stringify(manifest)], { type: 'application/json' })))
   for (const [path, blob] of blobs) await zip.add(path, new BlobReader(blob))
@@ -288,6 +287,7 @@ async function openZip(file: Blob) {
   if (file.size > maxBackupTotalUncompressedBytes) {
     throw new BackupError('tooLarge')
   }
+  const { BlobReader, ZipReader } = await import('@zip.js/zip.js')
   const zip = new ZipReader(new BlobReader(file), { useWebWorkers: false })
   try {
     const entries = new Map<string, FileEntry>()
@@ -506,6 +506,7 @@ export async function restoreBackup(contents: BackupContents) {
   if (!validForeshadowingRows(foreshadowing, contents.books) || !validTrashedForeshadowing(contents.trash)) throw new BackupError('format')
   const incomingTasks = contents.taskData === undefined ? undefined : structuredClone(contents.taskData)
   if (incomingTasks) { validateTasks(incomingTasks); await validateTaskAssets(incomingTasks) }
+  const { clearAllBaselines } = await import('./ai/guard')
   const db = await openDatabase()
   const tx = db.transaction([...libraryStores, 'writingDays', 'ideas', 'revisions', 'revisionBlobs', 'ideaRevisions', 'aiBaselines', 'bookChats', styleStore, ...taskStores], 'readwrite', { durability: 'strict' })
   try {

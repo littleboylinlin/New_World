@@ -1,0 +1,328 @@
+name: Tauri installers
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tauri-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    env:
+      LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          cache-on-failure: true
+      - run: npm ci
+      - name: Build NSIS installer
+        id: windows-bundle
+        run: npm run build:tauri -- --debug --bundles nsis --features native-smoke
+      - name: Test Windows desktop modules
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
+      - name: Install and test in WebView2
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem 'src-tauri/target/debug/bundle/nsis/*-setup.exe'
+          if (@($installer).Count -ne 1) { throw 'Expected one NSIS installer' }
+          $library = Join-Path $env:APPDATA 'NewWorld'
+          $original = Join-Path $library 'original-book.txt'
+          New-Item -ItemType Directory -Force $library | Out-Null
+          'preserve this original' | Set-Content $original
+          $refused = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$library" -Wait -PassThru
+          if ($refused.ExitCode -ne 2 -or (Test-Path (Join-Path $library 'new-world.exe'))) {
+            throw 'The installer did not protect the original library directory'
+          }
+          . ./tests/tauri/windows-baseline.ps1
+          $legacyInstaller = Join-Path $env:RUNNER_TEMP 'electron-0.32.0.exe'
+          $legacyTarget = Join-Path $env:RUNNER_TEMP 'New World Electron'
+          Get-ElectronBaseline $legacyInstaller
+          $legacy = Start-Process -FilePath $legacyInstaller -ArgumentList "/S /D=$legacyTarget" -Wait -PassThru
+          if ($legacy.ExitCode -ne 0) { throw "Electron NSIS returned $($legacy.ExitCode)" }
+          $extension = 'HKCU:\Software\Classes\.newworld'
+          if ((Get-Item $extension).GetValue('') -ne 'New_World Project') { throw 'The original installer did not register the project handler' }
+
+          $target = Join-Path $env:RUNNER_TEMP 'New World Tauri'
+          $process = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$target" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "NSIS returned $($process.ExitCode)" }
+          $env:NEW_WORLD_TAURI_BINARY = (Resolve-Path (Join-Path $target 'new-world.exe')).Path
+          $startMenu = Join-Path ([Environment]::GetFolderPath('Programs')) 'New World Tauri.lnk'
+          $desktop = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'New World Tauri.lnk'
+          if (!(Test-Path $startMenu) -or (Test-Path $desktop)) { throw 'Silent installation changed the shortcut defaults' }
+          $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($startMenu)
+          if ($shortcut.TargetPath -ne $env:NEW_WORLD_TAURI_BINARY) { throw 'The Start menu shortcut did not open the installed app' }
+          $legacyUninstaller = Join-Path $legacyTarget 'Uninstall New World.exe'
+          $removed = Start-Process -FilePath $legacyUninstaller -ArgumentList '/S' -Wait -PassThru
+          if ($removed.ExitCode -ne 0 -or (Test-Path (Join-Path $legacyTarget 'New World.exe'))) { throw 'Electron uninstall failed' }
+          if ((Get-Item $extension).GetValue('') -ne 'NewWorld.Project') { throw 'Electron uninstall removed the Tauri project handler' }
+          Get-Process -Name 'new-world' -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -eq $env:NEW_WORLD_TAURI_BINARY } |
+            Stop-Process -ErrorAction Stop
+          "NSIS: $($installer.Length) bytes" >> $env:GITHUB_STEP_SUMMARY
+          npm run test:tauri
+          $nativeTests = $LASTEXITCODE
+          $startup = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          $command = '"{0}" --background-login' -f $env:NEW_WORLD_TAURI_BINARY
+          Set-ItemProperty -Path $startup -Name 'NewWorldBackground' -Value $command
+          $replacement = Start-Process -FilePath $installer.FullName -ArgumentList '/S /UPDATE' -Wait -PassThru
+          if ($replacement.ExitCode -ne 0 -or !(Test-Path $env:NEW_WORLD_TAURI_BINARY)) { throw 'In-place update failed' }
+          if ((Get-ItemPropertyValue -Path $startup -Name 'NewWorldBackground') -ne $command) { throw 'Update disabled background startup' }
+          Get-Process -Name 'new-world' -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -eq $env:NEW_WORLD_TAURI_BINARY } |
+            Stop-Process -ErrorAction Stop
+          $uninstaller = Start-Process -FilePath (Join-Path $target 'uninstall.exe') -ArgumentList '/S' -Wait -PassThru
+          if ($uninstaller.ExitCode -ne 0 -or (Test-Path $env:NEW_WORLD_TAURI_BINARY)) { throw 'Uninstall failed' }
+          if (Test-Path $startMenu) { throw 'Uninstall kept the Start menu shortcut' }
+          if ((Get-Item -Path $startup).GetValueNames() -contains 'NewWorldBackground') { throw 'Uninstall kept the background startup entry' }
+          if ((Get-Content $original -Raw).Trim() -ne 'preserve this original') { throw 'The original library was modified' }
+          if ($nativeTests -ne 0) { exit $nativeTests }
+          'Playwright connected to the installed WebView2 via CDP and verified migration and PDF export.' >> $env:GITHUB_STEP_SUMMARY
+      - name: Install the transition version and upgrade at the same Windows path
+        if: ${{ !cancelled() && steps.windows-bundle.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          npm run build:windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bridge = Get-ChildItem 'dist-windows/New-World-Setup-*-x64.exe'
+          $installer = Get-ChildItem 'src-tauri/target/debug/bundle/nsis/*-setup.exe'
+          $target = Join-Path $env:RUNNER_TEMP 'New World 过渡安装'
+          $old = Join-Path $target 'New World.exe'
+          $root = Join-Path $env:APPDATA 'NewWorld'
+          $marker = Join-Path $root 'NewWorld-tauri-profile.json'
+          if (Test-Path -LiteralPath $marker) { throw 'The transition scenario requires a library that has never opened in Tauri' }
+          $env:NEW_WORLD_DISABLE_INTRO = '1'
+          node --input-type=module -e "import { settings } from './tests/tauri/native.mjs'; import { seedElectron } from './tests/tauri/migration.mjs'; const root = process.env.APPDATA; await settings(root); await seedElectron(root);"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./tests/desktop/installer.ps1 -Installer $bridge.FullName -Directory $target
+          $checksum = node --input-type=module -e "import { verifyExport } from './tests/tauri/migration.mjs'; console.log(await verifyExport(process.env.APPDATA));"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($checksum -notmatch '^[0-9a-f]{64}$') { throw 'Expected a checksum from the installed Electron bridge' }
+          $extension = 'HKCU:\Software\Classes\.newworld'
+          $projectCommand = 'HKCU:\Software\Classes\New_World Project\shell\open\command'
+          $oldProject = (Get-Item $projectCommand).GetValue('')
+          $desktop = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'New World.lnk'
+          $startMenu = Join-Path ([Environment]::GetFolderPath('Programs')) 'New World.lnk'
+          $original = Join-Path $target 'resources\原有备份.zip'
+          'original backup' | Set-Content -LiteralPath $original
+          $staged = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$target" -Wait -PassThru
+          if ($staged.ExitCode -ne 0 -or !(Test-Path -LiteralPath $old) -or (Test-Path -LiteralPath $marker)) {
+            throw 'Staging modified the existing app or library before the replacement opened'
+          }
+          foreach ($link in @($desktop, $startMenu)) {
+            if (![InstallerWindow]::SamePath([InstallerWindow]::ShortcutTarget($link), $old)) {
+              throw "Staging redirected '$link' before Tauri opened the library"
+            }
+          }
+          if ((Get-Item $extension).GetValue('') -ne 'New_World Project' -or
+              (Get-Item $projectCommand).GetValue('') -ne $oldProject) {
+            throw 'Staging changed the original project handler before Tauri opened the library'
+          }
+          $env:NEW_WORLD_TRANSITION_SETUP = $installer.FullName
+          $env:NEW_WORLD_TRANSITION_DIRECTORY = $target
+          node --input-type=module -e "import { once } from 'node:events'; import updater from './desktop/windows-update.cjs'; const installer = await updater.launchTauriInstaller(process.env.NEW_WORLD_TRANSITION_SETUP, process.env.NEW_WORLD_TRANSITION_DIRECTORY); if (!installer) throw new Error('The Electron handoff could not start NSIS'); installer.ref(); const timer = setTimeout(() => installer.kill(), 60000); try { const [code, signal] = await once(installer, 'exit'); if (code !== 0) throw new Error('NSIS exited with ' + (code ?? signal)); } finally { clearTimeout(timer); }"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $new = Join-Path $target 'new-world.exe'
+          $until = (Get-Date).AddSeconds(75)
+          do {
+            $app = Get-Process -Name 'new-world' -ErrorAction SilentlyContinue |
+              Where-Object { $_.MainWindowHandle -ne 0 -and [InstallerWindow]::SamePath($_.Path, $new) }
+            $retired = !(Test-Path -LiteralPath $old) -and !(Test-Path -LiteralPath (Join-Path $target 'Uninstall New World.exe'))
+            $handler = Get-Item $projectCommand -ErrorAction SilentlyContinue
+            $registered = if ($handler) { $handler.GetValue('') }
+            $opened = $registered -match '^"([^"]+)" "%1"$' -and [InstallerWindow]::SamePath($Matches[1], $new)
+            if ($app -and $retired -and $opened) { break }
+            Start-Sleep -Milliseconds 250
+          } while ((Get-Date) -lt $until)
+          if (!$app -or !$retired) {
+            if (Test-Path -LiteralPath $marker) {
+              $profile = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
+              Write-Output "Migration state: $($profile.status). Export verified: $($profile.importedSha256 -eq $checksum)."
+            } else {
+              Write-Output 'The migrated library marker does not exist.'
+            }
+            Get-Process -Name 'New World','new-world' -ErrorAction SilentlyContinue |
+              Select-Object Id, Path, MainWindowHandle, MainWindowTitle | Format-Table -AutoSize
+            Write-Output "Old program removed: $(!(Test-Path -LiteralPath $old)). Old uninstaller removed: $(!(Test-Path -LiteralPath (Join-Path $target 'Uninstall New World.exe')))."
+            foreach ($link in @($desktop, $startMenu)) {
+              if (Test-Path -LiteralPath $link) { Write-Output ([InstallerWindow]::ShortcutTarget($link)) }
+            }
+            if ($app -and $app.CloseMainWindow() -and $app.WaitForExit(15000)) {
+              $errors = Join-Path $env:RUNNER_TEMP 'new-world-handoff-stderr.txt'
+              $retry = Start-Process -FilePath $new -RedirectStandardError $errors -PassThru
+              try {
+                Start-Sleep -Seconds 5
+                Get-Content -LiteralPath $errors -ErrorAction SilentlyContinue
+              } finally {
+                if (!$retry.HasExited) { [void]$retry.CloseMainWindow() }
+              }
+            }
+            throw 'Tauri did not open the migrated library and finish replacing the previous app'
+          }
+          if ((Get-Content -LiteralPath $original -Raw).Trim() -ne 'original backup') { throw 'Replacement removed a file from the original installation path' }
+          foreach ($link in @($desktop, $startMenu)) {
+            $destination = [InstallerWindow]::ShortcutTarget($link)
+            if (![InstallerWindow]::SamePath($destination, $new)) { throw "Replacement left '$link' targeting '$destination' instead of '$new'" }
+          }
+          if (!(Test-Path (Join-Path $root 'IndexedDB'))) { throw 'Replacement removed the Electron library' }
+          $state = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
+          if ($state.status -ne 'ready' -or $state.importedSha256 -ne $checksum) { throw 'Replacement did not import the expected Electron export' }
+          if ((Get-Item $extension).GetValue('') -ne 'New_World Project' -or
+              !$opened) {
+            throw "The previously selected project handler now points at '$registered'"
+          }
+          $app.CloseMainWindow() | Out-Null
+          if (!$app.WaitForExit(15000)) { throw 'Tauri did not close from the installed location' }
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: tauri-windows-x64
+          path: |
+            src-tauri/target/debug/bundle/nsis/*-setup.exe
+            test-results/tauri/**/error-context.md
+          retention-days: 7
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          cache-on-failure: true
+      - run: npm ci
+        id: macos-dependencies
+      - name: Build DMG
+        id: macos-bundle
+        shell: bash
+        env:
+          APPLE_SIGNING_IDENTITY: '-'
+        run: |
+          bundle_config="$RUNNER_TEMP/transition-bundle.json"
+          echo '{"productName":"New World","identifier":"com.littleboylinlin.newworld"}' > "$bundle_config"
+          npm run build:tauri -- --debug --no-bundle --features native-smoke --config "$bundle_config"
+          for attempt in 1 2 3; do
+            if npx tauri bundle --debug --bundles dmg --features native-smoke --config "$bundle_config" 2>&1 | tee "$RUNNER_TEMP/dmg-build.log"; then
+              exit 0
+            fi
+            if [[ "$attempt" == 3 ]] || ! grep -Eq 'hdiutil: .*Resource busy' "$RUNNER_TEMP/dmg-build.log"; then
+              exit 1
+            fi
+            sleep 8
+          done
+      - name: Build the Electron transition DMG
+        run: npm run build:macos
+      - name: Mount DMG and test in WKWebView
+        shell: bash
+        run: |
+          installers=(src-tauri/target/debug/bundle/dmg/*.dmg)
+          bridge=(dist-macos/*.dmg)
+          test "${#installers[@]}" -eq 1
+          test "${#bridge[@]}" -eq 1
+          mountpoint="$RUNNER_TEMP/tauri-dmg"
+          mkdir -p "$mountpoint"
+          hdiutil attach "${installers[0]}" -readonly -nobrowse -mountpoint "$mountpoint"
+          trap 'hdiutil detach "$mountpoint"' EXIT
+          ditto "$mountpoint/New World.app" "$RUNNER_TEMP/New World.app"
+          hdiutil detach "$mountpoint"
+          trap - EXIT
+          codesign --verify --deep --strict "$RUNNER_TEMP/New World.app"
+          export NEW_WORLD_TAURI_BINARY="$RUNNER_TEMP/New World.app/Contents/MacOS/new-world"
+          export NEW_WORLD_TAURI_TRANSITION_DMG="$PWD/${installers[0]}"
+          export NEW_WORLD_ELECTRON_TRANSITION_DMG="$PWD/${bridge[0]}"
+          echo "DMG: $(stat -f %z "${installers[0]}") bytes" >> "$GITHUB_STEP_SUMMARY"
+          npm run test:tauri
+          echo 'Playwright verified the bridge migration in the installed app using a WKWebView probe.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Test macOS desktop modules
+        if: ${{ !cancelled() && steps.macos-bundle.outcome == 'success' }}
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
+      - name: Run existing editor Playwright cases in WebKit
+        id: editor-webkit
+        if: ${{ !cancelled() && steps.macos-dependencies.outcome == 'success' }}
+        run: |
+          npx playwright install webkit
+          npx playwright test --project=webkit \
+            tests/editor-shell.spec.mjs tests/book-chat.spec.mjs tests/split-panes.spec.mjs tests/writing-history.spec.mjs
+      - name: Compare the browser failure with v0.32.0 on the same Mac
+        if: ${{ failure() && steps.editor-webkit.outcome == 'failure' }}
+        run: |
+          baseline="$RUNNER_TEMP/new-world-webkit-baseline"
+          git fetch --depth=1 origin fc5763d449c038869b94c7d9e7ed9a890b8a3e77
+          git worktree add --detach "$baseline" fc5763d449c038869b94c7d9e7ed9a890b8a3e77
+          cd "$baseline"
+          npm ci
+          npm run build
+          npx playwright test --project=webkit \
+            tests/editor-shell.spec.mjs tests/book-chat.spec.mjs tests/split-panes.spec.mjs tests/writing-history.spec.mjs
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: tauri-macos-${{ matrix.arch }}
+          path: |
+            src-tauri/target/debug/bundle/dmg/*.dmg
+            test-results/**/error-context.md
+          retention-days: 7
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          cache-on-failure: true
+      - name: Install WebKitGTK and desktop test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev webkit2gtk-driver \
+            libayatana-appindicator3-dev librsvg2-dev libxdo-dev libclang-dev \
+            libgtk-3-dev libatk1.0-dev libgdk-pixbuf-2.0-dev \
+            libnss3 libgbm1 libasound2t64 xvfb dbus-x11
+      - run: npm ci
+      - run: npm run build
+      - name: Test Linux desktop modules
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
+      - name: Build and test in WebKitGTK
+        run: |
+          npm run build:tauri -- --debug --no-bundle --features native-smoke
+          dbus-run-session -- xvfb-run -a npm run test:tauri
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: tauri-linux-x64
+          path: test-results/tauri/**/error-context.md
+          retention-days: 7

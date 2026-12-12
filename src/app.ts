@@ -204,7 +204,6 @@ render()
 const restored = restoredNotice()
 if (restored && !parseSettingsCategory(activeHash)) main.prepend(notice(restored))
 mountAiDesktopHost()
-mountTaskReminders()
 mountWebVersionCheck(saveBeforeLeaving)
 mountWebStorage()
 void mountFolderSync()
@@ -213,6 +212,7 @@ introReady()
 startAutomaticBackups()
 
 // The tray menu lists the works opened last.
+let lastRecentJson = ''
 async function reportRecentWorks() {
   const desktop = window.newWorldDesktop
   if (!desktop?.setRecentWorks) return
@@ -222,12 +222,18 @@ async function reportRecentWorks() {
       const book = books.find((item) => item.library === work.library && item.id === work.bookId && !item.workId)
       return book ? [{ title: book.title, hash: `#/${book.library}/${book.id}` }] : []
     })
+    const serialized = JSON.stringify(recent)
+    if (serialized === lastRecentJson) return
+    lastRecentJson = serialized
     await desktop.setRecentWorks(recent)
   } catch { /* The tray keeps its previous list. */ }
 }
 libraryChanges.addEventListener('update', () => { void reportRecentWorks() })
 window.addEventListener('new-world:work-opened', reportRecentWorks)
-void reportRecentWorks()
+window.requestAnimationFrame(() => {
+  mountTaskReminders()
+  void reportRecentWorks()
+})
 
 // Commands from the tray and the desktop right-click menu.
 window.newWorldDesktop?.onCommand?.((command) => {
@@ -255,6 +261,13 @@ if (!window.newWorldDesktop) {
     if (event.ctrlKey && event.altKey && !event.shiftKey && !event.metaKey && event.code === 'KeyN' && !document.querySelector('dialog[open]')) {
       event.preventDefault()
       openCaptureDialog()
+    }
+  })
+} else if (window.newWorldDesktop.platform !== 'darwin' && window.newWorldDesktop.toggleFullScreen) {
+  document.addEventListener('keydown', (event) => {
+    if (!event.isComposing && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && event.key === 'F11') {
+      event.preventDefault()
+      window.newWorldDesktop?.toggleFullScreen?.()
     }
   })
 }

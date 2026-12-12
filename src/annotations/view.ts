@@ -2,8 +2,8 @@ import { t } from '../i18n'
 import { formDialog } from '../dialogs'
 import { storageError } from '../library'
 import { button, element } from '../ui'
-import { anchorMatches, annotationColors, inlineAnnotationColors, emptyAnnotations, maxAnnotationLength, popupPosition, sourceHash } from './model'
-import type { ReadingAnchor, ReadingAnnotation } from './model'
+import { anchorMatches, annotationColors, inlineAnnotationColors, emptyAnnotations, maxAnnotationLength, popupPosition, sourceHash, validAnnotations } from './model'
+import type { ReadingAnchor, ReadingAnnotation, ReadingAnnotations as ReadingAnnotationData } from './model'
 import { readAnnotations, saveAnnotations } from './store'
 import type { AnnotationTarget } from './store'
 import type { AnnotationSurface, ReadingSelection } from './surface'
@@ -18,6 +18,7 @@ export interface ReadingAnnotationOptions {
    */
   embedded?: boolean
   onChange?: (count: number) => void
+  initial?: ReadingAnnotationData
 }
 
 export interface ReadingAnnotations {
@@ -39,6 +40,8 @@ export function readingAnnotations(
   let ready = false
   let busy = false
   let hash = ''
+  let hashPromise: Promise<string> | undefined
+  const ensureHash = () => hash ? Promise.resolve(hash) : (hashPromise ??= sourceHash(surface.source).then((digest) => { hash = digest; return digest }))
   let data = emptyAnnotations()
   let pendingSelection: ReadingSelection | undefined
   let activeIds: string[] = []
@@ -181,10 +184,11 @@ export function readingAnnotations(
     if (!ready || busy || dialog?.isConnected || dead) return
     const expected = data.revision
     const items = data.items
-    const anchor: ReadingAnchor | undefined = item?.anchor ?? (selection && {
-      version: 1, kind: surface.kind, from: selection.from, to: selection.to, quote: selection.quote, sourceHash: hash,
+    const pendingHash = !item && !hash ? ensureHash() : undefined
+    const anchorBase = item?.anchor ?? (selection && {
+      version: 1 as const, kind: surface.kind, from: selection.from, to: selection.to, quote: selection.quote, sourceHash: hash,
     })
-    if (!anchor) return
+    if (!anchorBase) return
     hideSelection(); closePopup()
     window.getSelection()?.removeAllRanges()
     const defaultInlineColor = themeInlineColor()
@@ -194,6 +198,7 @@ export function readingAnnotations(
     }, async (form) => {
       const text = String(form.get('text')).trim()
       if (!text || text.length > maxAnnotationLength) throw new Error(t('annotations.invalid'))
+      const anchor: ReadingAnchor = item?.anchor ?? { ...anchorBase, sourceHash: pendingHash ? await pendingHash : hash }
       const next: ReadingAnnotation = {
         id: item?.id ?? crypto.randomUUID(), anchor, text, color: String(form.get('color')),
         inlineColor: form.get('inlineColorSet') === '1' ? String(form.get('inlineColor')) : item?.inlineColor,
@@ -424,10 +429,22 @@ export function readingAnnotations(
     hideSelection(); closePopup()
   }, { signal })
 
-  void Promise.all([sourceHash(surface.source), readAnnotations(target)]).then(([digest, stored]) => {
-    if (dead) return
-    hash = digest; data = stored; ready = true; paint()
-  }, (cause) => { if (!dead) report(cause) })
+  const initial = options.initial && validAnnotations(options.initial) ? options.initial : undefined
+  if (initial && !initial.items.length) {
+    data = initial
+    ready = true
+    paint()
+  } else {
+    void (async () => {
+      const stored = initial ?? await readAnnotations(target)
+      if (dead) return
+      if (stored.items.length) await ensureHash()
+      if (dead) return
+      data = stored
+      ready = true
+      paint()
+    })().catch((cause) => { if (!dead) report(cause) })
+  }
 
   function destroy() {
     if (dead) return

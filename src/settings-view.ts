@@ -239,11 +239,11 @@ export function mountSettingsView(
   }
 
   // Category 2: Appearance
-  mountAppearanceSettings(panelBodies.get('appearance')!)
+  const refreshSpelling = mountAppearanceSettings(panelBodies.get('appearance')!, false)
 
   // Category 3: Quick Capture
   const captureCard = createCard(panelBodies.get('capture')!, t('ideas.settingsTitle'), 'capture-settings-title')
-  const refreshCapture = mountCaptureSettings(captureCard)
+  const refreshCapture = mountCaptureSettings(captureCard, false)
 
   // Category 4: Storage
   const storageCard = createCard(panelBodies.get('storage')!, t('settings.storage'), 'storage-settings-title')
@@ -254,7 +254,8 @@ export function mountSettingsView(
   const providerCard = createCard(aiBody, t('aiProvider.title'), 'ai-provider-title')
   const routingCard = createCard(aiBody, t('aiProvider.routingTitle'), 'ai-routing-title')
   const styleCard = createCard(aiBody, t('styles.title'), 'ai-styles-title')
-  const aiCard = createCard(aiBody, t('ai.settingsTitle'), 'ai-settings-title')
+  const aiCard = window.__NEW_WORLD_TAURI__ && !desktop?.getAiState
+    ? undefined : createCard(aiBody, t('ai.settingsTitle'), 'ai-settings-title')
   // Category 7: Updates & About
   const updatesBody = panelBodies.get('updates')!
   const updateCard = createCard(updatesBody, t('settings.updates'), 'update-settings-title')
@@ -290,6 +291,7 @@ export function mountSettingsView(
   let locked = false
   let loaded = false
   let activeCategory: SettingsCategory = 'general'
+  let providersLoaded = !window.__NEW_WORLD_TAURI__
   let returnHash = readStoredReturnHash()
   let pendingHeadingFocus = false
 
@@ -322,12 +324,13 @@ export function mountSettingsView(
     if (busy) return
     state.textContent = ''
     void refresh()
+    refreshSpelling?.()
     void refreshStorage()
     void refreshBackups()
     void refreshCapture?.()
     void refreshLogin?.()
-    void refreshAi()
-    void refreshProviders()
+    void refreshAi?.()
+    if (providersLoaded) void refreshProviders()
     void refreshStyles()
   }
 
@@ -335,6 +338,10 @@ export function mountSettingsView(
     const changed = category !== activeCategory
     activeCategory = category
     if (!fromWithinSettings) refreshAll()
+    if (category === 'ai' && !providersLoaded) {
+      providersLoaded = true
+      void refreshProviders()
+    }
 
     for (const [id, link] of navLinks) {
       if (id === category) link.setAttribute('aria-current', 'page')
@@ -372,12 +379,13 @@ export function mountSettingsView(
     navigate(target)
   }
 
-  const refreshStorage = mountStorageView(storageCard, saveBeforeLeaving, setBusy)
+  const refreshStorage = mountStorageView(storageCard, saveBeforeLeaving, setBusy, false)
   mountUpdateView(updateCard, saveBeforeLeaving, () => openCategory('updates'), setBusy)
-  const refreshBackups = mountBackupView(backupCard, saveBeforeLeaving, setBusy)
-  const refreshAi = mountAiSettings(aiCard)
-  const refreshProviders = mountProviderSettings(providerCard, routingCard)
-  const refreshStyles = mountStyleLibrary(styleCard)
+  const refreshBackups = mountBackupView(backupCard, saveBeforeLeaving, setBusy, false)
+  const refreshAi = aiCard && mountAiSettings(aiCard)
+  const refreshProviders = mountProviderSettings(providerCard, routingCard, providersLoaded)
+  const refreshStyles = mountStyleLibrary(styleCard, false)
+  window.requestAnimationFrame(() => { void refreshStorage() })
 
   language.addEventListener('change', () => { applyLanguage.disabled = language.value === locale })
   applyLanguage.addEventListener('click', async () => {

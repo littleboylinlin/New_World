@@ -1,0 +1,70 @@
+name: macOS release benchmark
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/macos-release-benchmark.yml'
+      - 'src-tauri/**'
+      - 'tests/tauri/macos-benchmark*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          ref: fc5763d449c038869b94c7d9e7ed9a890b8a3e77
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          cache-on-failure: true
+      - run: npm ci
+      - name: Build Electron v0.32.0 with the benchmark observer
+        run: |
+          node tests/tauri/macos-benchmark.mjs instrument baseline
+          npm ci --prefix baseline
+          npm --prefix baseline run build:macos
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Build the Tauri release with the same observer
+        shell: bash
+        run: |
+          npm run build:tauri -- --no-bundle --features macos-benchmark
+          for attempt in 1 2 3; do
+            if npx tauri bundle --bundles dmg --features macos-benchmark 2>&1 | tee "$RUNNER_TEMP/dmg-build.log"; then
+              exit 0
+            fi
+            if [[ "$attempt" == 3 ]] || ! grep -Eq 'hdiutil: .*Resource busy' "$RUNNER_TEMP/dmg-build.log"; then
+              exit 1
+            fi
+            sleep 8
+          done
+      - name: Measure both installed applications on the same host
+        run: node tests/tauri/macos-benchmark.mjs compare baseline "$RUNNER_TEMP/new-world-macos-benchmark"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: macos-release-measurements-${{ matrix.arch }}
+          path: ${{ runner.temp }}/new-world-macos-benchmark/macos-release-results.json
+          retention-days: 14

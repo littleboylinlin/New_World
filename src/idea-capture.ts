@@ -179,7 +179,7 @@ function shortcutKey(event: KeyboardEvent) {
 }
 
 /** The quick note section of the settings: the desktop shortcut, or how to use it on the web. */
-export function mountCaptureSettings(section: HTMLElement) {
+export function mountCaptureSettings(section: HTMLElement, loadNow = true) {
   const desktop = window.newWorldDesktop
   if (!desktop?.getCaptureState || !desktop.setCaptureShortcut) {
     section.append(element('p', 'dialog-help', t('ideas.webShortcut')))
@@ -293,6 +293,6 @@ export function mountCaptureSettings(section: HTMLElement) {
     } catch { /* The next visit can retry. */ }
   }
   paint()
-  void refresh()
+  if (loadNow) void refresh()
   return refresh
 }

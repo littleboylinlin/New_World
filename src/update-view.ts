@@ -12,12 +12,16 @@ export function mountUpdateView(
   const desktop = window.newWorldDesktop
   const macos = desktop?.platform === 'darwin'
   const macArch = desktop?.arch === 'arm64' ? 'Apple Silicon' : 'Intel'
-  const platformLabel = macos ? `macOS ${macArch}` : 'Windows x64'
+  const platformLabel = macos ? `macOS ${macArch}` : desktop?.platform === 'linux' ? 'Linux' : 'Windows x64'
   const settings = document.querySelector<HTMLElement>('#settings')!
   const banner = document.querySelector<HTMLElement>('#update-banner')!
   document.querySelector('#app-version')!.textContent = runningVersion
 
   const currentVersion = element('p', 'update-version', t('update.runningVersion', [runningVersion, desktop ? ` · ${platformLabel}` : '']))
+  if (window.__NEW_WORLD_TAURI__ && !desktop?.checkSignedUpdate) {
+    content.append(currentVersion)
+    return
+  }
   const state = element('p', 'update-state')
   state.setAttribute('role', 'status')
   const check = button(t('update.checkForUpdates'), 'button button-primary')
@@ -31,6 +35,7 @@ export function mountUpdateView(
   releaseLink.target = '_blank'
   releaseLink.rel = 'noopener noreferrer'
   const update = button(desktop ? t('update.updateAndRestart') : t('update.reloadThisPage'), desktop ? 'button button-primary' : 'button button-quiet')
+  update.hidden = desktop?.canInstallUpdates === false
   const releaseActions = element('div', 'update-actions')
   releaseActions.append(releaseLink, update)
   const updateError = element('p', 'field-error')
@@ -61,20 +66,27 @@ export function mountUpdateView(
   let offeredTag: string | undefined
   let installerTag: string | undefined
   let ignoredTag: string | undefined
+  let transition = false
 
   function present(result: UpdateResult) {
     state.classList.toggle('update-state-error', result.kind === 'failed')
     release.hidden = result.kind !== 'available'
     updateError.hidden = true
     bannerMessage.setAttribute('role', 'status')
+    transition = result.kind === 'available' && result.transition === true
+    releaseLink.hidden = transition
+    update.hidden = !transition && desktop?.canInstallUpdates === false
+    if (desktop) update.textContent = t(transition ? 'update.exportAndOpenTauri' : 'update.updateAndRestart')
     offeredTag = result.kind === 'available' ? result.tag : undefined
-    installerTag = result.kind === 'available' && (result.windows || result.macos) ? result.tag : undefined
+    installerTag = result.kind === 'available' && (result.windows || result.macos || result.transition) ? result.tag : undefined
     banner.hidden = !offeredTag || offeredTag === ignoredTag
     switch (result.kind) {
       case 'available':
         state.textContent = t('update.newVersionAvailable', [result.tag])
         bannerMessage.textContent = state.textContent
-        notes.textContent = result.notes || t('update.thisReleaseHasNoReleaseNotes')
+        notes.textContent = transition
+          ? [t('update.tauriHandoff'), result.notes].filter(Boolean).join('\n\n')
+          : result.notes || t('update.thisReleaseHasNoReleaseNotes')
         releaseLink.href = result.url
         break
       case 'current': state.textContent = t('update.youAreUsingTheLatestVersion'); break
@@ -150,6 +162,12 @@ export function mountUpdateView(
       updateStatus(t(macos ? 'macUpdate.verified' : 'update.installerVerifiedSavingTextAndInstalling'))
       if (!await saveBeforeLeaving()) throw new Error(t('update.theCurrentTextIsNotSavedTheInstaller'))
       openHelp()
+      if (transition) {
+        if (!await desktop.openTauriTransition?.(tag!)) throw new Error(t('update.tauriExportFailed'))
+        restarting = true
+        updateStatus(t(macos ? 'macUpdate.ready' : 'update.tauriExportReady'))
+        return
+      }
       const installed = await desktop.installUpdate(tag!)
       if (!installed.ok) throw new Error(installed.message)
       restarting = true

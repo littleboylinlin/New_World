@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { installerName, isStableTag } from './release.mjs'
 
 export function validatePlan(plan, version) {
-  if (plan.version !== version || !isStableTag('v' + version) || !Array.isArray(plan.platforms) || !plan.platforms.length
+  if ((plan.publishOnMerge !== undefined && typeof plan.publishOnMerge !== 'boolean') || plan.version !== version || !isStableTag('v' + version) || !Array.isArray(plan.platforms) || !plan.platforms.length
     || new Set(plan.platforms).size !== plan.platforms.length || plan.platforms.some((name) => !['windows', 'macos'].includes(name))) {
     throw new Error('Release platforms and version must be explicit and match package.json')
   }

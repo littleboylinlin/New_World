@@ -45,7 +45,7 @@ export default {
 /** Where a release file lives on each source, or nothing when latest.json does not name it. */
 export function downloadTargets(latest, key) {
   const asset = latest?.assets?.[key]
-  const tag = latest?.tag
+  const tag = asset?.tag ?? latest?.tag
   if (!asset || typeof tag !== 'string' || !STABLE_TAG.test(tag) || typeof asset.name !== 'string' || !FILE_NAME.test(asset.name)) return undefined
   const github = `${GITHUB_DOWNLOADS}${tag}/${asset.name}`
   // latest.json's own link is used when it is the same GitHub file; anything else is ignored.

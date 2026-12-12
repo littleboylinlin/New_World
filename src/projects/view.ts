@@ -5,9 +5,7 @@ import { bookPath, downloadFile, element, libraries } from '../ui'
 import { showNotice } from '../undo'
 import { storageError } from '../library'
 import type { ProjectRoot } from './model'
-import { ProjectError } from './model'
-import { projectMime, readProject } from './archive'
-import { exportProject, importProject, inspectConflicts } from './store'
+import { ProjectError, projectMime } from './model'
 
 export function projectMessage(error: unknown) {
   if (error instanceof ProjectError && ['metadata', 'unsupported'].includes(error.code)) return t(`project.${error.code}`, [error.detail])
@@ -29,6 +27,7 @@ export function showProjectExport(root: ProjectRoot, title: string) {
       // Invoke the browser's picker during the click, while user activation is available.
       const picker = (window as unknown as { showSaveFilePicker?: (options: unknown) => Promise<{ createWritable: () => Promise<WritableStream & { write: (data: Blob) => Promise<void>; close: () => Promise<void>; abort: () => Promise<void> }> }> }).showSaveFilePicker
       const handle = !window.newWorldDesktop?.saveProject && picker ? await picker.call(window, { suggestedName: filename, types: [{ description: 'New_World', accept: { [projectMime]: ['.newworld'] } }] }) : undefined
+      const { exportProject } = await import('./store')
       const blob = await exportProject(root)
       if (window.newWorldDesktop?.saveProject) {
         if (!await window.newWorldDesktop.saveProject(filename, new Uint8Array(await blob.arrayBuffer()))) return
@@ -59,6 +58,7 @@ function waitForDialogs() {
   })
 }
 async function previewImport(file: Blob) {
+  const [{ readProject }, { inspectConflicts, importProject }] = await Promise.all([import('./archive'), import('./store')])
   const contents = await readProject(file)
   const conflicts = await inspectConflicts(contents)
   const root = contents.data.books.find((b) => b.id === contents.manifest.root.id)!

@@ -3,6 +3,7 @@ const { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, 
 const { mkdirSync, readFileSync } = require('node:fs')
 const { readFile, stat, writeFile } = require('node:fs/promises')
 const { basename, dirname, extname, isAbsolute, join, relative, resolve } = require('node:path')
+const { createMigrationExporter, migrationPage } = require('./migration-export.cjs')
 const storageLocation = require('./storage-location.cjs')
 const closeBehavior = require('./close-behavior.cjs')
 const windowTheme = require('./window-theme.cjs')
@@ -25,10 +26,13 @@ const {
   isTrustedSecondaryRenderer,
   shouldCancelClientConfirmations,
 } = require('./ipc-guard.cjs')
-const { createWindowsUpdater, UpdateError } = require('./windows-update.cjs')
+const { createWindowsUpdater, launchTauriInstaller, UpdateError } = require('./windows-update.cjs')
 const { createMacUpdater, MacUpdateError } = require('./macos-update.cjs')
 const { createMacInstaller } = require('./macos-install.cjs')
 const { releasePages, windowsReleaseList, mirrorLatest } = require('./windows-release.mjs')
+const { findTauriTransition, isTauriDownloadUrl } = require('./release.mjs')
+const { downloadDirectory } = require('./cleanup.cjs')
+const { downloadVerified, installerRequest, matchesInstaller } = require('./update-download.cjs')
 const { desktopFeedbackPlatform, feedbackLinks } = require('../shared/feedback.mjs')
 
 const appId = 'com.littleboylinlin.newworld'
@@ -45,9 +49,17 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 // Keep the IndexedDB origin stable across releases; the profile directory is configurable.
-const appData = app.getPath('appData')
+const testAppData = !app.isPackaged && process.env.NEW_WORLD_ELECTRON_TEST_APP_DATA
+const appData = testAppData && isAbsolute(testAppData) ? testAppData : app.getPath('appData')
+if (appData === testAppData) app.setPath('appData', appData)
 const defaultProfile = join(appData, 'NewWorld')
-const location = storageLocation.applyPending(appData)
+let location
+try {
+  location = storageLocation.applyPending(appData, { programDir: dirname(process.execPath) })
+} catch {
+  dialog.showErrorBox('New World', '无法读取书库位置，请检查配置和磁盘连接后重试。\nCheck your library settings and disk connection before restarting.')
+  process.exit(1)
+}
 const profile = location.current
 mkdirSync(profile, { recursive: true })
 app.setPath('userData', profile)
@@ -59,6 +71,9 @@ async function serveApp(request) {
   try {
     const url = new URL(request.url)
     if (request.method !== 'GET' || url.host !== 'app' || url.username || url.password) return new Response(null, { status: 404 })
+    if (url.href === migrationPage) return new Response('<!doctype html><meta charset="utf-8">', {
+      headers: { 'Content-Type': types['.html'], 'Content-Security-Policy': "default-src 'none'" },
+    })
     const pathname = decodeURIComponent(url.pathname)
     if (/[\\\0:]/.test(pathname)) return new Response(null, { status: 404 })
     const root = join(app.getAppPath(), 'dist')
@@ -75,6 +90,12 @@ async function serveApp(request) {
   }
 }
 
+let exportMigration
+let migrationStarted = false
+let migrationFinalizing = false
+let migrationFinalized = false
+let tauriTransition
+let tauriDownload
 let desktopUpdater
 let languages
 let macInstaller
@@ -152,6 +173,10 @@ ipcMain.on('new-world:ready', (event) => {
   if (trustedMainRenderer(event)) {
     aiRendererReady = true
     flushCommands()
+    if (exportMigration && !migrationStarted) {
+      migrationStarted = true
+      void exportMigration().catch((error) => console.warn('New World migration export:', error.code || error.message))
+    }
   }
   if (!trustedAppRenderer(event) || !languages || maintenanceStarted) return
   maintenanceStarted = true
@@ -184,17 +209,73 @@ async function performUpdate(event, action) {
   }
 }
 
-ipcMain.handle('new-world:download-update', (event, tag) => performUpdate(event, () => (
-  desktopUpdater.download(tag, (received, total, bytesPerSecond) => {
+ipcMain.handle('new-world:download-update', async (event, tag) => {
+  if (!trustedMainRenderer(event)) throw new Error(t('main.invalidUpdateRequest'))
+  const report = (received, total, bytesPerSecond) => {
     if (!event.sender.isDestroyed()) event.sender.send('new-world:update-progress', { tag, received, total, bytesPerSecond })
-  })
-)))
+  }
+  const installer = tauriTransition?.installer
+  if (!installer || installer.tag !== tag) return performUpdate(event, () => desktopUpdater.download(tag, report))
+  if (tauriDownload?.running) return { ok: false, message: t('windowsUpdate.anotherUpdateIsInProgressPleaseWait') }
+  tauriDownload = { running: true }
+  try {
+    const connection = (slot) => session.fromPartition(`new-world-tauri-installer-${slot}`)
+    const request = installerRequest(connection(0), (url) => isTauriDownloadUrl(url, installer), connection)
+    const directory = await downloadDirectory(join(appData, 'NewWorld-updates', 'tauri-transition'), tag)
+    const path = join(directory, installer.name)
+    await downloadVerified({ request, sources: [installer.mirror, installer.url], size: installer.size, sha256: installer.sha256, path, progress: report })
+    tauriDownload = { installer, path }
+    return { ok: true }
+  } catch (error) {
+    tauriDownload = undefined
+    return { ok: false, message: t(error?.kind === 'invalid'
+      ? 'windowsUpdate.theInstallerSizeOrSha256ChecksumDoes' : 'update.theUpdateFailedTryAgainLater') }
+  }
+})
 
 ipcMain.handle('new-world:install-update', (event, tag) => performUpdate(event, async () => {
-  await session.defaultSession.flushStorageData()
+  if (exportMigration) await exportMigration({ final: true })
+  else await session.defaultSession.flushStorageData()
   await desktopUpdater.install(tag)
+  migrationFinalized = true
   setImmediate(() => app.quit())
 }))
+
+ipcMain.handle('new-world:tauri-transition', async (event) => {
+  if (!trustedMainRenderer(event)) return null
+  const network = session.fromPartition('new-world-tauri-transition')
+  tauriTransition = await findTauriTransition((url, options) => network.fetch(url, options), app.getVersion(), process.platform, process.arch)
+  return tauriTransition ?? null
+})
+
+ipcMain.handle('new-world:open-tauri-transition', async (event, tag) => {
+  const download = tauriDownload
+  const installer = download?.installer
+  if (!trustedMainRenderer(event) || !exportMigration || download?.running || !installer || installer.tag !== tag
+    || tauriTransition?.installer?.sha256 !== installer.sha256) return false
+  download.running = true
+  let plan
+  try {
+    if (!await matchesInstaller(download.path, installer.size, installer.sha256)) return false
+    if (await macInstaller?.canReplace()) plan = await macInstaller.prepare(download.path, tag, { tauri: true })
+    await exportMigration({ final: true })
+    if (plan) await macInstaller.install(plan)
+    else {
+      const installedOnWindows = app.isPackaged && process.platform === 'win32'
+      const launched = installedOnWindows && await launchTauriInstaller(download.path, dirname(app.getPath('exe')))
+      if (!launched && await shell.openPath(download.path)) return false
+    }
+    migrationFinalized = true
+    setImmediate(quitApp)
+    return true
+  } catch (error) {
+    if (plan) await macInstaller.discard(plan).catch(() => {})
+    console.warn('New World migration handoff:', error.message)
+    return false
+  } finally {
+    download.running = false
+  }
+})
 
 ipcMain.handle('new-world:save-pdf', async (event, name) => {
   const window = BrowserWindow.fromWebContents(event.sender)
@@ -1025,7 +1106,7 @@ if (!app.requestSingleInstanceLock()) {
   // macOS delivers open-file before ready as well as to an already-running app.
   app.on('open-file', (event, path) => { event.preventDefault(); queueProjects(projectFiles.projectPaths([path])) })
   queueProjects(projectFiles.projectPaths(process.argv))
-  app.on('activate', () => { if (desktopStarted) showWindow() })
+  app.on('activate', () => { if (desktopStarted && !forceQuit) showWindow() })
   let webCleared = false
   app.on('before-quit', (event) => {
     forceQuit = true
@@ -1037,9 +1118,17 @@ if (!app.requestSingleInstanceLock()) {
     }
   })
   app.on('window-all-closed', () => app.quit())
-  app.on('will-quit', () => {
+  app.on('will-quit', (event) => {
     globalShortcut.unregisterAll()
     void aiBridge?.stop()
+    if (!migrationStarted || migrationFinalized) return
+    event.preventDefault()
+    if (migrationFinalizing) return
+    migrationFinalizing = true
+    void exportMigration({ final: true }).catch((error) => {
+      console.warn('New World final migration export:', error.code || error.message)
+      dialog.showErrorBox('New World', '未能导出最新书库。请检查磁盘空间和写入权限，重新打开过渡版并正常退出后再升级。\nThe latest library export failed. Check disk space and permissions, then reopen and quit the bridge version before upgrading.')
+    }).finally(() => { migrationFinalized = true; app.quit() })
   })
   app.whenReady().then(async () => {
     nativeTheme.on('updated', () => {
@@ -1138,6 +1227,7 @@ if (!app.requestSingleInstanceLock()) {
     const background = login.backgroundLaunch() && tray && !requestedMainWindow && !pendingProjectPaths.size
     if (background && process.platform === 'darwin') app.dock.hide()
     // Desktop tests set NEW_WORLD_DISABLE_INTRO so the opening animation never stands between them and the page.
+    exportMigration = createMigrationExporter(profile, app.getVersion(), session.defaultSession, appData, safeStorage, login)
     const opened = openWindow(!background, !background && process.env.NEW_WORLD_DISABLE_INTRO !== '1')
     if (pendingCapture) openCapture()
     return opened

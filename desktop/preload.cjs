@@ -18,6 +18,8 @@ contextBridge.exposeInMainWorld('newWorldDesktop', {
   reloadForLanguage: () => ipcRenderer.invoke('new-world:reload-language'),
   downloadUpdate: (tag) => ipcRenderer.invoke('new-world:download-update', tag),
   installUpdate: (tag) => ipcRenderer.invoke('new-world:install-update', tag),
+  getTauriTransition: () => ipcRenderer.invoke('new-world:tauri-transition'),
+  openTauriTransition: (tag) => ipcRenderer.invoke('new-world:open-tauri-transition', tag),
   onUpdateProgress: (listener) => {
     ipcRenderer.on('new-world:update-progress', (_event, progress) => listener(progress))
   },

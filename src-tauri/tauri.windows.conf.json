@@ -1,0 +1,27 @@
+{
+  "bundle": {
+    "targets": ["nsis"],
+    "createUpdaterArtifacts": false,
+    "fileAssociations": [
+      {
+        "ext": ["newworld"],
+        "name": "NewWorld.Project",
+        "description": "New_World novel project",
+        "role": "Viewer",
+        "mimeType": "application/vnd.newworld.project+zip"
+      }
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "offlineInstaller",
+        "silent": true
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "installer.nsh",
+        "installerIcon": "../desktop/icon.ico",
+        "languages": ["English", "SimpChinese"]
+      }
+    }
+  }
+}

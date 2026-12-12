@@ -4,7 +4,7 @@ import { storyEditorWindow, storyRoutePrefix } from '../story-settings/route'
 import { bookPath, element } from '../ui'
 import type { StoryConflict } from './story-analysis'
 import type { StoryAnchor, StorySource } from './story-manuscript'
-import { storyQuoteOffsets } from './story-manuscript'
+import { storyQuoteOffsets } from './story-quote'
 
 export interface StoryJump extends StoryWork {
   chapterId: string

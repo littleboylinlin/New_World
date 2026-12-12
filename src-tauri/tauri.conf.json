@@ -1,0 +1,48 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "New World Tauri",
+  "version": "0.33.0",
+  "identifier": "com.littleboylinlin.newworld.tauri",
+  "build": {
+    "beforeDevCommand": "npm run dev -- --host 127.0.0.1 --port 1420 --strictPort",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost https://dl.writenewworld.com https://api.github.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "resources": {
+      "../desktop/dictionaries/licenses/": "licenses/dictionaries/",
+      "../desktop/dictionaries/README.md": "licenses/dictionaries/README.md",
+      "licenses/hunspell/": "licenses/hunspell/"
+    },
+    "icon": [
+      "../desktop/icon.png",
+      "../desktop/icon.icns",
+      "../desktop/icon.ico"
+    ],
+    "fileAssociations": [
+      {
+        "ext": [
+          "newworld"
+        ],
+        "name": "New_World Project",
+        "description": "New_World novel project",
+        "role": "Viewer",
+        "mimeType": "application/vnd.newworld.project+zip",
+        "exportedType": {
+          "identifier": "com.littleboylinlin.newworld.project",
+          "conformsTo": [
+            "public.zip-archive"
+          ]
+        }
+      }
+    ]
+  }
+}

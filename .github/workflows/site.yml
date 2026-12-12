@@ -8,9 +8,9 @@ on:
     types: [published]
   # Checks publishes releases with GITHUB_TOKEN, which does not start release-triggered workflows.
   workflow_run:
-    workflows: [Checks]
+    workflows: [Checks, Mirror release]
     types: [completed]
-    branches: [main]
+    branches: [main, 'v*']
   workflow_dispatch:
 
 permissions:
@@ -82,7 +82,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   deploy:
-    if: github.repository == 'littleboylinlin/New_World' && github.event_name != 'pull_request'
+    if: github.repository == 'littleboylinlin/New_World' && github.event_name != 'pull_request' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -96,6 +96,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          tauri=$(curl -fsS --max-time 10 https://dl.writenewworld.com/tauri-installers.json | jq -r '.tag_name | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))' || true)
+          if [[ -n "$tauri" ]]; then latest=$(printf '%s\n' "$latest" "$tauri" | sort -V | tail -1); fi
           deployed=$(curl -fsS https://writenewworld.com/latest.json | jq -r .tag || true)
           echo "Latest $latest, deployed ${deployed:-none}"
           if [[ "$latest" == "$deployed" ]]; then echo 'skip=true' >> "$GITHUB_OUTPUT"; fi

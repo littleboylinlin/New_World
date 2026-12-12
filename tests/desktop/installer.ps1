@@ -4,9 +4,44 @@ $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
 using System.Text;
 
 public static class InstallerWindow {
+    [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+    private class ShellLink {}
+
+    [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellLinkW {
+        void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path, int capacity, IntPtr data, uint flags);
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint GetLongPathName(string path, StringBuilder full, uint capacity);
+
+    private static string LongPath(string path) {
+        var buffer = new StringBuilder(32768);
+        var length = GetLongPathName(path, buffer, (uint)buffer.Capacity);
+        return length == 0 || length >= buffer.Capacity ? path : buffer.ToString();
+    }
+
+    public static bool SamePath(string first, string second) {
+        return !String.IsNullOrEmpty(first) && !String.IsNullOrEmpty(second)
+            && String.Equals(LongPath(first), LongPath(second), StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static string ShortcutTarget(string file) {
+        var link = new ShellLink();
+        try {
+            ((IPersistFile)link).Load(file, 0);
+            var target = new StringBuilder(32768);
+            ((IShellLinkW)link).GetPath(target, target.Capacity, IntPtr.Zero, 0x4); // SLGP_RAWPATH
+            return target.ToString();
+        } finally {
+            Marshal.ReleaseComObject(link);
+        }
+    }
+
     private delegate bool VisitWindow(IntPtr window, IntPtr unused);
     [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, VisitWindow visit, IntPtr unused);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
@@ -143,21 +178,26 @@ try {
     if (!(Test-Path -LiteralPath $exe) -or !(Test-Path -LiteralPath $link)) {
         throw 'The selected installation directory or desktop shortcut was not created'
     }
-    $shell = New-Object -ComObject WScript.Shell
-    if ($shell.CreateShortcut($link).TargetPath -ne $exe) { throw 'The shortcut does not target the selected directory' }
+    $destination = [InstallerWindow]::ShortcutTarget($link)
+    if (![InstallerWindow]::SamePath($destination, $exe)) { throw "The shortcut target '$destination' does not match '$exe'" }
 
     $app = Wait-For {
         Get-Process -Name 'New World' -ErrorAction SilentlyContinue |
-            Where-Object { $_.MainWindowHandle -ne 0 -and $_.Path -eq $exe } |
+            Where-Object { $_.MainWindowHandle -ne 0 -and [InstallerWindow]::SamePath($_.Path, $exe) } |
             Select-Object -First 1
     } 'New World window after installation'
     if (!$app.CloseMainWindow() -or !$app.WaitForExit(20000)) { throw 'New World did not close after the smoke test' }
     Write-Output 'Installer UI passed: selected directory, optional desktop shortcut, and optional launch.'
 } catch {
+    $failure = $_
     $setup.Refresh()
-    if ($setup.MainWindowHandle -ne 0) { Write-Output ([InstallerWindow]::Describe($setup.MainWindowHandle)) }
+    if ($setup.HasExited) {
+        Write-Output "Installer exited with code $($setup.ExitCode)"
+    } elseif ($setup.MainWindowHandle) {
+        Write-Output ([InstallerWindow]::Describe($setup.MainWindowHandle))
+    }
     Write-Output "Application exists at chosen path: $(Test-Path -LiteralPath (Join-Path $Directory 'New World.exe'))"
-    throw
+    throw $failure
 } finally {
     if (!$setup.HasExited) { $setup.Kill() }
 }

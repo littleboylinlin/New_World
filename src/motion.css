@@ -54,6 +54,7 @@
   .notice, .import-notice:not([hidden]), .field-error:not([hidden]), .update-banner:not([hidden]) { animation: var(--motion-base) var(--ease-enter) backwards rise; }
   .corner-tip { animation: var(--motion-fast) var(--ease-enter) backwards rise; }
   .reader-panel, .continuation-list { animation: var(--motion-base) var(--ease-enter) backwards rise; }
+  .main-content[data-enter] > .work-body:has([data-large-preview]), .reader-panel[data-large-preview] { animation: none; }
   .continuation-list + .continuation-list { animation-delay: var(--motion-stagger); }
   .arrive { animation: var(--motion-base) var(--ease-enter) backwards rise; }
   .home-main:not([data-enter]) .writing-stats { animation: var(--motion-slow) var(--ease-enter) backwards rise; }

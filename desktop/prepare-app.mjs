@@ -9,7 +9,7 @@ export async function prepareDesktopApp(output) {
   await mkdir(join(appDir, 'shared'), { recursive: true })
   const desktopFiles = ['main.cjs', 'preload.cjs', 'language.cjs', 'storage-location.cjs', 'close-behavior.cjs', 'login-item.cjs', 'window-theme.cjs', 'spelling.cjs', 'backup.cjs', 'capture.cjs', 'ai-store.cjs', 'ai-bridge.cjs', 'ai-provider.cjs', 'ai-provider-store.cjs', 'ipc-guard.cjs', 'project-files.cjs', 'web-pane.cjs',
     'icon.png', 'tray.png', 'windows-update.cjs', 'windows-release.mjs', 'macos-update.cjs', 'release.mjs', 'update-download.cjs', 'update-partial.cjs',
-    'cleanup.cjs', 'macos-install.cjs', 'macos-replace.cjs', 'macos-swap.js']
+    'cleanup.cjs', 'migration-export.cjs', 'migration-collect.js', 'migration-credentials.cjs', 'migration-preload.cjs', 'macos-install.cjs', 'macos-replace.cjs', 'macos-swap.js']
   await Promise.all([
     cp('dist', join(appDir, 'dist'), { recursive: true }),
     ...desktopFiles.map((file) => cp(join('desktop', file), join(appDir, 'desktop', file))),

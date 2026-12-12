@@ -220,6 +220,7 @@
 :root[data-theme="soft-paper"].focus-writing .editor-paper { background: var(--surface); }
 .novel-body { max-width: var(--text-width, 44rem); min-height: 56vh; padding: 8px 4px 56px; margin-inline: auto; font-family: var(--text-font); font-size: var(--reading-size, 1.1rem); line-height: var(--text-line-height, 1.95); overflow-wrap: anywhere; caret-color: var(--accent); }
 .novel-body::selection, .novel-body ::selection { background: var(--tint); }
+.novel-body[contenteditable="true"] .misspelled-word { text-decoration: underline wavy var(--danger-text); text-underline-offset: 0.14em; }
 .smooth-writing:not(.native-caret, .plain-caret) .novel-body { caret-color: transparent; }
 .smooth-writing .novel-body[contenteditable="true"] { padding-bottom: max(56px, 2lh, var(--writing-bottom-space, 0px)); }
 /* The smooth caret and the reading box are drawn by src/typing. */

@@ -6,7 +6,7 @@ export default defineConfig({
   // On CI a test that fails is run once more: a real bug fails again, a one-off timeout shows as flaky.
   retries: process.env.CI ? 1 : 0,
   testDir: './tests',
-  testIgnore: '**/tests/desktop/**',
+  testIgnore: ['**/tests/desktop/**', '**/tests/tauri/**'],
   fullyParallel: true,
   workers: 2,
   reporter: 'list',

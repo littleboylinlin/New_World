@@ -6,6 +6,7 @@ export function mountStorageView(
   content: HTMLElement,
   saveBeforeLeaving: () => Promise<boolean>,
   setBusy: (busy: boolean, allowClose?: boolean) => void,
+  loadNow = true,
 ) {
   const desktop = window.newWorldDesktop
   const summary = document.querySelector<HTMLElement>('#storage-location')!
@@ -41,7 +42,7 @@ export function mountStorageView(
       state.textContent = ''
       return
     }
-    change.hidden = reset.hidden = false
+    change.hidden = reset.hidden = current?.canMove === false
     change.disabled = busy || refreshing || !current
     reset.disabled = busy || refreshing || !current?.custom
     if (!current) {
@@ -66,6 +67,10 @@ export function mountStorageView(
     paint()
     try {
       current = await desktop.getStorageLocation()
+      if (current.problem) {
+        error.textContent = t(current.problem)
+        error.hidden = false
+      }
       paint()
     } catch {
       error.textContent = t('storage.theStorageLocationCouldNotBeReadReopen')
@@ -110,6 +115,6 @@ export function mountStorageView(
   change.addEventListener('click', () => { void apply(() => desktop!.setStorageLocation(), t('storage.storageLocationUpdated')) })
   reset.addEventListener('click', () => { void apply(() => desktop!.resetStorageLocation(), t('storage.defaultLocationRestored')) })
   paint()
-  void refresh()
+  if (loadNow) void refresh()
   return refresh
 }

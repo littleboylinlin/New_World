@@ -6,7 +6,7 @@ import { desktopBookChatFlow } from './book-chat-flow.mjs'
 import { desktopStoryAiFlow } from './story-ai-flow.mjs'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { promisify } from 'node:util'
@@ -46,10 +46,10 @@ async function openSettingsCategory(page, category, locale = 'zh-CN') {
   return category ? settingsPage.locator(`.settings-panel[data-category="${category}"]`) : settingsPage
 }
 
-async function runSetup(path, directory = '') {
+async function runSetup(path, directory = '', flag = '/D=') {
   const { stdout } = await setup('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-    "$params = '/S'; if ($env:NEW_WORLD_SETUP_DIR) { $params += ' /D=' + $env:NEW_WORLD_SETUP_DIR }; $process = Start-Process -FilePath $env:NEW_WORLD_SETUP_FILE -ArgumentList $params -PassThru -Wait; Write-Output $process.ExitCode"], {
-    env: { ...process.env, NEW_WORLD_SETUP_FILE: resolve(path), NEW_WORLD_SETUP_DIR: directory }, timeout: 90_000,
+    "$params = '/S'; if ($env:NEW_WORLD_SETUP_DIR) { $params += ' ' + $env:NEW_WORLD_SETUP_FLAG + $env:NEW_WORLD_SETUP_DIR }; $process = Start-Process -FilePath $env:NEW_WORLD_SETUP_FILE -ArgumentList $params -PassThru -Wait; Write-Output $process.ExitCode"], {
+    env: { ...process.env, NEW_WORLD_SETUP_FILE: resolve(path), NEW_WORLD_SETUP_DIR: directory, NEW_WORLD_SETUP_FLAG: flag }, timeout: 90_000,
   })
   return Number(stdout.trim())
 }
@@ -132,13 +132,28 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   if (!uninstaller || !await stat(uninstaller).catch(() => false)) return
-  expect(await runSetup(uninstaller)).toBe(0)
+  expect(await runSetup(uninstaller, installDir, '_?=')).toBe(0)
+  await rm(uninstaller, { force: true, maxRetries: 10, retryDelay: 100 })
   for (const key of ['Run', 'Explorer\\StartupApproved\\Run']) {
     await expect(setup('reg.exe', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\' + key, '/v', 'NewWorldBackground']))
       .rejects.toHaveProperty('code', 1)
   }
   await expect(stat(installedApp)).rejects.toHaveProperty('code', 'ENOENT')
   expect((await stat(join(process.env.APPDATA, 'NewWorld', 'IndexedDB'))).isDirectory()).toBe(true)
+
+  await install()
+  const runKey = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
+  const tauriCommand = `"${join(tmpdir(), 'New World Tauri', 'new-world.exe')}" --background-login`
+  await setup('reg.exe', ['add', runKey, '/v', 'NewWorldBackground', '/t', 'REG_SZ', '/d', tauriCommand, '/f'])
+  try {
+    expect(await runSetup(uninstaller, installDir, '_?=')).toBe(0)
+    const { stdout } = await setup('reg.exe', ['query', runKey, '/v', 'NewWorldBackground'])
+    expect(stdout).toContain(tauriCommand)
+    await expect(stat(installedApp)).rejects.toHaveProperty('code', 'ENOENT')
+  } finally {
+    await setup('reg.exe', ['delete', runKey, '/v', 'NewWorldBackground', '/f']).catch(() => {})
+    await rm(uninstaller, { force: true, maxRetries: 10, retryDelay: 100 }).catch(() => {})
+  }
 })
 
 test('桌面平滑写作：光标、输入法、打字机模式和长章节输入性能', async ({}, info) => {
@@ -590,12 +605,21 @@ test('应用内下载校验、原目录覆盖安装和自动重启后保留下�
   const obsolete = join(installDir, 'resources', 'obsolete-previous-version.txt')
   await writeFile(obsolete, 'must disappear')
 
+  const snapshot = join(process.env.APPDATA, 'NewWorld', 'NewWorld-migration', 'library.ndjson')
+  const exportTime = () => stat(snapshot).then((info) => info.mtimeMs, (problem) => {
+    if (problem.code !== 'ENOENT') throw problem
+    return 0
+  })
+  const previousExport = await exportTime()
   let app = await launch(testInfo)
   let restarted = 0
   try {
     const priorPid = app.process().pid
     const page = await app.firstWindow()
     expect(await app.evaluate(({ app }) => app.getVersion())).toBe(previous)
+    await expect(page.locator('#app-version')).toHaveText('v' + previous)
+    await expect.poll(exportTime, { timeout: 30_000 }).toBeGreaterThan(previousExport)
+    console.log('Installed update fixture published its initial library export')
     const requests = await mockUpdateDownload(app, release, { filePath: installer })
     await withoutMirror(page)
     await page.route(releaseList, (route) => route.fulfill({
@@ -1356,9 +1380,10 @@ if (process.platform === 'win32') test('Windows 登录项控制注册表，后�
       .find((window) => !window.webContents.getURL().endsWith('#/capture')).isVisible())
     expect(await mainVisible()).toBe(false)
     expect(await app.evaluate(({ globalShortcut }) => globalShortcut.isRegistered('Control+Alt+N'))).toBe(true)
-    const opened = app.waitForEvent('window')
     await app.evaluate(({ app }) => app.emit('second-instance', {}, [process.execPath, '--quick-note'], process.cwd()))
-    const capture = await opened
+    const captureWindow = () => app.windows().find((window) => window.url().endsWith('#/capture'))
+    await expect.poll(() => Boolean(captureWindow())).toBe(true)
+    const capture = captureWindow()
     await expect(capture.locator('.capture-text')).toBeFocused()
     await capture.keyboard.press('Tab')
     await capture.locator('.capture-task-title').fill('后台登录后记下的提醒')

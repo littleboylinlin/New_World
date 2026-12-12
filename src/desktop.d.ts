@@ -1,6 +1,8 @@
 interface StorageState {
   path: string
   defaultPath: string
+  canMove?: boolean
+  problem?: string | null
   custom: boolean
 }
 
@@ -60,6 +62,8 @@ interface SpellingResult {
   insecure?: boolean
 }
 
+type DesktopUpdateOffer = { tag: string; notes: string; url: string }
+
 type DesktopUpdateResult = { ok: true; canceled?: boolean } | { ok: false; message: string }
 
 interface DesktopUpdateProgress {
@@ -73,6 +77,10 @@ interface Window {
   newWorldDesktop?: {
     platform: string
     arch: string
+    canInstallUpdates?: boolean
+    getTauriTransition?: () => Promise<DesktopUpdateOffer | null>
+    openTauriTransition?: (tag: string) => Promise<boolean>
+    checkSignedUpdate?: () => Promise<DesktopUpdateOffer | null>
     reportReady: () => void
     onSettingsRequested: (listener: () => void) => void
     getLanguage: () => Promise<import('../shared/language-packs.mjs').LanguagePack>
@@ -84,7 +92,13 @@ interface Window {
     openProject?: () => Promise<{ name: string; bytes: Uint8Array } | null>
     readProject?: (token: string) => Promise<{ name: string; bytes: Uint8Array }>
     saveProject?: (name: string, bytes: Uint8Array) => Promise<boolean>
-    savePdf: (name: string) => Promise<void>
+    downloadFile?: (blob: Blob, filename: string) => Promise<void>
+    savePdf?: (name: string, marginMm: number) => Promise<void>
+    taskReminders?: {
+      permission: () => Promise<NotificationPermission | 'unsupported'>
+      requestPermission: () => Promise<NotificationPermission | 'unsupported'>
+      show: (body: string, tag: string) => Promise<void>
+    }
     onCloseRequested: (save: () => Promise<boolean>) => void
     getStorageLocation: () => Promise<StorageState>
     setStorageLocation: () => Promise<StorageResult | null>
@@ -100,6 +114,7 @@ interface Window {
     isMaximized: () => Promise<boolean>
     onMaximizeChange: (listener: (maximized: boolean) => void) => void
     /** Leaves full screen; the header shows this button in place of minimise and maximise. */
+    toggleFullScreen?: () => void
     exitFullScreen?: () => void
     isFullScreen?: () => Promise<boolean>
     onFullScreenChange?: (listener: (fullScreen: boolean) => void) => void
@@ -116,6 +131,7 @@ interface Window {
     newStoryWindow?: (hash: string) => Promise<void>
     onStoryContext?: (listener: (hash: string) => void) => void
     /** Private web panes (main window only); see desktop/web-pane.cjs. */
+    openReferenceLink?: (url: string) => Promise<void>
     web?: (action: WebPaneAction, id: string, ...args: unknown[]) => Promise<any>
     onWebState?: (listener: (state: WebPaneState) => void) => void
     onWebKeep?: (listener: (entry: WebKeepEntry) => void) => void
@@ -135,6 +151,11 @@ interface Window {
     importSpellingDictionaries?: () => Promise<SpellingResult>
     downloadSpellingDictionary?: (link: string) => Promise<SpellingResult>
     removeSpellingDictionary?: (language: string) => Promise<SpellingState>
+    checkSpellingWords?: (words: string[]) => Promise<string[]>
+    learnSpellingWord?: (word: string) => Promise<void>
+    chooseSpellingSuggestion?: (word: string, ticket: string, x: number, y: number) => Promise<void>
+    onSpellingChanged?: (listener: () => void) => () => void
+    onSpellingChoice?: (listener: (choice: { ticket: string; suggestion?: string }) => void) => () => void
     aiProvider: import('../shared/ai-provider/types.mjs').AiProviderDesktopBridge
     getAiState?: () => Promise<AiSettingsState>
     setAiEnabled?: (enabled: boolean) => Promise<AiSettingsState>

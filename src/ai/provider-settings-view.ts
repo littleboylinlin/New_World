@@ -69,7 +69,7 @@ function errorLines(error: AiError) {
 }
 
 /** The AI service profiles, their feature assignment, import and export, and the connection test. */
-export function mountProviderSettings(card: HTMLElement, routingCard: HTMLElement): () => Promise<void> {
+export function mountProviderSettings(card: HTMLElement, routingCard: HTMLElement, loadImmediately = true): () => Promise<void> {
   let state: ConfigState | null = null
   let editing: Editing | null = null
   let loading = 0
@@ -1164,7 +1164,6 @@ export function mountProviderSettings(card: HTMLElement, routingCard: HTMLElemen
     renderRouting()
   }
 
-  // Loaded once now as well: the settings page skips its refresh while another task holds it busy.
-  void refresh()
+  if (loadImmediately) void refresh()
   return () => refresh()
 }

@@ -5,7 +5,8 @@ import { mirrorLatest, platformKey, readMacInstaller, readMirrorRelease, readWin
 const timeoutMs = 8000
 const notesLimit = 12000
 
-export const runningVersion = `v${version}`
+const appVersion = window.__NEW_WORLD_TAURI__?.version ?? version
+export const runningVersion = `v${appVersion}`
 
 interface Version {
   numbers: bigint[]
@@ -33,7 +34,7 @@ function compareToStable(current: Version, stable: Version) {
 }
 
 export type UpdateResult =
-  | { kind: 'available'; tag: string; notes: string; url: string; windows?: true; macos?: true }
+  | { kind: 'available'; tag: string; notes: string; url: string; windows?: true; macos?: true; transition?: true }
   | { kind: 'current' }
   | { kind: 'ahead'; tag: string }
   | { kind: 'unpublished' }
@@ -106,10 +107,22 @@ async function mirrorResult(current: Version): Promise<UpdateResult | undefined>
 
 /** Desktop only. The web app learns about new deploys from its own version.json (see web-version.ts). */
 export async function checkForUpdate(): Promise<UpdateResult> {
-  const current = parseVersion(version)
+  const current = parseVersion(appVersion)
   if (!current) return failed(t('updates.theRunningVersionCouldNotBeIdentified'))
   if (!navigator.onLine) return failed(t('updates.youAreOfflineConnectToTheInternetAnd'))
 
+  const desktop = window.newWorldDesktop
+  if (window.__NEW_WORLD_TAURI__) {
+    try {
+      const release = await desktop?.checkSignedUpdate?.()
+      if (!release) return { kind: 'current' }
+      return { kind: 'available', ...release, windows: desktop?.platform === 'win32' ? true : undefined, macos: desktop?.platform === 'darwin' ? true : undefined }
+    } catch {
+      return failed(t('update.theUpdateFailedTryAgainLater'))
+    }
+  }
+  const transition = desktop?.openTauriTransition && await desktop.getTauriTransition?.().catch(() => null)
+  if (transition) return { kind: 'available', ...transition, transition: true }
   const fromMirror = await mirrorResult(current)
   if (fromMirror) return fromMirror
   const controller = new AbortController()

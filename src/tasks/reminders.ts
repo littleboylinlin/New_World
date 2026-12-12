@@ -10,12 +10,14 @@ let mounted = false,
 const enabled = 'reminders:enabled'
 /** No OS scheduler or service worker: delivery requires a running renderer. */
 export async function checkReminders(now = Date.now()) {
-  if (running || typeof Notification === 'undefined' || Notification.permission !== 'granted')
+  const native = window.newWorldDesktop?.taskReminders
+  if (running || (!native && (typeof Notification === 'undefined' || Notification.permission !== 'granted')))
     return
   running = true
   try {
     const data = await readTasks()
     if (data.taskSettings.find((s) => s.id === enabled)?.value !== 'true') return
+    if (native && await native.permission() !== 'granted') return
     let shown = 0
     for (const task of data.tasks) {
       if (shown >= 3) break
@@ -58,14 +60,17 @@ export async function checkReminders(now = Date.now()) {
       }, false)
       if (!claimed) continue
       try {
-        const notification = new Notification(t('tasks.reminderTitle'), {
-          body: task.title,
-          tag: id,
-        })
-        notification.onclick = () => {
-          window.focus()
-          location.hash = '#/notes/tasks/today'
-          notification.close()
+        if (native) await native.show(task.title, id)
+        else {
+          const notification = new Notification(t('tasks.reminderTitle'), {
+            body: task.title,
+            tag: id,
+          })
+          notification.onclick = () => {
+            window.focus()
+            location.hash = '#/notes/tasks/today'
+            notification.close()
+          }
         }
         await changeTasks((current) => {
           const entry = current.taskSettings.find((s) => s.id === id)
@@ -97,6 +102,7 @@ export function mountTaskReminders() {
   check()
 }
 export function reminderControls(active = false) {
+  const native = window.newWorldDesktop?.taskReminders
   const details = element('details', 'task-reminder-controls')
   details.append(
     element('summary', '', t('tasks.reminderSettings')),
@@ -106,7 +112,7 @@ export function reminderControls(active = false) {
     'dialog-help',
     t(
       'tasks.permission.' +
-        (typeof Notification === 'undefined' ? 'unsupported' : Notification.permission),
+        (native ? 'default' : typeof Notification === 'undefined' ? 'unsupported' : Notification.permission),
     ),
   )
   details.append(
@@ -114,10 +120,21 @@ export function reminderControls(active = false) {
   )
   const enable = button(t('tasks.enableReminders'), 'button button-quiet button-small'),
     disable = button(t('tasks.disableReminders'), 'button button-quiet button-small')
+  let permissionRequest = 0
+  if (native) {
+    details.addEventListener('toggle', () => {
+      if (!details.open) return
+      const current = ++permissionRequest
+      void native.permission().then((permission) => {
+        if (current === permissionRequest) status.textContent = t('tasks.permission.' + permission)
+      }).catch((e) => showNotice(storageError(e)))
+    })
+  }
   enable.onclick = () => {
     void (async () => {
-      if (typeof Notification === 'undefined') return
-      const permission = await Notification.requestPermission()
+      if (!native && typeof Notification === 'undefined') return
+      ++permissionRequest
+      const permission = await (native ? native.requestPermission() : Notification.requestPermission())
       status.textContent = t('tasks.permission.' + permission)
       if (permission === 'granted') await saveTaskSetting(enabled, 'true')
     })().catch((e) => showNotice(storageError(e)))

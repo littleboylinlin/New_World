@@ -25,7 +25,7 @@ function kindLabel(style: WritingStyle) {
 }
 
 /** The style library on the AI settings page: built-in examples and the user's own styles. */
-export function mountStyleLibrary(card: HTMLElement): () => Promise<void> {
+export function mountStyleLibrary(card: HTMLElement, loadNow = true): () => Promise<void> {
   let styles: WritingStyle[] = []
   let editing: { id?: string; draft: StyleInput; readOnly: boolean } | null = null
   let loading = 0
@@ -348,6 +348,6 @@ export function mountStyleLibrary(card: HTMLElement): () => Promise<void> {
     })
   })
 
-  void refresh()
+  if (loadNow) void refresh()
   return refresh
 }

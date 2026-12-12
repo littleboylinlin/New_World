@@ -212,6 +212,9 @@ jobs:
               echo 'The requested tag must match package.json and have release notes.'
               exit 1
             fi
+          elif [[ "$(node -p 'require("./release.json").publishOnMerge !== false')" == 'false' ]]; then
+            echo 'This release must be published with workflow_dispatch.'
+            exit 0
           elif ! git diff --diff-filter=A --name-only "$BEFORE_SHA" "$GITHUB_SHA" -- "$notes" | grep -Fxq "$notes"; then
             echo 'No new release notes for this version.'
             exit 0

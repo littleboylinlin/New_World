@@ -104,7 +104,7 @@ export function webPane(options: WebPaneOptions) {
   }
   const back = tool(t('web.back'), 'back', () => { void call('back') })
   const forward = tool(t('web.forward'), 'arrow', () => { void call('forward') })
-  const reload = tool(t('web.reload'), 'reload', () => { void call(state.loading ? 'stop' : 'reload') }, 'web-reload')
+  const reload = tool(t('web.reload'), 'reload', () => { void retry() }, 'web-reload')
   const form = element('form', 'web-address')
   form.setAttribute('role', 'search')
   const address = element('input', 'web-address-input')
@@ -162,10 +162,19 @@ export function webPane(options: WebPaneOptions) {
     const target = addressFor(input)
     if (!target) return
     if ('blocked' in target) { showNotice(t('web.blocked')); address.value = state.url ?? ''; return }
-    await ensure()
-    start.hidden = true
-    address.value = target.url
-    await call('navigate', target.url)
+    try {
+      await ensure()
+      start.hidden = true
+      address.value = target.url
+      await call('navigate', target.url)
+    } catch (problem) {
+      if (created) await created.catch(() => { created = undefined })
+      update({ id, url: target.url, loading: false, error: { kind: 'failed', code: -1, description: String(problem), url: target.url } })
+    }
+  }
+  async function retry() {
+    if (state.error?.code === -1) return go(state.error.url)
+    return call(state.loading ? 'stop' : 'reload')
   }
   form.addEventListener('submit', (event) => { event.preventDefault(); void go(address.value); address.blur() })
   address.addEventListener('focus', () => address.select())
@@ -195,7 +204,7 @@ export function webPane(options: WebPaneOptions) {
       if (state.canGoBack) actions.append(button(t('web.back'), 'button button-quiet button-small web-message-back'))
       if (!certificate) actions.append(button(t('web.reload'), 'button button-quiet button-small web-message-retry'))
       actions.querySelector('.web-message-back')?.addEventListener('click', () => { void call('back') })
-      actions.querySelector('.web-message-retry')?.addEventListener('click', () => { void call('reload') })
+      actions.querySelector('.web-message-retry')?.addEventListener('click', () => { void retry() })
       message.append(actions)
     }
     options.onChange()
