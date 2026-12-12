@@ -234,8 +234,10 @@ ipcMain.handle('new-world:download-update', async (event, tag) => {
 })
 
 ipcMain.handle('new-world:install-update', (event, tag) => performUpdate(event, async () => {
-  await session.defaultSession.flushStorageData()
+  if (exportMigration) await exportMigration({ final: true })
+  else await session.defaultSession.flushStorageData()
   await desktopUpdater.install(tag)
+  migrationFinalized = true
   setImmediate(() => app.quit())
 }))
 

@@ -115,7 +115,7 @@ async function verifyPublished(tag, destination, releaseFile) {
   }
 }
 
-async function signingConfig(path) {
+export async function signingConfig(path, platform = process.platform) {
   const key = process.env.TAURI_UPDATER_PUBLIC_KEY?.trim()
   // A Tauri updater public key is base64-encoded minisign public-key text.
   if (!key || !/^[A-Za-z0-9+/]+={0,2}$/.test(key) || !Buffer.from(key, 'base64').toString('utf8').startsWith('untrusted comment:')) {
@@ -124,20 +124,20 @@ async function signingConfig(path) {
   if (!process.env.TAURI_SIGNING_PRIVATE_KEY) throw new Error('Set TAURI_SIGNING_PRIVATE_KEY')
   const config = {
     productName: 'New World',
+    identifier: 'com.littleboylinlin.newworld',
     bundle: { createUpdaterArtifacts: true },
     plugins: { updater: { pubkey: key, endpoints: [tauriUpdateUrl], requireSignedVersion: true } },
   }
-  if (process.platform === 'win32') {
+  if (platform === 'win32') {
     const thumbprint = process.env.TAURI_WINDOWS_CERTIFICATE_THUMBPRINT?.trim()
     if (!thumbprint || !/^[0-9A-Fa-f]{40}$/.test(thumbprint)) throw new Error('A Windows signing certificate must be installed')
     config.bundle.windows = { certificateThumbprint: thumbprint, digestAlgorithm: 'sha256', timestampUrl: 'http://timestamp.digicert.com' }
     config.plugins.updater.windows = { installMode: 'quiet' }
   }
-  if (process.platform === 'darwin') {
+  if (platform === 'darwin') {
     if (!process.env.APPLE_SIGNING_IDENTITY?.startsWith('Developer ID Application:')) {
       throw new Error('A Developer ID Application certificate is required')
     }
-    config.identifier = 'com.littleboylinlin.newworld'
   }
   await writeFile(path, JSON.stringify(config))
 }

@@ -9,6 +9,7 @@ use std::time::SystemTime;
 const MANIFEST: &str = include_str!("../../public/locales/manifest.json");
 const EN: &[u8] = include_bytes!("../../public/locales/New-World-lang-en.json");
 const ZH: &[u8] = include_bytes!("../../public/locales/New-World-lang-zh-CN.json");
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub struct Languages {
     root: PathBuf,
@@ -58,13 +59,10 @@ impl Languages {
             _ => return Err("Unsupported language".into()),
         };
         let mut current = crate::lock(&self.current);
-        let version = self.manifest["version"]
-            .as_str()
-            .ok_or("Invalid language manifest")?;
         let path = self
             .root
             .join("packs")
-            .join(version)
+            .join(VERSION)
             .join(format!("{locale}.json"));
         let pack = match std::fs::read(&path)
             .ok()
@@ -86,7 +84,7 @@ impl Languages {
     }
 
     pub fn cleanup(&self) {
-        let Some(version) = self.manifest["version"].as_str().and_then(stable_version) else {
+        let Some(version) = stable_version(VERSION) else {
             return;
         };
         let packs = self.root.join("packs");
@@ -180,4 +178,26 @@ fn stable_version(version: &str) -> Option<[u64; 3]> {
         })
         .collect::<Option<Vec<_>>>()?;
     parts.try_into().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn isolates_tauri_language_pack_cache_by_crate_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Languages::new(dir.path()).unwrap();
+        store.activate(&json!("zh-CN")).unwrap();
+        let packs = dir.path().join("NewWorld-languages").join("packs");
+        assert!(packs.join(VERSION).join("zh-CN.json").is_file());
+        fs::create_dir_all(packs.join("0.0.1")).unwrap();
+        fs::write(packs.join("0.0.1").join("en.json"), b"old").unwrap();
+        fs::create_dir_all(packs.join("99.0.0")).unwrap();
+        fs::write(packs.join("99.0.0").join("en.json"), b"future").unwrap();
+        store.cleanup();
+        assert!(!packs.join("0.0.1").exists());
+        assert!(packs.join("99.0.0").join("en.json").is_file());
+        assert!(packs.join(VERSION).join("zh-CN.json").is_file());
+    }
 }

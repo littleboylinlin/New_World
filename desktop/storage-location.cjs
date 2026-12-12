@@ -17,8 +17,14 @@ function defaultLocation(appData) {
   return join(appData, 'NewWorld')
 }
 
+function isDefaultLocation(current, appData) {
+  const left = resolve(current)
+  const right = resolve(defaultLocation(appData))
+  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right
+}
+
 function describe(current, appData, extra = {}) {
-  return { current, custom: current !== defaultLocation(appData), ...extra }
+  return { current, custom: !isDefaultLocation(current, appData), ...extra }
 }
 
 function readLocation(appData) {
@@ -30,7 +36,7 @@ function readLocation(appData) {
     const pending = raw && typeof raw.from === 'string' && typeof raw.to === 'string'
       && isAbsolute(raw.from) && isAbsolute(raw.to) ? { from: raw.from, to: raw.to } : null
     if (raw != null && pending?.from !== current) throw new Error('Invalid pending move')
-    return { current, custom: current !== defaultLocation(appData), pending }
+    return { current, custom: !isDefaultLocation(current, appData), pending }
   } catch (error) {
     return { current: defaultLocation(appData), custom: false, pending: null, invalid: error.code !== 'ENOENT' }
   }
@@ -101,9 +107,17 @@ function copyLibrary(from, to) {
   }
 }
 
+function hasDirectory(path) {
+  try {
+    return existsSync(path) && statSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}
+
 function applyPending(appData, { programDir } = {}) {
   const { current, pending, custom, invalid } = readLocation(appData)
-  if (invalid || (custom && !statSync(join(current, 'IndexedDB')).isDirectory())) {
+  if (invalid || (custom && !hasDirectory(join(current, 'IndexedDB')))) {
     throw new Error('Cannot open the configured library')
   }
   if (!pending) return describe(current, appData, { moved: false, error: null })

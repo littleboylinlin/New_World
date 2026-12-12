@@ -1,6 +1,6 @@
 const { WebContentsView, ipcMain } = require('electron')
 const { createHash } = require('node:crypto')
-const { mkdir, open, readFile, rename, rm } = require('node:fs/promises')
+const { lstat, mkdir, open, readFile, rename } = require('node:fs/promises')
 const { join } = require('node:path')
 const { exportCredentials } = require('./migration-credentials.cjs')
 
@@ -18,14 +18,22 @@ function createMigrationExporter(profile, version, session, appData, safeStorage
   }
 }
 
+async function openInProgressExport(temp) {
+  const existing = await lstat(temp).catch((error) => {
+    if (error.code === 'ENOENT') return null
+    throw error
+  })
+  if (existing && !existing.isFile()) throw new Error('Invalid temporary migration file.')
+  // Truncate in place so a failed retry never unmasks an older library.ndjson snapshot.
+  return open(temp, 'w', 0o600)
+}
+
 async function exportProfile(profile, version, session, appData, safeStorage, login, final) {
   const directory = join(profile, 'NewWorld-migration')
   const target = join(directory, 'library.ndjson')
   const temp = join(directory, '.library.ndjson.tmp')
   await mkdir(directory, { recursive: true, mode: 0o700 })
-  // The single Electron instance owns this file. It may remain after a forced shutdown.
-  await rm(temp, { force: true })
-  const file = await open(temp, 'wx', 0o600)
+  const file = await openInProgressExport(temp)
   const digest = createHash('sha256')
   let reader
   let listening = false
@@ -91,4 +99,4 @@ async function exportProfile(profile, version, session, appData, safeStorage, lo
   }
 }
 
-module.exports = { createMigrationExporter, migrationPage }
+module.exports = { createMigrationExporter, migrationPage, openInProgressExport }

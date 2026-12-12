@@ -106,6 +106,9 @@ Var nwKeepProjectHandler
       DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "NewWorldBackground"
       DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "NewWorldBackground"
     ${EndIf}
+    DeleteRegValue HKCU "Software\littleboylinlin\NewWorld" "ElectronBackgroundCommand"
+    DeleteRegKey /ifempty HKCU "Software\littleboylinlin\NewWorld"
+    DeleteRegKey /ifempty HKCU "Software\littleboylinlin"
     Pop $0
   ${EndIf}
 !macroend

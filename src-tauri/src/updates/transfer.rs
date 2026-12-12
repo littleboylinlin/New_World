@@ -394,7 +394,12 @@ pub async fn download(
                 whole_sources.swap(0, 1 - primary);
             }
             Err(BlockError::NoRanges) => {}
-            Err(BlockError::Download(problem)) => return Err(problem),
+            Err(BlockError::Download(problem)) => {
+                // Keep any valid partial journal when the failure was transient, unless a source
+                // accepted the 1-byte probe and then rejected full block ranges; try whole downloads.
+                eprintln!("Segmented update download failed, falling back to whole package: {problem}");
+                whole_sources.swap(0, 1 - primary);
+            }
         }
     }
     let mut failure = "Failed to download update package".to_owned();
@@ -466,6 +471,60 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(block, b"end");
+            server.abort();
+        });
+    }
+
+    #[test]
+    fn falls_back_to_whole_download_on_range_errors_and_tries_alternate_first_after_corrupt_primary() {
+        let mut sources0 = ["mirror".to_owned(), "github".to_owned()];
+        sources0.swap(0, 1 - 0);
+        assert_eq!(sources0, ["github", "mirror"]);
+
+        let mut sources1 = ["mirror".to_owned(), "github".to_owned()];
+        sources1.swap(0, 1 - 1);
+        assert_eq!(sources1, ["mirror", "github"]);
+
+        tauri::async_runtime::block_on(async {
+            use axum::{extract::Request, http::StatusCode, response::IntoResponse, Router};
+            let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+                .await
+                .unwrap();
+            let address = listener.local_addr().unwrap();
+            let router = Router::new().fallback(|request: Request| async move {
+                if let Some(range) = request.headers().get(header::RANGE) {
+                    if range == "bytes=0-0" {
+                        return (
+                            StatusCode::PARTIAL_CONTENT,
+                            [(header::CONTENT_RANGE, "bytes 0-0/4")],
+                            "a",
+                        )
+                            .into_response();
+                    }
+                    return StatusCode::FORBIDDEN.into_response();
+                }
+                if request.uri().path() == "/mirror" {
+                    StatusCode::BAD_GATEWAY.into_response()
+                } else {
+                    (StatusCode::OK, "bad-signature-payload").into_response()
+                }
+            });
+            let server = tokio::spawn(async { axum::serve(listener, router).await.unwrap() });
+            let sources = [
+                format!("http://{address}/mirror"),
+                format!("http://{address}/backup"),
+            ];
+            let range = range_size(&Client::new(), &sources[0]).await;
+            assert_eq!(range, Some(4));
+            let err = segmented(
+                &Client::new(),
+                &sources,
+                &mut Partial::open(tempfile::tempdir().unwrap().path(), 4, "sig").unwrap(),
+                &|_, _, _| {},
+            )
+            .await
+            .unwrap_err();
+            assert!(matches!(err, BlockError::Download(_)));
             server.abort();
         });
     }

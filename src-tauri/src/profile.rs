@@ -7,6 +7,7 @@ use crate::{
 use serde_json::{json, Value};
 use std::fs::{self, File};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 pub struct Paths {
@@ -16,7 +17,7 @@ pub struct Paths {
     pub selection: Selection,
     pub native: PathBuf,
     location_problem: Option<String>,
-    pending_in_electron: bool,
+    pending_in_electron: AtomicBool,
     migration: Mutex<Option<Snapshot>>,
     preference_writer: String,
     _lock: File,
@@ -94,7 +95,7 @@ impl Paths {
             native,
             selection,
             location_problem,
-            pending_in_electron,
+            pending_in_electron: AtomicBool::new(pending_in_electron),
             migration: Mutex::new(None),
             preference_writer: uuid::Uuid::new_v4().to_string(),
             _lock: lock,
@@ -111,7 +112,8 @@ impl Paths {
     }
 
     pub fn ready(&self) -> bool {
-        !self.pending_in_electron && load_json(&self.native.join(MARKER))["status"] == "ready"
+        !self.pending_in_electron.load(Ordering::Acquire)
+            && load_json(&self.native.join(MARKER))["status"] == "ready"
     }
 
     fn fresh_profile(&self) -> Result<bool, String> {
@@ -135,8 +137,18 @@ impl Paths {
         let mut snapshot = self.migration.lock().map_err(error)?;
         let marker = self.native.join(MARKER);
         let mut state = load_json(&marker);
-        if self.pending_in_electron {
-            return Err("pending-location".into());
+        if self.pending_in_electron.load(Ordering::Acquire) {
+            if method == "legacyStatus" {
+                match initial_location(&self.app_data, &self.default_profile) {
+                    Ok((root, false)) if root == self.profile => {
+                        self.pending_in_electron.store(false, Ordering::Release);
+                    }
+                    Ok((_, false)) => return Err("pending-location-relaunch".into()),
+                    _ => return Err("pending-location".into()),
+                }
+            } else {
+                return Err("pending-location".into());
+            }
         }
         if method == "legacyStatus" {
             let export = self.profile.join(EXPORT);
@@ -283,5 +295,60 @@ mod tests {
         fs::write(location::file(root), "{}").unwrap();
         fs::write(&path, "{").unwrap();
         assert_eq!(initial_location(root, &default).unwrap(), (default, false));
+    }
+
+    #[test]
+    fn rechecks_pending_electron_location_on_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let app_data = dir.path();
+        let default = app_data.join("NewWorld");
+        let moved = app_data.join("Moved");
+        fs::create_dir_all(&default).unwrap();
+        fs::create_dir_all(&moved).unwrap();
+        let lock = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(app_data.join("NewWorld-tauri.lock"))
+            .unwrap();
+        let native = default.join("tauri-webview");
+        fs::create_dir_all(&native).unwrap();
+        let (selection, _) = location::load(app_data, default.clone(), &default).unwrap();
+        let paths = Paths {
+            app_data: app_data.to_path_buf(),
+            profile: default.clone(),
+            default_profile: default.clone(),
+            selection,
+            native,
+            location_problem: None,
+            pending_in_electron: AtomicBool::new(true),
+            migration: Mutex::new(None),
+            preference_writer: "test".into(),
+            _lock: lock,
+        };
+        let config = app_data.join("NewWorld-location.json");
+        write_json(
+            &config,
+            &json!({"current": default, "pending": {"from": default, "to": moved}}),
+        )
+        .unwrap();
+        assert_eq!(
+            paths.migration_call("legacyStatus", &[]).unwrap_err(),
+            "pending-location"
+        );
+
+        write_json(&config, &json!({"current": moved, "pending": null})).unwrap();
+        assert_eq!(
+            paths.migration_call("legacyStatus", &[]).unwrap_err(),
+            "pending-location-relaunch"
+        );
+
+        write_json(&config, &json!({"current": default, "pending": null})).unwrap();
+        assert_eq!(
+            paths.migration_call("legacyStatus", &[]).unwrap(),
+            json!({ "status": "ready" })
+        );
+        assert!(!paths.pending_in_electron.load(Ordering::Acquire));
     }
 }

@@ -17,7 +17,7 @@ interface Snapshot {
 }
 
 type Preferences = [string, string][]
-type Migration = { status: 'ready'; preferenceReceipt?: string | null } | { status: 'staged' | 'importing'; manifest: Snapshot }
+type Migration = { status: 'ready'; preferenceReceipt?: string | null } | { status: 'relaunch' } | { status: 'staged' | 'importing'; manifest: Snapshot }
 
 const names = ['new-world-library', 'new-world-ai-providers']
 const chunkSize = 256 * 1024
@@ -129,6 +129,7 @@ function restoreMissingPreferences(preferences: Preferences) {
 
 async function migrate() {
   const migration = await call<Migration>('legacyStatus')
+  if (migration.status === 'relaunch') return 'relaunch'
   if (migration.status === 'ready') {
     const receipt = migration.preferenceReceipt
     if (receipt) {
@@ -138,7 +139,7 @@ async function migrate() {
         localStorage.setItem(preferenceReceiptKey, receipt)
       }
     }
-    return
+    return 'ready'
   }
   const { manifest } = migration
   validate(manifest)
@@ -174,8 +175,12 @@ export async function prepareLegacyProfile(): Promise<boolean> {
   status.textContent = '正在检查书库，请稍候。 / Checking your library…'
   document.body.append(status)
   const introTimer = window.setTimeout(introReady, 600)
+  let relaunching = false
   try {
-    await migrate()
+    if (await migrate() === 'relaunch') {
+      relaunching = true
+      return false
+    }
     return true
   } catch (error) {
     const panel = document.createElement('main')
@@ -207,6 +212,6 @@ export async function prepareLegacyProfile(): Promise<boolean> {
     return false
   } finally {
     window.clearTimeout(introTimer)
-    status.remove()
+    if (!relaunching) status.remove()
   }
 }

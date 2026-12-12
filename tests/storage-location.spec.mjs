@@ -178,3 +178,28 @@ test('搬迁保留原目标副本并随书库复制密文和个人词典', () =>
     expect(readFileSync(join(previous, file), 'utf8')).toBe('old')
   }
 })
+
+test('规范化默认路径尾部斜杠与大小写，且保留导出失败临时守卫', async () => {
+  const appData = sandbox()
+  const def = storage.defaultLocation(appData)
+  const trailing = `${def}${process.platform === 'win32' ? '\\' : '/'}`
+  storage.writeLocation(appData, { current: trailing, pending: null })
+  expect(storage.readLocation(appData).custom).toBe(false)
+  expect(storage.applyPending(appData).custom).toBe(false)
+
+  const { openInProgressExport } = require('../desktop/migration-export.cjs')
+  const { openSync, closeSync } = await import('node:fs')
+  const dir = join(appData, 'NewWorld', 'NewWorld-migration')
+  mkdirSync(dir, { recursive: true })
+  const temp = join(dir, '.library.ndjson.tmp')
+  writeFileSync(temp, 'partial')
+  // Opening an existing symlink or failing open must never unlink the .tmp guard.
+  const fd = openSync(temp, 'r')
+  try {
+    const file = await openInProgressExport(temp)
+    await file.close()
+    expect(existsSync(temp)).toBe(true)
+  } finally {
+    closeSync(fd)
+  }
+})

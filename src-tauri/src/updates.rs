@@ -191,6 +191,15 @@ async fn check(client: &Client, updater: &Updater) -> Result<Option<Update>, Str
     read_update(updater, manifest)
 }
 
+pub fn consume_restarted(app_data: &Path) -> bool {
+    let marker = app_data.join("NewWorld-updates").join("tauri").join("restarting.json");
+    if !marker.is_file() {
+        return false;
+    }
+    let _ = fs::remove_file(&marker);
+    true
+}
+
 pub async fn call(window: &WebviewWindow, method: &str, arg: &Value) -> Result<Value, String> {
     if !enabled(window.app_handle()) {
         return Err("Signed updates are not configured".into());
@@ -251,6 +260,8 @@ pub async fn call(window: &WebviewWindow, method: &str, arg: &Value) -> Result<V
                 .take()
                 .ok_or("Download and verify the update before installing")?;
             let update = job.update.clone();
+            #[cfg(windows)]
+            let restart_marker = cache.join("restarting.json");
             tauri::async_runtime::spawn_blocking(move || {
                 let package = transfer::read_package(&path)?;
                 #[cfg(target_os = "macos")]
@@ -259,7 +270,19 @@ pub async fn call(window: &WebviewWindow, method: &str, arg: &Value) -> Result<V
                     macos::prepare(&update.version, &package)
                 }
                 #[cfg(not(target_os = "macos"))]
-                update.install(package).map_err(error)
+                {
+                    #[cfg(windows)]
+                    {
+                        update.verify(&package).map_err(error)?;
+                        let _ = crate::write_json(&restart_marker, &json!({ "to": update.version }));
+                    }
+                    let result = update.install(package).map_err(error);
+                    #[cfg(windows)]
+                    if result.is_err() {
+                        let _ = fs::remove_file(&restart_marker);
+                    }
+                    result
+                }
             })
             .await
             .map_err(error)??;
@@ -271,4 +294,19 @@ pub async fn call(window: &WebviewWindow, method: &str, arg: &Value) -> Result<V
         _ => return Err("Invalid update request".into()),
     }
     Ok(json!({ "ok": true }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn consumes_update_restart_marker_once() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!consume_restarted(dir.path()));
+        let marker = dir.path().join("NewWorld-updates/tauri/restarting.json");
+        crate::write_json(&marker, &json!({ "to": "0.33.1" })).unwrap();
+        assert!(consume_restarted(dir.path()));
+        assert!(!consume_restarted(dir.path()));
+    }
 }

@@ -57,9 +57,21 @@ jobs:
           # Only prune once the mirror already serves the release we keep, so it is never left empty.
           live=$(curl -fsS --max-time 20 --doh-url https://cloudflare-dns.com/dns-query "$MIRROR/latest.json?t=$GITHUB_RUN_ID" | jq -r .tag)
           [[ "$live" == "$KEEP" ]] || { echo "Mirror serves ${live:-nothing}, not $KEEP; run Mirror release first."; exit 1; }
+          keep_prefixes=$(
+            {
+              echo "$KEEP/"
+              echo "v0.32.1/"
+              gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+                --jq '.[] | select(any(.assets[]; .name == "tauri-update.json")) | "\(.tag_name)/"'
+              tauri_live=$(curl -fsS --max-time 20 --doh-url https://cloudflare-dns.com/dns-query "$MIRROR/tauri-update.json?t=$GITHUB_RUN_ID" | jq -r '.version // empty' || true)
+              [[ -n "$tauri_live" ]] && echo "v${tauri_live}/"
+            } | sort -u
+          )
           aws s3 ls "s3://$BUCKET/" --endpoint-url "$R2_ENDPOINT" | awk '$1 == "PRE" { print $2 }' |
           while read -r prefix; do
-            [[ "$prefix" == "$KEEP/" || "$prefix" == "v0.32.1/" ]] && continue
+            if grep -Fqx "$prefix" <<< "$keep_prefixes"; then
+              continue
+            fi
             echo "delete s3://$BUCKET/$prefix"
             [[ "$DRY_RUN" == 'true' ]] || aws s3 rm "s3://$BUCKET/$prefix" --recursive --endpoint-url "$R2_ENDPOINT" --only-show-errors
           done

@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { findTauriTransition, isTauriDownloadUrl, mirrorInstallerUrl, readTauriTransition, releaseEndpoint, releasePages, tauriInstallerName, tauriTransitionUrl } from '../../desktop/release.mjs'
-import { manifestFor, releaseFiles } from '../../scripts/tauri-release.mjs'
+import { manifestFor, releaseFiles, signingConfig } from '../../scripts/tauri-release.mjs'
 
 const tag = 'v0.33.0'
 function asset(name) {
@@ -54,4 +57,36 @@ test('Tauri release manifest points to an NSIS installer and the two signed app 
   assert.throws(() => manifestFor(tag, '', manifest.pub_date, {}), /signature/)
   assert.throws(() => manifestFor('v0.34.0', '', manifest.pub_date,
     Object.fromEntries(Object.entries(signatures).map(([name, value]) => [name.replace('0.33.0', '0.34.0'), value]))), /Signature version/)
+})
+
+test('Signed Tauri release config keeps the Electron application identifier on both Windows and macOS', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'nw-signing-config-'))
+  const previous = {
+    TAURI_UPDATER_PUBLIC_KEY: process.env.TAURI_UPDATER_PUBLIC_KEY,
+    TAURI_SIGNING_PRIVATE_KEY: process.env.TAURI_SIGNING_PRIVATE_KEY,
+    TAURI_WINDOWS_CERTIFICATE_THUMBPRINT: process.env.TAURI_WINDOWS_CERTIFICATE_THUMBPRINT,
+    APPLE_SIGNING_IDENTITY: process.env.APPLE_SIGNING_IDENTITY,
+  }
+  try {
+    process.env.TAURI_UPDATER_PUBLIC_KEY = Buffer.from('untrusted comment: test\nRWQtest\n').toString('base64')
+    process.env.TAURI_SIGNING_PRIVATE_KEY = 'secret'
+    process.env.TAURI_WINDOWS_CERTIFICATE_THUMBPRINT = 'a'.repeat(40)
+    process.env.APPLE_SIGNING_IDENTITY = 'Developer ID Application: Test (TEAM)'
+    const winFile = join(dir, 'win.json')
+    const macFile = join(dir, 'mac.json')
+    await signingConfig(winFile, 'win32')
+    await signingConfig(macFile, 'darwin')
+    const win = JSON.parse(await readFile(winFile, 'utf8'))
+    const mac = JSON.parse(await readFile(macFile, 'utf8'))
+    assert.equal(win.productName, 'New World')
+    assert.equal(win.identifier, 'com.littleboylinlin.newworld')
+    assert.equal(mac.productName, 'New World')
+    assert.equal(mac.identifier, 'com.littleboylinlin.newworld')
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    await rm(dir, { recursive: true, force: true })
+  }
 })

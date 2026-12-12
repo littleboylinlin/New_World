@@ -30,6 +30,8 @@ jobs:
         run: |
           tag=$(node scripts/tauri-release.mjs version)
           test "$REQUESTED" = "$tag"
+          cargo_version=$(node -e "const fs = require('node:fs'); const match = fs.readFileSync('src-tauri/Cargo.toml', 'utf8').match(/^version\s*=\s*\"([^\"]+)\"/m); if (!match) process.exit(1); console.log('v' + match[1]);")
+          test "$cargo_version" = "$tag"
           test -f "docs/releases/$tag.md"
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/v0.32.1" > "$RUNNER_TEMP/bridge.json"
           jq -e '.draft == false and .prerelease == false and ([.assets[] | select(.state == "uploaded" and (.name | test("New-World-(Setup-0\\.32\\.1-x64\\.exe|0\\.32\\.1-macos-(x64|arm64)\\.dmg)$")))] | length == 3)' "$RUNNER_TEMP/bridge.json"

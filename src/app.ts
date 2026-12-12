@@ -257,4 +257,11 @@ if (!window.newWorldDesktop) {
       openCaptureDialog()
     }
   })
+} else if (window.newWorldDesktop.platform !== 'darwin' && window.newWorldDesktop.toggleFullScreen) {
+  document.addEventListener('keydown', (event) => {
+    if (!event.isComposing && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && event.key === 'F11') {
+      event.preventDefault()
+      window.newWorldDesktop?.toggleFullScreen?.()
+    }
+  })
 }

@@ -114,6 +114,7 @@ interface Window {
     isMaximized: () => Promise<boolean>
     onMaximizeChange: (listener: (maximized: boolean) => void) => void
     /** Leaves full screen; the header shows this button in place of minimise and maximise. */
+    toggleFullScreen?: () => void
     exitFullScreen?: () => void
     isFullScreen?: () => Promise<boolean>
     onFullScreenChange?: (listener: (fullScreen: boolean) => void) => void

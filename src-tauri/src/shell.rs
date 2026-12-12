@@ -348,6 +348,10 @@ pub fn call(window: &WebviewWindow, method: &str, arg: &Value) -> Result<Value, 
             .map_err(error)?;
         }
         "closeWindow" => window.close().map_err(error)?,
+        "toggleFullScreen" => {
+            let full = window.is_fullscreen().map_err(error)?;
+            window.set_fullscreen(!full).map_err(error)?;
+        }
         "exitFullScreen" => window.set_fullscreen(false).map_err(error)?,
         "isMaximized" => {
             return window

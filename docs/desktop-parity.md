@@ -171,6 +171,16 @@ Apple Silicon 的应用窗口创建较早，较长的启动等待集中在 WKWeb
 
 Apple Silicon 的 Tauri 创建窗口到文档加载耗时 1916.44 ms，文档加载到首页 1261.41 ms。连续长文写入到下一帧在 Apple Silicon 和 Intel 分别为 765、1314 ms。Windows 引导包 10.75 MiB，两种安装方式在已有 WebView2 的 runner 上均占用 25.75 MiB。现有调整未消除原稿预览退化。该次过渡版测试中两种 Mac 原位置换壳超时，Windows Electron 覆盖更新也曾超时，后续验收需在重载前校验过渡版首次导出，并同时验证退出前的最终导出。
 
+### 收尾进度跟踪（WAL）
+
+| 事项 | 状态 | 目标与涉及文件 | 基线 / 最新提交 | 验证方式与证据 |
+| --- | --- | --- | --- | --- |
+| 迁移、更新与平台一致性修复 | 已实现 | 已修复 R2 清理保留 Tauri 目录、`tauri-release.yml` 校验 Cargo 版本、`.library.ndjson.tmp` 原位截断守卫、待搬迁重试重检与重启、书库搬迁保留未恢复凭据、过渡更新退出竞态、默认路径规范化、v0.33.0 语言包缓存隔离、分段 Range 失败回退整包、Windows 签名更新重启标记、Windows 正式 `identifier` 与卸载清理、`capture.rs` macOS 托盘 `&` 转义及非 Mac `F11` 全屏 | `38e98d2` → 本地待推 | `tsc` + `vite build` 通过；Node 120/120、`storage-location` 10/10、`cargo test` 16/16 通过，待 CI 验证 |
+| macOS/Windows 启动与长文预览性能 | 执行中 | 缓存 `Paths::ready()`、消除启动串行 IPC 瀑布、去重 `setRecentWorks`、延迟并精简零批注预览初始化与样式布局（`src-tauri/src/profile.rs`, `src-tauri/src/shell.rs`, `src-tauri/src/language.rs`, `src-tauri/src/capture.rs`, `src/main.ts`, `src/i18n.ts`, `src/app.ts`, `src/annotations/*`, `src/reader-view.ts`, `src/styles.css`, `src/motion.css`, `tests/tauri/windows-benchmark.ps1`） | `38e98d2` | 本地构筑/单测/Chromium 批注回归 + GitHub Windows/macOS Release benchmark 实测 |
+| Tauri 原生功能等价回归补齐 | 计划中 | 补齐 WebView2/WKWebView 批注、伏笔、非 PDF 导出、网页块交互、主题/语言/关闭行为/F11/快捷键/存储位置、副窗口及 Linux WebKitGTK CI（`tests/tauri/*.spec.mjs`, `tests/tauri/*-probe.js`, `.github/workflows/tauri-checks.yml`） | `38e98d2` | GitHub `Checks` 与 `Tauri installers`（Windows/macOS/Linux）实测通过 |
+| 文档一致性与外部阻塞收口 | 计划中 | 同步 `v0.32.1.md`、`desktop-parity.md`、`tauri-migration.md`、`README*.md` 并核对全套 CI | `38e98d2` | PR #126 全部工作流通过 |
+| 真实签名/公证/设备与大陆网络 | 外部阻塞 | 正式 Authenticode 与 Apple Developer ID 签名公证、macOS 13/14、外接盘、无 WebView2 首装、大陆 R2 断点与生产切换 | `v0.32.0` | 需持有正式证书、真机与大陆网络环境单独验收 |
+
 ## 发布阻塞项
 
 - **macOS 系统版本与授权**。自选目录使用 WebKit 存储配置，仍需验证 macOS 13、14、系统升级、外接磁盘和断电恢复。使用正式签名安装包核对应用覆盖、钥匙串、开机启动和登录授权。

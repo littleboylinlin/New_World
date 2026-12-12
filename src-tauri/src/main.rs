@@ -98,11 +98,16 @@ async fn desktop_call(
         )
     {
         let app = window.app_handle().clone();
-        return tauri::async_runtime::spawn_blocking(move || {
+        let result = tauri::async_runtime::spawn_blocking(move || {
             app.state::<Paths>().migration_call(&method, &args)
         })
         .await
         .map_err(error)?;
+        if matches!(&result, Err(reason) if reason == "pending-location-relaunch") {
+            window.app_handle().request_restart();
+            return Ok(serde_json::json!({ "status": "relaunch" }));
+        }
+        return result;
     }
     #[cfg(all(target_os = "macos", debug_assertions, feature = "native-smoke"))]
     if method == "nativeSmokeResult" {
@@ -316,6 +321,7 @@ async fn desktop_call(
         | "setWindowTheme"
         | "minimizeWindow"
         | "toggleMaximizeWindow"
+        | "toggleFullScreen"
         | "isMaximized"
         | "isFullScreen"
         | "exitFullScreen"
@@ -406,6 +412,7 @@ fn main() {
             app.manage(spelling::Spelling::default());
             app.manage(capture::Capture::new(app.handle(), &paths.app_data));
             app.manage(local_api::LocalApi::new(app.handle(), &paths.app_data));
+            let updated_restart = cfg!(windows) && updates::consume_restarted(&paths.app_data);
             app.manage(paths);
             #[cfg(target_os = "macos")]
             platform::macos::reminders::setup(app.handle());
@@ -413,7 +420,8 @@ fn main() {
             if let Err(problem) = capture::setup_tray(app.handle()) {
                 eprintln!("Tray unavailable: {problem}");
             }
-            let at_login = std::env::args().any(|arg| arg == "--background-login");
+            let at_login =
+                !updated_restart && std::env::args().any(|arg| arg == "--background-login");
             #[cfg(target_os = "macos")]
             let at_login = at_login || login::opened_at_login();
             let background =
@@ -430,23 +438,25 @@ fn main() {
             }
             #[cfg(all(target_os = "macos", feature = "macos-benchmark"))]
             benchmark::phase("windowCreated");
-            if std::env::args().any(|arg| arg == "--quick-note") {
+            if !updated_restart && std::env::args().any(|arg| arg == "--quick-note") {
                 let app = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
                     let _ = capture::open(&app);
                 });
             }
-            project::queue(
-                app.handle(),
-                project::paths(
-                    std::env::args()
-                        .skip(1)
-                        .collect::<Vec<_>>()
-                        .iter()
-                        .map(String::as_str),
-                    &std::env::current_dir()?,
-                ),
-            );
+            if !updated_restart {
+                project::queue(
+                    app.handle(),
+                    project::paths(
+                        std::env::args()
+                            .skip(1)
+                            .collect::<Vec<_>>()
+                            .iter()
+                            .map(String::as_str),
+                        &std::env::current_dir()?,
+                    ),
+                );
+            }
             Ok(())
         })
         .on_menu_event(capture::menu_event)

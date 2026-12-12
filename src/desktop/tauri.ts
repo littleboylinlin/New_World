@@ -192,6 +192,7 @@ export function installDesktopAdapter() {
     closeWindow: () => send('closeWindow'),
     isMaximized: () => call('isMaximized'),
     onMaximizeChange: (listener) => on('window-maximized', listener),
+    toggleFullScreen: () => send('toggleFullScreen'),
     exitFullScreen: () => send('exitFullScreen'),
     isFullScreen: () => call('isFullScreen'),
     onFullScreenChange: (listener) => on('window-fullscreen', listener),

@@ -316,10 +316,14 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         )?)?;
     } else {
         for (title, hash) in works.iter() {
+            #[cfg(target_os = "macos")]
+            let label = title.as_str();
+            #[cfg(not(target_os = "macos"))]
+            let label = title.replace('&', "&&");
             recent.append(&MenuItem::with_id(
                 app,
                 format!("tray-work:{hash}"),
-                title.replace('&', "&&"),
+                label,
                 true,
                 None::<&str>,
             )?)?;

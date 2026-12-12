@@ -161,6 +161,25 @@ fn copy_profile(current: &Selection, next: &Selection) -> Result<(), String> {
     }
     write_json(&stage.path().join(MARKER), &marker)?;
     fs::rename(stage.path(), destination).map_err(error)?;
+    let source_migration = current.root.join("NewWorld-migration");
+    let target_migration = next.root.join("NewWorld-migration");
+    for name in ["macos-credentials.json", "windows-credentials.json"] {
+        let source_file = source_migration.join(name);
+        if fs::symlink_metadata(&source_file).is_ok_and(|metadata| metadata.is_file()) {
+            let target_file = target_migration.join(name);
+            if !target_file.try_exists().map_err(error)? {
+                fs::create_dir_all(&target_migration).map_err(error)?;
+                let bytes = fs::read(&source_file).map_err(error)?;
+                crate::write_atomic(&target_file, &bytes)?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    fs::set_permissions(&target_file, fs::Permissions::from_mode(0o600))
+                        .map_err(error)?;
+                }
+            }
+        }
+    }
     Ok(())
 }
 
@@ -335,5 +354,35 @@ mod tests {
         assert!(problem.is_none());
         assert!(selected.native().join(MARKER).exists());
         assert!(custom.join(MARKER).exists());
+    }
+
+    #[test]
+    fn preserves_unrecovered_legacy_credentials_when_moving_library() {
+        let temp = tempfile::tempdir().unwrap();
+        let app_data = temp.path();
+        let default = app_data.join("NewWorld");
+        let target = app_data.join("moved");
+        fs::create_dir_all(default.join(WEB_DATA)).unwrap();
+        fs::create_dir_all(default.join("NewWorld-migration")).unwrap();
+        fs::write(
+            default.join("NewWorld-migration/macos-credentials.json"),
+            b"{\"version\":1}",
+        )
+        .unwrap();
+        write_json(&default.join(MARKER), &json!({ "status": "ready" })).unwrap();
+
+        let current = Selection {
+            root: default,
+            snapshot: None,
+        };
+        let next = Selection {
+            root: target.clone(),
+            snapshot: Some(Uuid::new_v4()),
+        };
+        copy_profile(&current, &next).unwrap();
+        assert_eq!(
+            fs::read(target.join("NewWorld-migration/macos-credentials.json")).unwrap(),
+            b"{\"version\":1}"
+        );
     }
 }
