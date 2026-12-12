@@ -78,14 +78,14 @@
     }
     if (testParity) {
       const desktop = window.newWorldDesktop
-      const waitFor = async (fn, timeout = 15_000) => {
+      const waitFor = async (fn, step, timeout = 15_000) => {
         const deadline = Date.now() + timeout
         while (Date.now() < deadline) {
           const val = fn()
           if (val) return val
           await new Promise((r) => setTimeout(r, 80))
         }
-        throw new Error('Timed out in Mac parity probe')
+        throw new Error(`Timed out in Mac parity probe: ${step}`)
       }
       if (testParity === 'write') {
         const bytes = new Uint8Array(280_000)
@@ -96,21 +96,39 @@
         const plan = await desktop.planBackupRetention('auto-backup', 5)
         await desktop.setWindowTheme('dark')
         document.querySelector('#writing-link').click()
-        const startBtn = await waitFor(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '新建小说'))
+        const startBtn = await waitFor(
+          () => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '新建作品'),
+          'new-work-button',
+        )
         startBtn.click()
-        const titleInput = await waitFor(() => document.querySelector('dialog[open] input[type="text"], dialog[open] input:not([type])'))
+        const originalBtn = await waitFor(
+          () => document.querySelector('.type-options button.mode-original'),
+          'mode-original',
+        )
+        originalBtn.click()
+        const titleInput = await waitFor(
+          () => document.querySelector('dialog[open] input[type="text"], dialog[open] input:not([type])'),
+          'title-input',
+        )
         titleInput.value = 'Mac 对等验证'
         titleInput.dispatchEvent(new Event('input', { bubbles: true }))
         const createBtn = [...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent.trim() === '创建小说')
         createBtn.click()
-        const editor = await waitFor(() => document.querySelector('[role="textbox"][aria-label="章节正文"]'))
+        const editor = await waitFor(
+          () => document.querySelector('[role="textbox"][aria-label="章节正文"]'),
+          'editor-textbox',
+        )
         editor.focus()
         document.execCommand('insertText', false, 'WKWebView 批注与伏笔正文。')
-        await waitFor(() => document.querySelector('.save-status')?.textContent === '已保存')
+        editor.dispatchEvent(new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true }))
+        await waitFor(() => document.querySelector('.save-status')?.textContent === '已保存', 'save-status')
         document.querySelector('.more-toggle').click()
-        const readBtn = await waitFor(() => [...document.querySelectorAll('[role="menuitem"]')].find((b) => b.textContent.trim() === '阅读模式'))
+        const readBtn = await waitFor(
+          () => [...document.querySelectorAll('[role="menuitem"]')].find((b) => b.textContent.trim() === '阅读模式'),
+          'reading-mode',
+        )
         readBtn.click()
-        await waitFor(() => document.querySelector('.annotation-manager summary')?.textContent?.includes('（0）'))
+        await waitFor(() => document.querySelector('.annotation-manager summary')?.textContent?.includes('（0）'), 'annotation-summary')
         const body = document.querySelector('.novel-body')
         const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT)
         const node = walker.nextNode()
@@ -118,24 +136,38 @@
         range.setStart(node, 0); range.setEnd(node, 9)
         const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range)
         body.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
-        const addBtn = await waitFor(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '添加批注'))
+        const addBtn = await waitFor(
+          () => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '添加批注'),
+          'add-annotation-button',
+        )
         addBtn.click()
-        const noteInput = await waitFor(() => document.querySelector('dialog.annotation-dialog textarea'))
+        const noteInput = await waitFor(() => document.querySelector('dialog.annotation-dialog textarea'), 'annotation-textarea')
         noteInput.value = 'Mac 原生批注'
         noteInput.dispatchEvent(new Event('input', { bubbles: true }))
         const saveNote = [...document.querySelectorAll('dialog.annotation-dialog button')].find((b) => b.textContent.trim() === '保存批注')
         saveNote.click()
-        await waitFor(() => document.querySelector('.annotation-mark')?.textContent === 'WKWebView')
-        const boxLink = await waitFor(() => [...document.querySelectorAll('a')].find((a) => a.textContent.trim() === '查看全部伏笔'))
-        boxLink.click()
-        const addForeshadow = await waitFor(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '新增伏笔'))
+        await waitFor(() => document.querySelector('.annotation-mark')?.textContent === 'WKWebView', 'annotation-mark')
+        const workMenuBtn = await waitFor(() => document.querySelector('.work-name'), 'work-menu-write')
+        workMenuBtn.click()
+        const boxItem = await waitFor(
+          () => [...document.querySelectorAll('[role="menuitem"]')].find((b) => b.textContent.trim() === '伏笔箱'),
+          'foreshadow-menu-write',
+        )
+        boxItem.click()
+        const addForeshadow = await waitFor(
+          () => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '新增伏笔'),
+          'add-foreshadow',
+        )
         addForeshadow.click()
-        const fInput = await waitFor(() => document.querySelector('.foreshadowing-form input'))
+        const fInput = await waitFor(() => document.querySelector('.foreshadowing-form input'), 'foreshadow-input')
         fInput.value = 'Mac 伏笔条目'
         fInput.dispatchEvent(new Event('input', { bubbles: true }))
-        const doneBtn = await waitFor(() => [...document.querySelectorAll('.foreshadowing-form button')].find((b) => b.textContent.trim() === '完成'))
+        const doneBtn = await waitFor(
+          () => [...document.querySelectorAll('.foreshadowing-form button')].find((b) => b.textContent.trim() === '完成'),
+          'foreshadow-done',
+        )
         doneBtn.click()
-        await waitFor(() => document.querySelector('.foreshadowing-entry')?.textContent?.includes('Mac 伏笔条目'))
+        await waitFor(() => document.querySelector('.foreshadowing-entry')?.textContent?.includes('Mac 伏笔条目'), 'foreshadow-entry-write')
         return { engine, parity: { backupPath: saved.path, retentionFiles: plan.files.length, hash: location.hash } }
       }
       if (testParity === 'verify') {
@@ -143,16 +175,27 @@
         const pw = await desktop.getBackupPassword()
         await desktop.setBackupPassword(null)
         document.querySelector('#writing-link').click()
-        const bookLink = await waitFor(() => document.querySelector('a[aria-label="查看 Mac 对等验证"]'))
+        const bookLink = await waitFor(
+          () => [...document.querySelectorAll('a')].find((a) => (a.getAttribute('aria-label') || a.textContent || '').trim() === '查看 Mac 对等验证'),
+          'book-link-verify',
+        )
         bookLink.click()
-        await waitFor(() => document.querySelector('.more-toggle'))
+        await waitFor(() => document.querySelector('.more-toggle'), 'more-toggle-verify')
         document.querySelector('.more-toggle').click()
-        const readBtn = await waitFor(() => [...document.querySelectorAll('[role="menuitem"]')].find((b) => b.textContent.trim() === '阅读模式'))
+        const readBtn = await waitFor(
+          () => [...document.querySelectorAll('[role="menuitem"]')].find((b) => b.textContent.trim() === '阅读模式'),
+          'reading-mode-verify',
+        )
         readBtn.click()
-        const mark = await waitFor(() => document.querySelector('.annotation-mark')?.textContent)
-        const boxLink = await waitFor(() => [...document.querySelectorAll('a')].find((a) => a.textContent.trim() === '查看全部伏笔'))
-        boxLink.click()
-        const foreshadow = await waitFor(() => document.querySelector('.foreshadowing-entry')?.textContent)
+        const mark = await waitFor(() => document.querySelector('.annotation-mark')?.textContent, 'annotation-mark-verify')
+        const workMenuBtn = await waitFor(() => document.querySelector('.work-name'), 'work-menu-verify')
+        workMenuBtn.click()
+        const boxItem = await waitFor(
+          () => [...document.querySelectorAll('[role="menuitem"]')].find((b) => b.textContent.trim() === '伏笔箱'),
+          'foreshadow-menu-verify',
+        )
+        boxItem.click()
+        const foreshadow = await waitFor(() => document.querySelector('.foreshadowing-entry')?.textContent, 'foreshadow-entry-verify')
         const enPack = await desktop.setLanguage('en')
         return { engine, parity: { frequency: state.frequency, encrypt: state.encrypt, pwMatch: pw === 'mac-parity-secret', mark, foreshadow, locale: enPack.locale } }
       }

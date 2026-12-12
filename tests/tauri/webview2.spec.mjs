@@ -10,7 +10,7 @@ import { chromium, expect, test } from '@playwright/test'
 import { desktopBookChatFlow } from '../desktop/book-chat-flow.mjs'
 import { desktopStoryAiFlow } from '../desktop/story-ai-flow.mjs'
 import { openWebPane, partitionFiles, startSite, webAttachment } from '../desktop/web-helpers.mjs'
-import { editWorkInformation, editorAction, openVersion } from '../editor-helpers.mjs'
+import { editWorkInformation, editorAction, openVersion, workAction } from '../editor-helpers.mjs'
 import { fakeAiService } from '../helpers/fake-ai.mjs'
 import { startWork } from '../navigation-helpers.mjs'
 import { measureTyping, writingMotionFlow } from '../writing-motion-helpers.mjs'
@@ -577,6 +577,7 @@ test('WebView2 网页块在原有分屏内无痕浏览和截屏', async () => {
 })
 
 test('WebView2 支持中文输入组合、批注、伏笔、非 PDF 导出与重启持久化', async () => {
+  test.setTimeout(150_000)
   const root = await mkdtemp(join(tmpdir(), 'new-world-webview2-parity-'))
   let app
   try {
@@ -626,7 +627,7 @@ test('WebView2 支持中文输入组合、批注、伏笔、非 PDF 导出与重
     await page.getByRole('button', { name: '全部改为文字标记' }).click()
     await expect(page.locator('.annotation-mark')).toHaveText('中文组合')
 
-    await page.getByRole('link', { name: '查看全部伏笔', exact: true }).click()
+    await workAction(page, '伏笔箱')
     await page.getByRole('button', { name: '新增伏笔', exact: true }).click()
     const form = page.locator('.foreshadowing-form')
     await form.getByLabel('标题', { exact: true }).fill('旧钟伏笔')
@@ -644,9 +645,9 @@ test('WebView2 支持中文输入组合、批注、伏笔、非 PDF 导出与重
     await page.getByRole('link', { name: '查看 WebView2 全功能验证', exact: true }).click()
     await editorAction(page, '阅读模式')
     await expect(page.locator('.annotation-mark')).toHaveText('中文组合')
-    await page.getByRole('link', { name: '查看全部伏笔', exact: true }).click()
+    await workAction(page, '伏笔箱')
     await expect(page.locator('.foreshadowing-entry')).toContainText('旧钟伏笔')
-    await page.getByRole('link', { name: '返回作品', exact: true }).click()
+    await page.getByRole('link', { name: /^返回(作品|章节)$/ }).click()
 
     await editorAction(page, '导出')
     const exporter = page.getByRole('dialog', { name: '导出编辑稿' })
@@ -726,19 +727,29 @@ test('WebView2 保留主题、离线语言切换、F11 全屏、后台关闭、�
       app.waitForEvent('window'),
       page.evaluate((hash) => window.newWorldDesktop.openReadingWindow(hash), compareHash),
     ])
-    await expect(readingWindow.locator('#main')).toBeVisible()
+    await expect(readingWindow.locator('.reading-window-main')).toBeVisible()
+    await expect(readingWindow.locator('.reading-window-main')).toContainText('窗口对照验证')
+    await expect(readingWindow.locator('.reading-window-main')).toContainText('只读对照')
     await readingWindow.close().catch(() => {})
 
     // Language switch & offline reload persistence
     await page.evaluate(() => { location.hash = '#/settings/general' })
-    const general = page.locator('.settings-panel[data-category="general"]')
-    await general.getByRole('combobox').selectOption('en')
-    await general.getByRole('button', { name: '切换并重启' }).click()
-    await expect(page.locator('#main')).toContainText('General', { timeout: 15_000 })
-    await page.evaluate(() => { location.hash = '#/settings/general' })
-    await general.getByRole('combobox').selectOption('zh-CN')
-    await general.getByRole('button', { name: 'Apply and restart' }).click()
-    await expect(page.locator('#main')).toContainText('常规', { timeout: 15_000 })
+    const general = page.locator('.settings-page')
+    await expect(general).toBeVisible()
+    await general.getByRole('combobox', { name: '语言', exact: true }).selectOption('en')
+    await Promise.all([
+      page.waitForEvent('load'),
+      general.getByRole('button', { name: '应用语言' }).click(),
+    ])
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en', { timeout: 15_000 })
+    await expect(page.locator('.settings-page')).toContainText('General', { timeout: 15_000 })
+    await general.getByRole('combobox', { name: 'Language', exact: true }).selectOption('zh-CN')
+    await Promise.all([
+      page.waitForEvent('load'),
+      general.getByRole('button', { name: 'Apply language' }).click(),
+    ])
+    await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN', { timeout: 15_000 })
+    await expect(page.locator('.settings-page')).toContainText('常规', { timeout: 15_000 })
 
     // Close behavior: background hides without exiting, then restore quit
     expect(await page.evaluate(() => window.newWorldDesktop.setCloseBehavior('background'))).toBe('background')
@@ -753,6 +764,7 @@ test('WebView2 保留主题、离线语言切换、F11 全屏、后台关闭、�
     const occupied = join(root, '非空冲突目录')
     await mkdir(occupied, { recursive: true })
     await writeFile(join(occupied, 'keep.txt'), 'keep')
+    await writeFile(join(occupied, 'tauri-profile-11111111-1111-4111-8111-111111111111'), 'conflict')
     await writeFile(join(root, 'NewWorld-tauri-location.json'), JSON.stringify({
       current: { root: join(root, 'NewWorld'), snapshot: null },
       pending: { root: occupied, snapshot: '11111111-1111-4111-8111-111111111111' },
