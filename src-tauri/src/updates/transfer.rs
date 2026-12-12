@@ -368,7 +368,7 @@ pub async fn download(
         primary = 1;
         range_size(client, &sources[1]).await
     };
-    let mut suspect = None;
+    let mut whole_sources = sources.clone();
     if let Some(size) = length {
         let signature = format!("{:x}", Sha256::digest(update.signature.as_bytes()));
         let mut part = Partial::open(dir, size, &signature)?;
@@ -389,18 +389,16 @@ pub async fn download(
                 }
                 discard(&data)?;
                 discard(&metadata)?;
-                suspect = Some(primary);
+                // A cached block may be corrupt even when the server is healthy.
+                // Prefer the alternate source, then retry the primary from scratch.
+                whole_sources.swap(0, 1 - primary);
             }
             Err(BlockError::NoRanges) => {}
             Err(BlockError::Download(problem)) => return Err(problem),
         }
     }
     let mut failure = "Failed to download update package".to_owned();
-    for (_, source) in sources
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| Some(*index) != suspect)
-    {
+    for source in &whole_sources {
         match whole(client, update, source, &path, &progress).await {
             Ok(()) => {
                 discard(&dir.join("package.part"))?;

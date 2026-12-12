@@ -42,14 +42,29 @@ enum Entry {
     },
 }
 
-struct Chunk {
+#[derive(Clone, Copy)]
+struct VerifiedLine {
     position: u64,
+    digest: [u8; 32],
+}
+
+impl VerifiedLine {
+    fn new(position: u64, line: &[u8]) -> Self {
+        Self {
+            position,
+            digest: Sha256::digest(line).into(),
+        }
+    }
+}
+
+struct Chunk {
+    line: VerifiedLine,
     length: u64,
 }
 
 pub struct Snapshot {
     file: BufReader<File>,
-    rows: Vec<u64>,
+    rows: Vec<VerifiedLine>,
     binaries: HashMap<Uuid, Vec<Chunk>>,
     pub manifest: Value,
     pub checksum: String,
@@ -103,7 +118,9 @@ impl Snapshot {
             }
             hash.update(&line);
             match entry(&line)? {
-                Entry::Record { index, .. } if index == rows.len() => rows.push(position),
+                Entry::Record { index, .. } if index == rows.len() => {
+                    rows.push(VerifiedLine::new(position, &line))
+                }
                 Entry::Binary { id, offset, data } => {
                     let chunks = binaries.entry(id).or_default();
                     if offset != chunks.len() as u64 * CHUNK
@@ -117,7 +134,7 @@ impl Snapshot {
                         return Err("Invalid migration chunk size".into());
                     }
                     chunks.push(Chunk {
-                        position,
+                        line: VerifiedLine::new(position, &line),
                         length: bytes.len() as u64,
                     });
                 }
@@ -148,10 +165,16 @@ impl Snapshot {
         })
     }
 
-    fn read_entry(&mut self, position: u64) -> Result<Entry, String> {
-        self.file.seek(SeekFrom::Start(position)).map_err(error)?;
+    fn read_entry(&mut self, verified: VerifiedLine) -> Result<Entry, String> {
+        self.file
+            .seek(SeekFrom::Start(verified.position))
+            .map_err(error)?;
         let mut line = Vec::new();
         next_line(&mut self.file, &mut line)?;
+        // The export may have been edited in place between verification and IPC.
+        if Sha256::digest(&line)[..] != verified.digest {
+            return Err("Migration data changed after verification".into());
+        }
         entry(&line)
     }
 
@@ -180,7 +203,7 @@ impl Snapshot {
         if chunk.length != length {
             return Err("Invalid migration length".into());
         }
-        match self.read_entry(chunk.position)? {
+        match self.read_entry(chunk.line)? {
             Entry::Binary {
                 id: actual,
                 offset: start,
@@ -188,5 +211,40 @@ impl Snapshot {
             } if actual == id && start == offset => Ok(Value::String(data)),
             _ => Err("Invalid migration binary".into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_changes_between_export_verification_and_import() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.ndjson");
+        let payload = concat!(
+            r#"{"kind":"header","format":"NewWorld","schema":1,"sourceVersion":"0.32.1"}"#,
+            "\n",
+            r#"{"kind":"record","index":0,"value":[1,"book"]}"#,
+            "\n",
+            r#"{"kind":"binary","id":"00000000-0000-0000-0000-000000000000","offset":0,"data":"AQ=="}"#,
+            "\n",
+            r#"{"kind":"manifest","records":1,"databases":[],"local":[]}"#,
+            "\n"
+        );
+        let footer = serde_json::json!({"kind": "checksum", "sha256": format!("{:x}", Sha256::digest(payload))});
+        let contents = format!("{payload}{footer}\n");
+        fs::write(&path, &contents).unwrap();
+        let mut snapshot = Snapshot::open(&path).unwrap();
+        assert_eq!(snapshot.row(0).unwrap()[1], "book");
+        assert_eq!(snapshot.bytes(Uuid::nil(), 0, 1).unwrap(), "AQ==");
+        fs::write(
+            &path,
+            contents.replace("book", "lost").replace("AQ==", "Ag=="),
+        )
+        .unwrap();
+        assert!(snapshot.row(0).is_err());
+        assert!(snapshot.bytes(Uuid::nil(), 0, 1).is_err());
+        assert!(Snapshot::open(&path).is_err());
     }
 }

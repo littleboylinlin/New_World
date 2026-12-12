@@ -264,7 +264,12 @@ export async function renderReader(
   root.append(panel)
 
   try {
-    const [stored, editions] = await Promise.all([readBook(library, id), listEditions(library, id)])
+    const reference = library === 'reference'
+    // The reference original has no edition tabs. Its parent project lists continuations.
+    const [stored, editions] = await Promise.all([
+      readBook(library, id),
+      reference && !editionId ? [] : listEditions(library, id),
+    ])
     if (signal.aborted) return
     if (!stored) {
       content.replaceChildren(notice(t('continuation.thisWorkWasNotFoundInThisLibrary'), true))
@@ -272,7 +277,6 @@ export async function renderReader(
     }
 
     const { book, blob } = stored
-    const reference = library === 'reference'
     const workId = book.workId ?? id
     const jump = storyJump?.library === library && storyJump.bookId === workId ? storyJump : undefined
     rememberWork({ library, bookId: workId })

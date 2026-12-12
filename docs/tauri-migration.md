@@ -97,6 +97,13 @@ npm run build:tauri -- --debug --no-bundle
 
 在目标系统上运行 `npm run build:tauri`。Windows 构建当前用户 NSIS 安装包，内置 WebView2 离线安装器。macOS 构建 app 和 DMG，最低版本为 macOS 13；在匹配的 runner 上可用 `--target aarch64-apple-darwin` 或 `--target x86_64-apple-darwin` 指定架构。测试安装包使用 New World Tauri 和 `com.littleboylinlin.newworld.tauri`，可以与 Electron 并行。正式 Mac 签名配置沿用 `New World.app` 和 `com.littleboylinlin.newworld`，支持覆盖原应用及保留系统授权关系。
 
+## 存储异常与恢复
+
+- 过渡版发现位置配置损坏、登记的外接库离线或待搬迁来源与当前位置不符时会阻止启动。先重新连接原磁盘、恢复原挂载路径和有效配置。不要删除位置文件或用空目录代替原库。
+- 过渡版先在目标目录暂存数据库、偏好、词典和模型配置。复用旧位置时，已有同名数据移到目标下的 `.new-world-previous-*`，原位置保留。中断后先核对位置配置及两侧副本，未完成切换时以原库为准。不要混合两个 IndexedDB 目录。副本含私人数据，按原库保护。
+- Tauri 首次接管自定义目录必须有已验证的导出。每次 IPC 重新读取记录和二进制块时还会复核行摘要。校验失败先关闭 Tauri，再从过渡版重新导出。已登记的 Tauri 库不再跟随 Electron 的位置变化。活动 WebView 数据目录丢失时先恢复完整目录，勿只恢复完成标记。
+- 分块更新包验签失败会清除无效分块，先从另一来源下载整包，再尝试原来源。两个来源均须通过相同签名和版本校验。
+
 ## 旧书库导入
 
 1. 从 Electron 的原有更新渠道升级到 v0.32.1。打开应用后会自动导出。若旧版有待处理的自选存储位置切换，先在 Electron 完成。

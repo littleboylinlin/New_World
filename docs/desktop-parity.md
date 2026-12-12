@@ -142,6 +142,23 @@ Apple M1 runner 为虚拟机，提供 3 个逻辑处理器与 7 GiB 内存。Int
 
 Apple Silicon 的应用窗口创建较早，较长的启动等待集中在 WKWebView 加载文档及渲染首页。两种 Mac 打开连续长文的等待主要出现在正文进入 DOM 后。同一份 PDF 样例的耗时随测试组波动，表中保留两组结果。 [`7ab9530` Apple Silicon 样本](https://github.com/littleboylinlin/New_World/actions/runs/48460183422/job/148858287955) · [`7ab9530` Intel 样本](https://github.com/littleboylinlin/New_World/actions/runs/48460183422/job/148858288273) · [`0c67d99` 对照样本](https://github.com/littleboylinlin/New_World/actions/runs/48268515142) · [`6fe4f3a` PDF 初测](https://github.com/littleboylinlin/New_World/actions/runs/48263897658)
 
+## 接管基线与发布检查
+
+`1038459` 的 [Windows](https://github.com/littleboylinlin/New_World/actions/runs/48804981379) 和 [macOS](https://github.com/littleboylinlin/New_World/actions/runs/48804981359) Release 日志，连续长文各五轮中位数。每格依次为 Electron、Tauri。Windows 为私有提交，Mac 为驻留内存。不同 runner 的绝对时间不可直接比较。
+
+| 平台 | 首页 ms | 书架 ms | 从书架打开原稿 ms | 空闲 MiB |
+| --- | --- | --- | --- | --- |
+| Windows x64 | 946.6 → 885.7 | 112.5 → 167.7 | 267.2 → 324 | 186.00 → 132.68 |
+| Apple Silicon VM | 1682.26 → 2735.20 | 27.5 → 38 | 286 → 649 | 447.42 → 188.17 |
+| Intel Mac | 1877.83 → 1385.06 | 32.7 → 69 | 82.4 → 1295 | 319.16 → 138.21 |
+
+两种 Mac 的 Tauri 正文写入到下一帧分别耗时 537 和 1207 ms。Linux 浏览器 WebKit 用相同 30 万连续字符单独测量布局，拆分文本节点改变排版高度且没有稳定收益，保留原文和换行。启动时并行加载语言和输入模块，原稿页省去不展示的续写列表查询。性能结论须使用候选提交的原生样本复核。Windows 保留离线包，已有运行时的机器可另测引导包。
+
+- [ ] 核对候选 SHA 的 Checks、Tauri installers、两个 Release benchmark 和 Website，逐项记录失败与重试。历史 [安装回归](https://github.com/littleboylinlin/New_World/actions/runs/48804981425) 只覆盖基线。
+- [ ] 在三平台用独立副本逐级升级，对照原稿及附件散列、批注、元数据、配置、模型调用和加密备份恢复。断电、损坏和拒绝授权后复验原库可读、重试不重复。
+- [ ] 验证 Windows 无 WebView2 离线安装、原路径重装、关联、快捷方式、卸载保留；两种 Mac 的正式签名、公证、钥匙串、登录、外接盘和 macOS 13/14。
+- [ ] 验证实际中文输入法、长文编辑与预览、字体打印、网页下载、通知点击、正式服务、签名更新与失败回滚、大陆网络断点和 GitHub 回退。
+
 ## 发布阻塞项
 
 - **macOS 系统版本与授权**。自选目录使用 WebKit 存储配置，仍需验证 macOS 13、14、系统升级、外接磁盘和断电恢复。使用正式签名安装包核对应用覆盖、钥匙串、开机启动和登录授权。

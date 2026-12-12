@@ -22,6 +22,33 @@ pub struct Paths {
     _lock: File,
 }
 
+fn initial_location(
+    app_data: &std::path::Path,
+    default: &std::path::Path,
+) -> std::io::Result<(PathBuf, bool)> {
+    // Once Tauri owns a location, a later Electron move must not redirect or block it.
+    if location::file(app_data).try_exists()? {
+        return Ok((default.to_owned(), false));
+    }
+    let bytes = match fs::read(app_data.join("NewWorld-location.json")) {
+        Ok(bytes) => bytes,
+        Err(problem) if problem.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((default.to_owned(), false))
+        }
+        Err(problem) => return Err(problem),
+    };
+    let config: Value = serde_json::from_slice(&bytes)?;
+    let root = config["current"]
+        .as_str()
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or_else(|| std::io::Error::other("Invalid Electron library location"))?;
+    if root != default && !fs::metadata(&root)?.is_dir() {
+        return Err(std::io::Error::other("Invalid Electron library directory"));
+    }
+    Ok((root, !config["pending"].is_null()))
+}
+
 impl Paths {
     pub fn new() -> std::io::Result<Self> {
         let mut app_data = dirs::config_dir()
@@ -43,15 +70,6 @@ impl Paths {
             app_data = test_dir;
         }
         let default_profile = app_data.join("NewWorld");
-        let config_path = app_data.join("NewWorld-location.json");
-        let config = load_json(&config_path);
-        let legacy_profile = config["current"]
-            .as_str()
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .unwrap_or_else(|| default_profile.clone());
-        let pending_in_electron =
-            !config["pending"].is_null() || (config.is_null() && config_path.exists());
         fs::create_dir_all(&app_data)?;
         let lock = File::options()
             .read(true)
@@ -60,6 +78,7 @@ impl Paths {
             .truncate(false)
             .open(app_data.join("NewWorld-tauri.lock"))?;
         fs2::FileExt::try_lock_exclusive(&lock)?;
+        let (legacy_profile, pending_in_electron) = initial_location(&app_data, &default_profile)?;
         let (selection, location_problem) =
             location::load(&app_data, legacy_profile, &default_profile)
                 .map_err(std::io::Error::other)?;
@@ -113,11 +132,20 @@ impl Paths {
                     }));
                 }
                 Some("importing") => {}
-                _ if marker.exists() => return Err("profile-marker".into()),
+                _ if marker.try_exists().map_err(error)? => return Err("profile-marker".into()),
                 _ if matches!(fs::symlink_metadata(&export), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
-                    && !["IndexedDB", "Local Storage", "NewWorld-tauri-import"]
-                        .iter()
-                        .any(|dir| self.profile.join(dir).exists()) =>
+                    && self.profile == self.default_profile
+                    && !self.profile.join("IndexedDB").try_exists().map_err(error)?
+                    && !self
+                        .profile
+                        .join("Local Storage")
+                        .try_exists()
+                        .map_err(error)?
+                    && !self
+                        .profile
+                        .join("NewWorld-tauri-import")
+                        .try_exists()
+                        .map_err(error)? =>
                 {
                     let mut ready = json!({ "status": "ready" });
                     if cfg!(target_os = "macos") {
@@ -172,7 +200,7 @@ impl Paths {
         let verified = snapshot
             .as_mut()
             .ok_or("Migration export has not been verified")?;
-        if method == "legacyBegin" && !marker.exists() {
+        if method == "legacyBegin" && !marker.try_exists().map_err(error)? {
             write_json(&marker, &json!({ "status": "importing" }))?;
             return Ok(Value::Null);
         }
@@ -222,5 +250,31 @@ impl Paths {
             }
             _ => Err("Invalid migration request".into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_missing_or_corrupt_legacy_locations_until_tauri_has_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let default = root.join("NewWorld");
+        let external = root.join("external");
+        let path = root.join("NewWorld-location.json");
+        fs::write(&path, "{").unwrap();
+        assert!(initial_location(root, &default).is_err());
+        write_json(&path, &json!({"current": "relative"})).unwrap();
+        assert!(initial_location(root, &default).is_err());
+        write_json(&path, &json!({"current": external})).unwrap();
+        assert!(initial_location(root, &default).is_err());
+        assert!(!external.exists() && !default.exists());
+        fs::create_dir(&external).unwrap();
+        assert_eq!(initial_location(root, &default).unwrap(), (external, false));
+        fs::write(location::file(root), "{}").unwrap();
+        fs::write(&path, "{").unwrap();
+        assert_eq!(initial_location(root, &default).unwrap(), (default, false));
     }
 }

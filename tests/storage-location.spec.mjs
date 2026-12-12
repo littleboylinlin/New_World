@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module'
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
@@ -137,4 +137,44 @@ test('配置损坏或待搬运目标非法时回退到原位置，不丢数据',
 
   writeFileSync(storage.configFile(appData), '{ 坏配置')
   expect(storage.readLocation(appData).current).toBe(current)
+})
+
+test('旧版配置损坏、外接盘离线或搬迁来源被替换时禁止启动空库', () => {
+  const appData = sandbox()
+  const current = join(appData, '离线书库')
+  const target = join(appData, '目标')
+  seedLibrary(target, '原稿')
+  for (const config of ['{', '{"current":"relative"}', JSON.stringify({ current }),
+    JSON.stringify({ current, pending: { from: target, to: current } })]) {
+    writeFileSync(storage.configFile(appData), config)
+    expect(() => storage.applyPending(appData)).toThrow()
+    expect(readFileSync(storage.configFile(appData), 'utf8')).toBe(config)
+    expect(existsSync(current)).toBe(false)
+    expect(markerAt(target)).toBe('原稿')
+  }
+})
+
+test('搬迁保留原目标副本并随书库复制密文和个人词典', () => {
+  const appData = sandbox()
+  const current = storage.defaultLocation(appData)
+  const target = join(appData, '旧位置')
+  seedLibrary(current, '新稿')
+  seedLibrary(target, '旧稿')
+  for (const file of ['NewWorld-ai-providers.json', 'Custom Dictionary.txt']) {
+    writeFileSync(join(current, file), 'new')
+    writeFileSync(join(target, file), 'old')
+  }
+  storage.setLocation(appData, target)
+  expect(storage.applyPending(appData).moved).toBe(true)
+  expect(storage.applyPending(appData).moved).toBe(false)
+  const backups = readdirSync(target).filter((name) => name.startsWith('.new-world-previous-'))
+  expect(backups).toHaveLength(1)
+  const previous = join(target, backups[0])
+  expect(markerAt(previous)).toBe('旧稿')
+  expect(markerAt(current)).toBe('新稿')
+  expect(markerAt(target)).toBe('新稿')
+  for (const file of ['NewWorld-ai-providers.json', 'Custom Dictionary.txt']) {
+    expect(readFileSync(join(target, file), 'utf8')).toBe('new')
+    expect(readFileSync(join(previous, file), 'utf8')).toBe('old')
+  }
 })

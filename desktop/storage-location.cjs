@@ -1,10 +1,13 @@
 'use strict'
 
-const { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } = require('node:fs')
+const { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } = require('node:fs')
 const { isAbsolute, join, relative, resolve } = require('node:path')
 
 const configName = 'NewWorld-location.json'
-const dataDirs = ['IndexedDB', 'Local Storage', 'Session Storage']
+const profileEntries = [
+  'IndexedDB', 'Local Storage', 'Session Storage', 'Dictionaries',
+  'Custom Dictionary.txt', 'Custom Dictionary.txt.backup', 'NewWorld-ai-providers.json',
+]
 
 function configFile(appData) {
   return join(appData, configName)
@@ -21,20 +24,28 @@ function describe(current, appData, extra = {}) {
 function readLocation(appData) {
   try {
     const parsed = JSON.parse(readFileSync(configFile(appData), 'utf8'))
-    const current = typeof parsed.current === 'string' && isAbsolute(parsed.current)
-      ? parsed.current : defaultLocation(appData)
+    if (typeof parsed.current !== 'string' || !isAbsolute(parsed.current)) throw new Error('Invalid library path')
+    const current = parsed.current
     const raw = parsed.pending
     const pending = raw && typeof raw.from === 'string' && typeof raw.to === 'string'
       && isAbsolute(raw.from) && isAbsolute(raw.to) ? { from: raw.from, to: raw.to } : null
+    if (raw != null && pending?.from !== current) throw new Error('Invalid pending move')
     return { current, custom: current !== defaultLocation(appData), pending }
-  } catch {
-    return { current: defaultLocation(appData), custom: false, pending: null }
+  } catch (error) {
+    return { current: defaultLocation(appData), custom: false, pending: null, invalid: error.code !== 'ENOENT' }
   }
 }
 
 function writeLocation(appData, value) {
   mkdirSync(appData, { recursive: true })
-  writeFileSync(configFile(appData), `${JSON.stringify(value)}\n`, 'utf8')
+  const stage = mkdtempSync(join(appData, '.new-world-location-'))
+  try {
+    const path = join(stage, configName)
+    writeFileSync(path, JSON.stringify(value) + '\n', { flush: true, mode: 0o600 })
+    renameSync(path, configFile(appData))
+  } finally {
+    rmSync(stage, { recursive: true, force: true })
+  }
 }
 
 function isWithin(child, parent) {
@@ -60,18 +71,41 @@ function validateTarget(target, { current, appData, programDir }) {
 }
 
 function copyLibrary(from, to) {
+  const source = realpathSync(from)
   mkdirSync(to, { recursive: true })
-  for (const name of dataDirs) {
-    const source = join(from, name)
-    if (!existsSync(source)) continue
-    const destination = join(to, name)
-    rmSync(destination, { recursive: true, force: true })
-    cpSync(source, destination, { recursive: true })
+  const target = realpathSync(to)
+  if (isWithin(target, source) || isWithin(source, target)) throw new Error('Overlapping library paths')
+  const entries = readdirSync(source)
+  if (!entries.includes('IndexedDB')) throw new Error('Missing source database')
+  const stage = mkdtempSync(join(target, '.new-world-move-'))
+  try {
+    for (const name of profileEntries) {
+      if (!entries.includes(name)) continue
+      cpSync(join(source, name), join(stage, name), {
+        recursive: true,
+        filter(path) {
+          if (lstatSync(path).isSymbolicLink()) throw new Error('Unexpected library link')
+          return true
+        },
+      })
+    }
+    // Keep the previous contents recoverable even if the process stops between renames.
+    const previous = readdirSync(target).filter((name) => profileEntries.includes(name))
+    if (previous.length) {
+      const backup = mkdtempSync(join(target, '.new-world-previous-'))
+      for (const name of previous) renameSync(join(target, name), join(backup, name))
+    }
+    for (const name of readdirSync(stage)) renameSync(join(stage, name), join(target, name))
+  } finally {
+    rmSync(stage, { recursive: true, force: true })
   }
 }
 
 function applyPending(appData, { programDir } = {}) {
-  const { current, pending } = readLocation(appData)
+  const { current, pending, custom, invalid } = readLocation(appData)
+  if (invalid || (custom && !statSync(join(current, 'IndexedDB')).isDirectory())) {
+    throw new Error('Cannot open the configured library')
+  }
   if (!pending) return describe(current, appData, { moved: false, error: null })
   const problem = pending.to === pending.from
     ? "storageLocation.theLocationHasNotChanged" : validateTarget(pending.to, { current: pending.from, appData, programDir })

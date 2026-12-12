@@ -53,7 +53,13 @@ const testAppData = !app.isPackaged && process.env.NEW_WORLD_ELECTRON_TEST_APP_D
 const appData = testAppData && isAbsolute(testAppData) ? testAppData : app.getPath('appData')
 if (appData === testAppData) app.setPath('appData', appData)
 const defaultProfile = join(appData, 'NewWorld')
-const location = storageLocation.applyPending(appData)
+let location
+try {
+  location = storageLocation.applyPending(appData, { programDir: dirname(process.execPath) })
+} catch {
+  dialog.showErrorBox('New World', '无法读取书库位置，请检查配置和磁盘连接后重试。\nCheck your library settings and disk connection before restarting.')
+  process.exit(1)
+}
 const profile = location.current
 mkdirSync(profile, { recursive: true })
 app.setPath('userData', profile)

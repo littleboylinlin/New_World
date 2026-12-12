@@ -37,7 +37,7 @@ struct Locations {
     problem: Option<String>,
 }
 
-fn file(app_data: &Path) -> PathBuf {
+pub(crate) fn file(app_data: &Path) -> PathBuf {
     app_data.join("NewWorld-tauri-location.json")
 }
 
@@ -80,7 +80,8 @@ fn valid_target(
         let mut empty = true;
         let mut previous =
             target == default || target.join("IndexedDB").is_dir() || target.join(MARKER).is_file();
-        for entry in entries.flatten() {
+        for entry in entries {
+            let entry = entry.map_err(|_| "storageLocation.chooseAValidFolder")?;
             empty = false;
             if entry
                 .file_name()
@@ -129,8 +130,10 @@ fn copy_profile(current: &Selection, next: &Selection) -> Result<(), String> {
     if next.snapshot.is_none() || marker["status"] != "ready" {
         return Err("Invalid profile move".into());
     }
-    if load_json(&destination.join(MARKER))["status"] == "ready" {
-        return Ok(());
+    // A pending move may be replayed after a crash. Never adopt a directory solely
+    // because it contains a ready marker, or replace an unrelated destination.
+    if destination.try_exists().map_err(error)? {
+        return Err("Profile move destination already exists".into());
     }
     fs::create_dir_all(&next.root).map_err(error)?;
     let stage = tempfile::Builder::new()
@@ -138,11 +141,12 @@ fn copy_profile(current: &Selection, next: &Selection) -> Result<(), String> {
         .tempdir_in(&next.root)
         .map_err(error)?;
     let web_data = source.join(WEB_DATA);
-    if web_data.is_dir() {
-        copy_tree(&web_data, &stage.path().join(WEB_DATA)).map_err(error)?;
+    if !fs::symlink_metadata(&web_data).map_err(error)?.is_dir() {
+        return Err("Invalid WebView storage directory".into());
     }
+    copy_tree(&web_data, &stage.path().join(WEB_DATA)).map_err(error)?;
     let dictionaries = source.join("Dictionaries");
-    if dictionaries.is_dir() {
+    if dictionaries.try_exists().map_err(error)? {
         copy_tree(&dictionaries, &stage.path().join("Dictionaries")).map_err(error)?;
     }
     for name in [
@@ -151,7 +155,7 @@ fn copy_profile(current: &Selection, next: &Selection) -> Result<(), String> {
         "Custom Dictionary.txt",
         "Custom Dictionary.txt.backup",
     ] {
-        if source.join(name).is_file() {
+        if source.join(name).try_exists().map_err(error)? {
             fs::copy(source.join(name), stage.path().join(name)).map_err(error)?;
         }
     }
@@ -190,6 +194,13 @@ pub fn load(
             "The saved library could not be opened at {}",
             locations.current.root.display()
         ));
+    }
+    // Older Mac builds used WebKit's managed store until the first local copy.
+    if marker["status"] == "ready"
+        && (!cfg!(target_os = "macos") || marker["localWebKitStorage"] == true)
+        && !locations.current.native().join(WEB_DATA).is_dir()
+    {
+        return Err("The saved WebView library directory is unavailable".into());
     }
     if let Some(next) = locations.pending.take() {
         let result = valid_target(&next.root, &locations.current.root, app_data, default)
@@ -305,8 +316,21 @@ mod tests {
         assert!(!target.exists());
 
         fs::create_dir(&custom).unwrap();
-        write_json(&custom.join(MARKER), &json!({ "status": "ready" })).unwrap();
+        write_json(
+            &custom.join(MARKER),
+            &json!({ "status": "ready", "localWebKitStorage": true }),
+        )
+        .unwrap();
+        // A marker alone is not a library. Do not publish an empty copy.
+        assert!(load(app_data, default.clone(), &default).is_err());
+        assert_eq!(fs::read(&config).unwrap(), saved);
+        fs::create_dir(custom.join(WEB_DATA)).unwrap();
+        fs::write(custom.join(WEB_DATA).join("book"), b"original").unwrap();
         let (selected, problem) = load(app_data, default.clone(), &default).unwrap();
+        assert_eq!(
+            fs::read(selected.native().join(WEB_DATA).join("book")).unwrap(),
+            b"original"
+        );
         assert_eq!(selected.root, target);
         assert!(problem.is_none());
         assert!(selected.native().join(MARKER).exists());
