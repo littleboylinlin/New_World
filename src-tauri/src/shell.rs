@@ -99,6 +99,8 @@ fn builder<'a>(app: &'a AppHandle, label: &str, page: &str) -> Builder<'a> {
         "webPanes": cfg!(any(windows, target_os = "macos")) && label == "main",
         "updatedApp": cfg!(target_os = "macos") && label == "main" && std::env::args().any(|arg| arg == "--confirm-new-world-update"),
         "restoredApp": cfg!(target_os = "macos") && label == "main" && std::env::args().any(|arg| arg == "--new-world-update-restored"),
+        "profileReady": paths.ready() && !paths.has_pending_preferences(),
+        "language": app.state::<crate::language::Languages>().metadata(),
     });
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
         .title("New World")

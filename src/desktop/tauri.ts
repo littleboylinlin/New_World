@@ -6,6 +6,7 @@ import { readFile, writeFile } from './file-transfer'
 type Desktop = NonNullable<Window['newWorldDesktop']>
 type Host = Pick<Desktop, 'platform' | 'arch'> & {
   label: string; version: string; signedUpdates: boolean; webPanes: boolean; updatedApp: boolean; restoredApp: boolean
+  profileReady?: boolean; language?: { locale: string; sha256: string }
 }
 
 declare global {

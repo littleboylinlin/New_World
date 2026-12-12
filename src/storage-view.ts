@@ -6,6 +6,7 @@ export function mountStorageView(
   content: HTMLElement,
   saveBeforeLeaving: () => Promise<boolean>,
   setBusy: (busy: boolean, allowClose?: boolean) => void,
+  loadNow = true,
 ) {
   const desktop = window.newWorldDesktop
   const summary = document.querySelector<HTMLElement>('#storage-location')!
@@ -114,6 +115,6 @@ export function mountStorageView(
   change.addEventListener('click', () => { void apply(() => desktop!.setStorageLocation(), t('storage.storageLocationUpdated')) })
   reset.addEventListener('click', () => { void apply(() => desktop!.resetStorageLocation(), t('storage.defaultLocationRestored')) })
   paint()
-  void refresh()
+  if (loadNow) void refresh()
   return refresh
 }

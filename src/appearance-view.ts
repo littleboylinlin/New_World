@@ -143,9 +143,9 @@ function languageName(language: string) {
 }
 
 /** Desktop only: the dictionaries in use, and ways to add one from a file or a link. */
-function dictionaryControls(): HTMLElement[] {
+function dictionaryControls(loadNow = true): { nodes: HTMLElement[]; refresh?: () => void } {
   const desktop = window.newWorldDesktop
-  if (!desktop?.getSpellingDictionaries) return []
+  if (!desktop?.getSpellingDictionaries) return { nodes: [] }
   const box = element('div', 'dictionary-box')
   box.hidden = true
   const title = element('h5', 'dictionary-title', t('spelling.dictionaries'))
@@ -226,12 +226,18 @@ function dictionaryControls(): HTMLElement[] {
   link.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); startDownload() }
   })
-  void desktop.getSpellingDictionaries().then(render, () => { box.hidden = true })
-  return [box]
+  let loaded = false
+  const refresh = () => {
+    if (loaded) return
+    loaded = true
+    void desktop.getSpellingDictionaries!().then(render, () => { box.hidden = true })
+  }
+  if (loadNow) refresh()
+  return { nodes: [box], refresh }
 }
 
 /** The appearance section of the settings page, organized into clean subsections. */
-export function mountAppearanceSettings(section: HTMLElement) {
+export function mountAppearanceSettings(section: HTMLElement, loadNow = true) {
   const theme = radioGroup(t('appearance.theme'), 'settings-options theme-options', themes,
     (value) => [swatch(value), element('span', '', themeLabel(value))], (value) => updateAppearance({ theme: value }), (value) => value.theme, true)
   const latin = radioGroup(t('appearance.latinFont'), 'settings-options font-options', latinFonts,
@@ -259,13 +265,14 @@ export function mountAppearanceSettings(section: HTMLElement) {
   )
 
   const spellingGroup = element('div', 'settings-subgroup')
+  const dictionary = dictionaryControls(loadNow)
   spellingGroup.append(
     element('h3', 'settings-group-title', t('settings.appearanceGroupSpelling')),
     heading(t('appearance.spellcheck')),
     radioGroup(t('appearance.spellcheck'), 'settings-options', switches,
       (value) => [element('span', '', value === 'on' ? t('appearance.on') : t('appearance.off'))],
       (value) => updateAppearance({ spellcheck: value === 'on' }), (value) => value.spellcheck ? 'on' : 'off', true),
-    ...dictionaryControls(),
+    ...dictionary.nodes,
   )
 
   const writingGroup = element('div', 'settings-subgroup')
@@ -301,6 +308,7 @@ export function mountAppearanceSettings(section: HTMLElement) {
     )
   }
   section.append(typographyGroup, themeGroup, writingGroup, ...(window.newWorldDesktop ? [startupGroup] : []), spellingGroup)
+  return dictionary.refresh
 }
 
 /**

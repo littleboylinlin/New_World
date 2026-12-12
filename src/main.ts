@@ -15,21 +15,20 @@ async function start() {
   const tauriMain = window.__NEW_WORLD_TAURI__?.label === 'main'
   let credentials: Promise<void> | undefined
   if (tauriMain) {
-    if (!await prepareLegacyProfile()) return
+    if (window.__NEW_WORLD_TAURI__?.profileReady !== true && !await prepareLegacyProfile()) return
     const platform = window.newWorldDesktop?.platform
     if (platform === 'win32' || platform === 'darwin') {
       credentials = call<void>('legacyRecoverCredentials').catch(console.error)
     }
   }
   // Every text field in the main window and the quick note window uses the same caret and reading box.
-  // Only start reading preferences after migration. Language IPC and the typing
-  // module are independent of each other and of Windows credential recovery.
+  // Language initialization and app loading can proceed without waiting on field-typing.
   const typing = import('./typing/field-typing').then(({ installFieldTyping }) => installFieldTyping())
   const language = initializeLanguage().then(() => true, (error) => {
     console.error('Could not initialize language', error)
     return false
   })
-  const [loaded] = await Promise.all([language, typing, window.newWorldDesktop?.platform === 'win32' ? credentials : undefined])
+  const [loaded] = await Promise.all([language, window.newWorldDesktop?.platform === 'win32' ? credentials : undefined])
   if (!loaded) {
     const panel = document.createElement('main')
     panel.className = 'shell main-content language-startup'
@@ -62,7 +61,7 @@ async function start() {
         import('./projects/store'),
       ])
     }
-    await import('./app')
+    await Promise.all([import('./app'), typing])
     if (window.__NEW_WORLD_TAURI__?.updatedApp) {
       const { openDatabase } = await import('./library')
       await openDatabase()

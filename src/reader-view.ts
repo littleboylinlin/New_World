@@ -412,6 +412,7 @@ export async function renderReader(
     body.append(actions, message)
     if (!blob) return
     const preview = element('section', 'reader-panel')
+    if (['txt', 'md', 'html'].includes(book.format) && blob.size > 20_000) preview.dataset.largePreview = '1'
     preview.setAttribute('aria-label', t('reader.filePreview'))
     preview.append(notice(t('reader.preparingFilePreview')))
     body.append(preview)

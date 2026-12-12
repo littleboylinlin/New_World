@@ -1,4 +1,4 @@
-param([Parameter(Mandatory = $true)][string] $OutputDirectory)
+﻿param([Parameter(Mandatory = $true)][string] $OutputDirectory)
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationTypes, UIAutomationClient
@@ -32,7 +32,7 @@ function Wait-Until([scriptblock] $Read, [string] $Description) {
     do {
         $result = & $Read
         if ($null -ne $result) { return $result }
-        Start-Sleep -Milliseconds 50
+        Start-Sleep -Milliseconds 10
     } while ($timer.Elapsed.TotalSeconds -lt 30)
     throw "Timed out waiting for $Description"
 }

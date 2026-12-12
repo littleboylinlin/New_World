@@ -239,11 +239,11 @@ export function mountSettingsView(
   }
 
   // Category 2: Appearance
-  mountAppearanceSettings(panelBodies.get('appearance')!)
+  const refreshSpelling = mountAppearanceSettings(panelBodies.get('appearance')!, false)
 
   // Category 3: Quick Capture
   const captureCard = createCard(panelBodies.get('capture')!, t('ideas.settingsTitle'), 'capture-settings-title')
-  const refreshCapture = mountCaptureSettings(captureCard)
+  const refreshCapture = mountCaptureSettings(captureCard, false)
 
   // Category 4: Storage
   const storageCard = createCard(panelBodies.get('storage')!, t('settings.storage'), 'storage-settings-title')
@@ -324,6 +324,7 @@ export function mountSettingsView(
     if (busy) return
     state.textContent = ''
     void refresh()
+    refreshSpelling?.()
     void refreshStorage()
     void refreshBackups()
     void refreshCapture?.()
@@ -378,12 +379,13 @@ export function mountSettingsView(
     navigate(target)
   }
 
-  const refreshStorage = mountStorageView(storageCard, saveBeforeLeaving, setBusy)
+  const refreshStorage = mountStorageView(storageCard, saveBeforeLeaving, setBusy, false)
   mountUpdateView(updateCard, saveBeforeLeaving, () => openCategory('updates'), setBusy)
-  const refreshBackups = mountBackupView(backupCard, saveBeforeLeaving, setBusy)
+  const refreshBackups = mountBackupView(backupCard, saveBeforeLeaving, setBusy, false)
   const refreshAi = aiCard && mountAiSettings(aiCard)
   const refreshProviders = mountProviderSettings(providerCard, routingCard, providersLoaded)
-  const refreshStyles = mountStyleLibrary(styleCard)
+  const refreshStyles = mountStyleLibrary(styleCard, false)
+  window.requestAnimationFrame(() => { void refreshStorage() })
 
   language.addEventListener('change', () => { applyLanguage.disabled = language.value === locale })
   applyLanguage.addEventListener('click', async () => {

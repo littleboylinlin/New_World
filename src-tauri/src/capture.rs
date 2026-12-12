@@ -261,7 +261,7 @@ pub fn call(window: &WebviewWindow, method: &str, value: &Value) -> Result<Value
             return Ok(json!({ "ok": true, "state": state }));
         }
         "setRecentWorks" => {
-            *crate::lock(&capture.recent) = value
+            let next: Vec<(String, String)> = value
                 .as_array()
                 .into_iter()
                 .flatten()
@@ -275,6 +275,12 @@ pub fn call(window: &WebviewWindow, method: &str, value: &Value) -> Result<Value
                 })
                 .take(5)
                 .collect();
+            let mut recent = crate::lock(&capture.recent);
+            if *recent == next {
+                return Ok(Value::Null);
+            }
+            *recent = next;
+            drop(recent);
             refresh(app).map_err(error)?;
         }
         "hideCapture" => {

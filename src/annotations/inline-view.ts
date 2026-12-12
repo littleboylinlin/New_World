@@ -91,7 +91,7 @@ export function inlineAnnotationLayer(surface: AnnotationSurface, signal: AbortS
   }
   function update() {
     frame = 0
-    if (signal.aborted || !surface.element.isConnected) return
+    if (signal.aborted || !surface.element.isConnected || !items.length) return
     const root = surface.element.getBoundingClientRect()
     if (dirty) layout(root)
     const clip = clipping()
@@ -103,29 +103,55 @@ export function inlineAnnotationLayer(surface: AnnotationSurface, signal: AbortS
     }
     moved()
   }
-  const schedule = () => { if (!frame) frame = requestAnimationFrame(update) }
+  const schedule = () => { if (items.length && !frame) frame = requestAnimationFrame(update) }
   const invalidate = () => { dirty = true; schedule() }
-  const resize = new ResizeObserver(invalidate)
-  resize.observe(surface.element)
-  if (surface.element.parentElement) resize.observe(surface.element.parentElement)
-  const attributes = new MutationObserver(invalidate)
-  attributes.observe(document.documentElement, { attributes: true })
-  const stopAppearance = onAppearanceChange(invalidate)
-  document.fonts.addEventListener('loadingdone', invalidate, { signal })
-  document.addEventListener('scroll', (event) => {
-    if (event.target instanceof Node && surface.element.contains(event.target)) dirty = true
-    schedule()
-  }, { signal, capture: true })
-  surface.element.addEventListener('animationend', invalidate, { signal })
-  window.addEventListener('resize', invalidate, { signal })
-  window.visualViewport?.addEventListener('resize', invalidate, { signal })
-  window.visualViewport?.addEventListener('scroll', schedule, { signal })
+  let active: AbortController | undefined
+  function teardown() {
+    cancelAnimationFrame(frame)
+    frame = 0
+    active?.abort()
+    active = undefined
+  }
+  function activate() {
+    if (active || signal.aborted) return
+    const scope = new AbortController()
+    active = scope
+    const resize = new ResizeObserver(invalidate)
+    resize.observe(surface.element)
+    if (surface.element.parentElement) resize.observe(surface.element.parentElement)
+    const attributes = new MutationObserver(invalidate)
+    attributes.observe(document.documentElement, { attributes: true })
+    const stopAppearance = onAppearanceChange(invalidate)
+    document.fonts.addEventListener('loadingdone', invalidate, { signal: scope.signal })
+    document.addEventListener('scroll', (event) => {
+      if (event.target instanceof Node && surface.element.contains(event.target)) dirty = true
+      schedule()
+    }, { signal: scope.signal, capture: true })
+    surface.element.addEventListener('animationend', invalidate, { signal: scope.signal })
+    window.addEventListener('resize', invalidate, { signal: scope.signal })
+    window.visualViewport?.addEventListener('resize', invalidate, { signal: scope.signal })
+    window.visualViewport?.addEventListener('scroll', schedule, { signal: scope.signal })
+    scope.signal.addEventListener('abort', () => {
+      resize.disconnect(); attributes.disconnect(); stopAppearance()
+    }, { once: true })
+  }
   signal.addEventListener('abort', () => {
-    cancelAnimationFrame(frame); resize.disconnect(); attributes.disconnect(); stopAppearance(); layer.remove()
+    teardown(); layer.remove()
   }, { once: true })
   return {
     element: layer,
-    render: (next: ReadingAnnotation[]) => { items = next.filter((item) => item.display === 'inline'); invalidate() },
+    render: (next: ReadingAnnotation[]) => {
+      items = next.filter((item) => item.display === 'inline')
+      if (!items.length) {
+        teardown()
+        if (layer.childElementCount) layer.replaceChildren()
+        placements.clear()
+        dirty = false
+        return
+      }
+      activate()
+      invalidate()
+    },
     anchor: (node: HTMLElement) => {
       const placement = placements.get(node)
       if (!placement) return node.getBoundingClientRect()

@@ -96,7 +96,7 @@ export function startAutomaticBackups() {
   window.setInterval(() => void check(), 10 * 60 * 1000)
 }
 
-export function mountBackupView(section: HTMLElement, saveBeforeLeaving: () => Promise<boolean>, setBusy: (busy: boolean) => void) {
+export function mountBackupView(section: HTMLElement, saveBeforeLeaving: () => Promise<boolean>, setBusy: (busy: boolean) => void, loadNow = true) {
   const desktop = window.newWorldDesktop?.getBackupState ? window.newWorldDesktop : undefined
   let state: BackupState | undefined
 
@@ -405,7 +405,7 @@ export function mountBackupView(section: HTMLElement, saveBeforeLeaving: () => P
   })
 
   window.addEventListener('new-world:backup-change', () => void refresh())
-  void refresh()
+  if (loadNow) void refresh()
   return refresh
 }
 

@@ -18,6 +18,8 @@ pub struct Paths {
     pub native: PathBuf,
     location_problem: Option<String>,
     pending_in_electron: AtomicBool,
+    ready_cached: AtomicBool,
+    pending_preferences: AtomicBool,
     migration: Mutex<Option<Snapshot>>,
     preference_writer: String,
     _lock: File,
@@ -86,8 +88,10 @@ impl Paths {
         let profile = selection.root.clone();
         let native = selection.native();
         fs::create_dir_all(&native)?;
-        let pending_in_electron =
-            pending_in_electron && load_json(&native.join(MARKER))["status"] != "ready";
+        let marker = load_json(&native.join(MARKER));
+        let ready = marker["status"] == "ready";
+        let pending_in_electron = pending_in_electron && !ready;
+        let pending_preferences = marker.get("pendingPreferences").is_some();
         Ok(Self {
             app_data,
             profile,
@@ -96,6 +100,8 @@ impl Paths {
             selection,
             location_problem,
             pending_in_electron: AtomicBool::new(pending_in_electron),
+            ready_cached: AtomicBool::new(ready),
+            pending_preferences: AtomicBool::new(pending_preferences),
             migration: Mutex::new(None),
             preference_writer: uuid::Uuid::new_v4().to_string(),
             _lock: lock,
@@ -113,7 +119,11 @@ impl Paths {
 
     pub fn ready(&self) -> bool {
         !self.pending_in_electron.load(Ordering::Acquire)
-            && load_json(&self.native.join(MARKER))["status"] == "ready"
+            && self.ready_cached.load(Ordering::Acquire)
+    }
+
+    pub fn has_pending_preferences(&self) -> bool {
+        self.pending_preferences.load(Ordering::Acquire)
     }
 
     fn fresh_profile(&self) -> Result<bool, String> {
@@ -168,6 +178,8 @@ impl Paths {
                         ready["localWebKitStorage"] = true.into();
                     }
                     write_json(&marker, &ready)?;
+                    self.ready_cached.store(true, Ordering::Release);
+                    self.pending_preferences.store(false, Ordering::Release);
                     location::remember_initial(&self.app_data, &self.selection)?;
                     return Ok(json!({ "status": "ready" }));
                 }
@@ -203,6 +215,7 @@ impl Paths {
                         .ok_or("Invalid migration marker")?
                         .remove("pendingPreferences");
                     write_json(&marker, &state)?;
+                    self.pending_preferences.store(false, Ordering::Release);
                 }
                 return Ok(Value::Null);
             }
@@ -250,10 +263,11 @@ impl Paths {
                 {
                     ready["macosLoginItem"] = json!(state);
                 }
-                let receipt = if verified.manifest["local"]
+                let has_pending_prefs = verified
+                    .manifest["local"]
                     .as_array()
-                    .is_some_and(|entries| !entries.is_empty())
-                {
+                    .is_some_and(|entries| !entries.is_empty());
+                let receipt = if has_pending_prefs {
                     ready["pendingPreferences"] = json!({
                         "writer": self.preference_writer,
                         "entries": verified.manifest["local"],
@@ -263,6 +277,9 @@ impl Paths {
                     Value::Null
                 };
                 write_json(&marker, &ready)?;
+                self.ready_cached.store(true, Ordering::Release);
+                self.pending_preferences
+                    .store(has_pending_prefs, Ordering::Release);
                 location::remember_initial(&self.app_data, &self.selection)?;
                 *snapshot = None;
                 Ok(receipt)
@@ -323,6 +340,8 @@ mod tests {
             native,
             location_problem: None,
             pending_in_electron: AtomicBool::new(true),
+            ready_cached: AtomicBool::new(false),
+            pending_preferences: AtomicBool::new(false),
             migration: Mutex::new(None),
             preference_writer: "test".into(),
             _lock: lock,

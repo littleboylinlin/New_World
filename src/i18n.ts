@@ -4,6 +4,8 @@ import type { LanguageManifest, LanguagePack, Locale } from '../shared/language-
 
 const manifest = manifestData as LanguageManifest
 const preference = 'new-world:language'
+const tauriPackCacheKey = 'new-world:tauri-language'
+const languageReloadedKey = 'new-world:language-reloaded'
 let messages: Record<string, string> = {}
 export let locale: Locale = 'en'
 
@@ -62,10 +64,49 @@ function usePack(pack: LanguagePack) {
   document.documentElement.lang = locale
 }
 
+function readTauriPackCache(expected?: { locale: string; sha256: string }): LanguagePack | null {
+  if (!expected || !isLocale(expected.locale)) return null
+  if (manifest.packs[expected.locale]?.sha256 !== expected.sha256) return null
+  const raw = cached(tauriPackCacheKey)
+  if (!raw) return null
+  try {
+    const entry = JSON.parse(raw) as { locale?: unknown; sha256?: unknown; pack?: LanguagePack }
+    if (entry.locale !== expected.locale || entry.sha256 !== expected.sha256 || !entry.pack) return null
+    if (!isLocale(entry.pack.locale) || entry.pack.locale !== expected.locale) return null
+    if (manifest.keys.some((key) => typeof entry.pack?.messages?.[key] !== 'string')) return null
+    return entry.pack
+  } catch {
+    return null
+  }
+}
+
+function writeTauriPackCache(pack: LanguagePack) {
+  if (!isLocale(pack.locale)) return
+  const sha256 = manifest.packs[pack.locale]?.sha256
+  if (!sha256) return
+  try {
+    localStorage.setItem(tauriPackCacheKey, JSON.stringify({ locale: pack.locale, sha256, pack }))
+  } catch { /* Reading remains available when storage is full or disabled. */ }
+}
+
 export async function initializeLanguage() {
   const desktop = window.newWorldDesktop
   if (desktop?.getLanguage) {
-    usePack(await desktop.getLanguage())
+    let switched = false
+    try {
+      switched = sessionStorage.getItem(languageReloadedKey) !== null
+      if (switched) sessionStorage.removeItem(languageReloadedKey)
+    } catch { /* Session storage may be unavailable. */ }
+    if (!switched) {
+      const hit = readTauriPackCache(window.__NEW_WORLD_TAURI__?.language)
+      if (hit) {
+        usePack(hit)
+        return
+      }
+    }
+    const pack = await desktop.getLanguage()
+    usePack(pack)
+    writeTauriPackCache(pack)
     return
   }
   const saved = cached(preference)
@@ -81,5 +122,9 @@ export async function changeLanguage(selected: Locale) {
   const desktop = window.newWorldDesktop
   const pack = desktop?.setLanguage ? await desktop.setLanguage(selected) : await webPack(selected)
   if (!desktop?.setLanguage) localStorage.setItem(preference, selected)
+  else {
+    writeTauriPackCache(pack)
+    try { sessionStorage.setItem(languageReloadedKey, pack.locale) } catch { /* Reload falls back to IPC. */ }
+  }
   usePack(pack)
 }

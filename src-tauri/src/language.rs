@@ -45,6 +45,15 @@ impl Languages {
         crate::lock(&self.current).clone()
     }
 
+    pub fn metadata(&self) -> Value {
+        let current = crate::lock(&self.current);
+        let locale = current["locale"].as_str().unwrap_or("");
+        let sha256 = self.manifest["packs"][locale]["sha256"]
+            .as_str()
+            .unwrap_or("");
+        json!({ "locale": locale, "sha256": sha256 })
+    }
+
     pub fn message(&self, key: &str) -> String {
         crate::lock(&self.current)["messages"][key]
             .as_str()
