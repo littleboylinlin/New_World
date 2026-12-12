@@ -289,3 +289,40 @@ jobs:
             src-tauri/target/debug/bundle/dmg/*.dmg
             test-results/**/error-context.md
           retention-days: 7
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          cache-on-failure: true
+      - name: Install WebKitGTK and desktop test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev webkit2gtk-driver \
+            libayatana-appindicator3-dev librsvg2-dev libxdo-dev libclang-dev \
+            libgtk-3-dev libatk1.0-dev libgdk-pixbuf-2.0-dev \
+            libnss3 libgbm1 libasound2t64 xvfb dbus-x11
+      - run: npm ci
+      - run: npm run build
+      - name: Test Linux desktop modules
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
+      - name: Build and test in WebKitGTK
+        run: |
+          npm run build:tauri -- --debug --no-bundle --features native-smoke
+          dbus-run-session -- xvfb-run -a npm run test:tauri
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: tauri-linux-x64
+          path: test-results/tauri/**/error-context.md
+          retention-days: 7

@@ -17,7 +17,7 @@ test.skip(process.platform !== 'darwin', 'Requires the actual WKWebView in the m
 
 const security = promisify(execFile)
 
-async function run(root, { pdf = false, api = false, dock = false, spelling = false, reminders = false, site, project, credentialProfile } = {}) {
+async function run(root, { pdf = false, api = false, dock = false, spelling = false, reminders = false, parity, site, project, credentialProfile } = {}) {
   const output = join(root, 'native-smoke.json')
   await unlink(output).catch((error) => { if (error.code !== 'ENOENT') throw error })
   const app = spawn(tauriBinary, project ? [project] : [], {
@@ -26,6 +26,7 @@ async function run(root, { pdf = false, api = false, dock = false, spelling = fa
       ...(pdf ? { NEW_WORLD_TAURI_PDF_SMOKE: '1' } : {}), ...(api ? { NEW_WORLD_TAURI_API_SMOKE: '1' } : {}),
       ...(dock ? { NEW_WORLD_TAURI_DOCK_SMOKE: '1' } : {}),
       ...(reminders ? { NEW_WORLD_TAURI_REMINDERS_SMOKE: '1' } : {}),
+      ...(parity ? { NEW_WORLD_TAURI_PARITY_SMOKE: parity } : {}),
       ...(credentialProfile ? { NEW_WORLD_TAURI_CREDENTIALS_SMOKE: credentialProfile } : {}),
       ...(spelling ? { NEW_WORLD_TAURI_SPELLING_SMOKE: '1' } : {}),
       ...(project ? { NEW_WORLD_TAURI_PROJECT_SMOKE: '1' } : {}),
@@ -425,6 +426,10 @@ test('WKWebView 本地 v1 拒绝脚本确认并接受原生点击', async () => 
       try { return (await fetch(endpoint + '/health')).status } catch { return 0 }
     }).toBe(200)
     const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' }
+    expect((await fetch(endpoint + '/health', { headers: { origin: 'https://example.invalid' } })).status).toBe(403)
+    expect((await fetch(endpoint + '/capabilities', { headers })).status).toBe(200)
+    expect((await (await fetch(endpoint + '/history', { headers })).json()).error.code).toBe('recovery_data_forbidden')
+    expect((await (await fetch(endpoint + '/ideas?skipHistory=true', { headers })).json()).error.code).toBe('history_protection_non_bypassable')
     const made = await fetch(endpoint + '/ideas', { method: 'POST', headers, body: JSON.stringify({ text: 'WKWebView 协作验证' }) })
     expect(made.status).toBe(201)
     const { data } = await made.json()
@@ -457,7 +462,7 @@ test('WKWebView 网页块隔离书库和会话并拒绝不可信证书', async (
       blockedFile: false, blockedScript: false,
       isolation: { app: 'undefined', invoke: 'undefined', node: 'undefined', clipboard: true },
       picture: 'data:image/png;base64', text: '网页与书库隔离', certificate: 'certificate', attachment: webAttachment,
-      history: [`${site.url}/isolation`, `${site.url}/read`, `${site.url}/isolation`],
+      history: [`${site.url}/isolation`, `${site.url}/read`, `${site.url}/isolation`, `${site.url}/isolation`],
       permissions: {
         notification: expect.stringMatching(/^denied(?:[:].+)?$/), geolocation: expect.stringMatching(/^denied:/),
         camera: expect.stringMatching(/^denied:/), microphone: expect.stringMatching(/^denied:/),
@@ -469,6 +474,32 @@ test('WKWebView 网页块隔离书库和会话并拒绝不可信证书', async (
     expect(await partitionFiles(join(root, 'NewWorld'))).toEqual([])
   } finally {
     await site.close()
+    await rm(root, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+test('WKWebView 验证原生备份分块读写、主题语言与批注伏笔持久化', async () => {
+  test.setTimeout(150_000)
+  const root = await mkdtemp(join(tmpdir(), 'new-world-wkwebview-parity-'))
+  try {
+    await settings(root)
+    const first = await run(root, { parity: 'write' })
+    expect(first.parity.backupPath).toBe(join(root, 'saves', 'New-World-backup-2031-01-01-010101.zip'))
+    const saved = await readFile(first.parity.backupPath)
+    expect([saved.length, saved[0], saved[1]]).toEqual([280_000, 80, 75])
+    expect(JSON.parse(await readFile(join(root, 'NewWorld-appearance.json'), 'utf8'))).toMatchObject({ theme: 'dark' })
+
+    const second = await run(root, { parity: 'verify' })
+    expect(second.parity).toMatchObject({
+      frequency: 'weekly',
+      encrypt: true,
+      pwMatch: true,
+      mark: 'WKWebView',
+      foreshadow: expect.stringContaining('Mac 伏笔条目'),
+      locale: 'en',
+    })
+    expect(JSON.parse(await readFile(join(root, 'NewWorld-languages', 'language.json'), 'utf8'))).toMatchObject({ locale: 'en' })
+  } finally {
     await rm(root, { recursive: true, force: true, maxRetries: 5 })
   }
 })

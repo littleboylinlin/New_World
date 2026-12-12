@@ -544,6 +544,21 @@ test('WebView2 网页块在原有分屏内无痕浏览和截屏', async () => {
     await web('navigate', `${site.secureUrl}/page?title=private`)
     await expect(pane.getByRole('heading', { name: '无法安全连接到这个网站' })).toBeVisible()
     expect(await title()).not.toBe('private')
+
+    await web('navigate', `${site.url}/page?title=刷新验证`)
+    await expect.poll(title).toBe('刷新验证')
+    await web('reload')
+    await expect.poll(async () => (await web('state')).loading).toBe(false)
+    expect(await title()).toBe('刷新验证')
+    await web('stop')
+    await expect.poll(async () => (await web('state')).loading).toBe(false)
+
+    // Opening a modal dialog over a live web pane swaps it to an overlay snapshot and restores it on close.
+    await page.getByRole('button', { name: '新建章节', exact: true }).click()
+    await expect(pane.locator('.web-snapshot')).toBeVisible()
+    await page.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click()
+    await expect(pane.locator('.web-snapshot')).toBeHidden()
+
     const destination = join(root, '网页块的下载.txt')
     const [started] = await Promise.all([
       web('navigate', `${site.url}/attachment`),
@@ -558,5 +573,198 @@ test('WebView2 网页块在原有分屏内无痕浏览和截屏', async () => {
       await site?.close()
       await rm(root, { recursive: true, force: true, maxRetries: 5 })
     }
+  }
+})
+
+test('WebView2 支持中文输入组合、批注、伏笔、非 PDF 导出与重启持久化', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'new-world-webview2-parity-'))
+  let app
+  try {
+    await settings(root)
+    app = await start(root)
+    let page = await app.firstWindow()
+    await expect(page.locator('#main')).toContainText('最近项目')
+    await page.locator('#writing-link').click()
+    await page.locator('[data-filter="original"]').click()
+    await startWork(page)
+    await page.getByRole('textbox', { name: '作品名', exact: true }).fill('WebView2 全功能验证')
+    await page.getByRole('button', { name: '创建小说', exact: true }).click()
+
+    const manuscript = page.getByRole('textbox', { name: '章节正文', exact: true })
+    await expect(manuscript).toBeVisible()
+    await manuscript.click()
+    await manuscript.evaluate((el) => {
+      el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' }))
+      el.dispatchEvent(new CompositionEvent('compositionupdate', { bubbles: true, data: 'zhongwen' }))
+      el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '中文组合。' }))
+    })
+    await page.keyboard.insertText('中文组合。第二段伏笔线索。')
+    await manuscript.press('Control+s')
+    await expect(page.locator('.save-status')).toHaveText('已保存')
+
+    await editorAction(page, '阅读模式')
+    await expect(page.locator('.annotation-manager summary')).toContainText('（0）')
+    await page.locator('.novel-body').evaluate((el) => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+      const node = walker.nextNode()
+      const range = document.createRange()
+      range.setStart(node, 0)
+      range.setEnd(node, 4)
+      const selection = window.getSelection()
+      selection.removeAllRanges()
+      selection.addRange(range)
+      el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    })
+    await page.getByRole('button', { name: '添加批注', exact: true }).click()
+    const annotationDialog = page.getByRole('dialog', { name: '添加批注' })
+    await annotationDialog.getByLabel('批注内容').fill('WebView2 原生批注')
+    await annotationDialog.getByRole('button', { name: '保存批注' }).click()
+    await expect(page.locator('.annotation-mark')).toHaveText('中文组合')
+    await page.locator('.annotation-manager summary').click()
+    await page.getByRole('button', { name: '全部改为行间预览' }).click()
+    await expect(page.locator('.annotation-inline')).toContainText('WebView2 原生批注')
+    await page.getByRole('button', { name: '全部改为文字标记' }).click()
+    await expect(page.locator('.annotation-mark')).toHaveText('中文组合')
+
+    await page.getByRole('link', { name: '查看全部伏笔', exact: true }).click()
+    await page.getByRole('button', { name: '新增伏笔', exact: true }).click()
+    const form = page.locator('.foreshadowing-form')
+    await form.getByLabel('标题', { exact: true }).fill('旧钟伏笔')
+    await form.getByRole('group', { name: '埋设位置', exact: true }).getByRole('button', { name: '添加埋设位置' }).click()
+    await form.getByRole('group', { name: '埋设位置', exact: true }).getByLabel('段落、原文或位置说明').last().fill('第一章开头')
+    await form.getByRole('button', { name: '完成', exact: true }).click()
+    await expect(form).toBeHidden()
+    await expect(page.locator('.foreshadowing-entry')).toContainText('旧钟伏笔')
+
+    await app.close()
+    app = await start(root)
+    page = await app.firstWindow()
+    await expect(page.locator('#main')).toContainText('最近项目')
+    await page.locator('#writing-link').click()
+    await page.getByRole('link', { name: '查看 WebView2 全功能验证', exact: true }).click()
+    await editorAction(page, '阅读模式')
+    await expect(page.locator('.annotation-mark')).toHaveText('中文组合')
+    await page.getByRole('link', { name: '查看全部伏笔', exact: true }).click()
+    await expect(page.locator('.foreshadowing-entry')).toContainText('旧钟伏笔')
+    await page.getByRole('link', { name: '返回作品', exact: true }).click()
+
+    await editorAction(page, '导出')
+    const exporter = page.getByRole('dialog', { name: '导出编辑稿' })
+    await exporter.getByRole('radio', { name: 'Markdown', exact: true }).check()
+    const mdFile = join(root, '导出文稿.md')
+    await Promise.all([
+      exporter.getByRole('button', { name: '开始导出', exact: true }).click(),
+      chooseFile(app.pid, undefined, mdFile),
+    ])
+    await expect(exporter).toBeHidden()
+    await expect.poll(() => readFile(mdFile, 'utf8').catch(() => null)).toContain('中文组合。第二段伏笔线索。')
+
+    await editorAction(page, '导出')
+    await expect(exporter).toBeVisible()
+    await exporter.getByRole('radio', { name: 'DOCX', exact: true }).check()
+    const docxFile = join(root, '导出文稿.docx')
+    await Promise.all([
+      exporter.getByRole('button', { name: '开始导出', exact: true }).click(),
+      chooseFile(app.pid, undefined, docxFile),
+    ])
+    await expect(exporter).toBeHidden()
+    await expect.poll(async () => {
+      const buf = await readFile(docxFile).catch(() => null)
+      return buf ? buf.subarray(0, 2).toString('ascii') : null
+    }).toBe('PK')
+  } finally {
+    try { await app?.close() } finally { await rm(root, { recursive: true, force: true, maxRetries: 5 }) }
+  }
+})
+
+test('WebView2 保留主题、离线语言切换、F11 全屏、后台关闭、快捷键与存储位置回滚', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'new-world-webview2-shell-'))
+  let app
+  try {
+    await settings(root)
+    app = await start(root)
+    let page = await app.firstWindow()
+    await expect(page.locator('#main')).toContainText('最近项目')
+
+    // Theme + Capture shortcut + Window maximize & F11 fullscreen
+    await page.evaluate(() => window.newWorldDesktop.setWindowTheme('dark'))
+    expect(JSON.parse(await readFile(join(root, 'NewWorld-appearance.json'), 'utf8'))).toMatchObject({ theme: 'dark' })
+    const shortcut = await page.evaluate(() => window.newWorldDesktop.setCaptureShortcut('Control+Alt+M'))
+    expect(shortcut).toMatchObject({ ok: true, state: { shortcut: 'Control+Alt+M' } })
+    expect(JSON.parse(await readFile(join(root, 'NewWorld-capture.json'), 'utf8'))).toMatchObject({ shortcut: 'Control+Alt+M' })
+
+    expect(await page.evaluate(() => window.newWorldDesktop.isFullScreen())).toBe(false)
+    await page.keyboard.press('F11')
+    await expect.poll(() => page.evaluate(() => window.newWorldDesktop.isFullScreen())).toBe(true)
+    await page.keyboard.press('F11')
+    await expect.poll(() => page.evaluate(() => window.newWorldDesktop.isFullScreen())).toBe(false)
+
+    // Secondary reading window
+    await page.locator('#writing-link').click()
+    await startWork(page)
+    await page.getByRole('textbox', { name: '作品名', exact: true }).fill('窗口对照验证')
+    await page.getByRole('button', { name: '创建小说', exact: true }).click()
+    await expect(page.getByRole('textbox', { name: '章节正文', exact: true })).toBeVisible()
+    const compareHash = await page.evaluate(() => new Promise((resolve, reject) => {
+      const [, library, bookId, editionId] = location.hash.match(/^#\/(original|reference)\/([0-9a-f-]{36})\/([0-9a-f-]{36})/) ?? []
+      const req = indexedDB.open('new-world-library')
+      req.onerror = () => reject(req.error)
+      req.onsuccess = () => {
+        const db = req.result
+        const tx = db.transaction('chapters', 'readonly')
+        const keys = tx.objectStore('chapters').getAllKeys()
+        keys.onsuccess = () => {
+          const match = keys.result.find(([l, b, e]) => l === library && b === bookId && e === editionId)
+          db.close()
+          resolve(match ? `#/compare/${match[0]}/${match[1]}/${match[2]}/${match[3]}` : '')
+        }
+        keys.onerror = () => { db.close(); reject(keys.error) }
+      }
+    }))
+    expect(compareHash).toMatch(/^#\/compare\/original\//)
+    const [readingWindow] = await Promise.all([
+      app.waitForEvent('window'),
+      page.evaluate((hash) => window.newWorldDesktop.openReadingWindow(hash), compareHash),
+    ])
+    await expect(readingWindow.locator('#main')).toBeVisible()
+    await readingWindow.close().catch(() => {})
+
+    // Language switch & offline reload persistence
+    await page.evaluate(() => { location.hash = '#/settings/general' })
+    const general = page.locator('.settings-panel[data-category="general"]')
+    await general.getByRole('combobox').selectOption('en')
+    await general.getByRole('button', { name: '切换并重启' }).click()
+    await expect(page.locator('#main')).toContainText('General', { timeout: 15_000 })
+    await page.evaluate(() => { location.hash = '#/settings/general' })
+    await general.getByRole('combobox').selectOption('zh-CN')
+    await general.getByRole('button', { name: 'Apply and restart' }).click()
+    await expect(page.locator('#main')).toContainText('常规', { timeout: 15_000 })
+
+    // Close behavior: background hides without exiting, then restore quit
+    expect(await page.evaluate(() => window.newWorldDesktop.setCloseBehavior('background'))).toBe('background')
+    await page.evaluate(() => window.newWorldDesktop.closeWindow())
+    await expect.poll(() => page.evaluate(() => window.newWorldDesktop.getCloseBehavior())).toBe('background')
+    expect(await page.evaluate(() => window.newWorldDesktop.setCloseBehavior('quit'))).toBe('quit')
+
+    await app.close()
+    app = undefined
+
+    // Storage location move failure rollback keeps original library intact
+    const occupied = join(root, '非空冲突目录')
+    await mkdir(occupied, { recursive: true })
+    await writeFile(join(occupied, 'keep.txt'), 'keep')
+    await writeFile(join(root, 'NewWorld-tauri-location.json'), JSON.stringify({
+      current: { root: join(root, 'NewWorld'), snapshot: null },
+      pending: { root: occupied, snapshot: '11111111-1111-4111-8111-111111111111' },
+      problem: null,
+    }))
+    app = await start(root)
+    page = await app.firstWindow()
+    await expect(page.locator('#main')).toContainText('最近项目')
+    expect(await page.evaluate(() => window.newWorldDesktop.getStorageLocation()))
+      .toMatchObject({ path: join(root, 'NewWorld'), custom: false, problem: expect.any(String) })
+    expect(await readFile(join(occupied, 'keep.txt'), 'utf8')).toBe('keep')
+  } finally {
+    try { await app?.close() } finally { await rm(root, { recursive: true, force: true, maxRetries: 5 }) }
   }
 })

@@ -23,6 +23,10 @@ pub fn run(webview: &Webview) {
         let spelling = std::env::var_os("NEW_WORLD_TAURI_SPELLING_SMOKE").is_some();
         let reminders = std::env::var_os("NEW_WORLD_TAURI_REMINDERS_SMOKE").is_some();
         let test_project = std::env::var_os("NEW_WORLD_TAURI_PROJECT_SMOKE").is_some();
+        let parity_mode = std::env::var("NEW_WORLD_TAURI_PARITY_SMOKE")
+            .ok()
+            .map(Value::String)
+            .unwrap_or(Value::Null);
         let keep_open = std::env::var_os("NEW_WORLD_TAURI_NATIVE_SMOKE")
             .is_some_and(|mode| mode == "keep-open");
         let web_site = std::env::var("NEW_WORLD_TAURI_WEB_SMOKE_SITE")
@@ -34,7 +38,7 @@ pub fn run(webview: &Webview) {
             .map(Value::String)
             .unwrap_or(Value::Null);
         let _ = webview.eval(format!(
-            "{{ {library}\n {print}\n {web_panes}\n {project}\n const testPdf = {pdf};\n const testLocalApi = {local_api};\n const testDock = {dock};\n const testSpelling = {spelling};\n const testReminders = {reminders};\n const testProject = {test_project};\n const testCredentialProfile = {credential_profile};\n const keepOpen = {keep_open};\n const webSite = {web_site};\n {probe}\n }}"
+            "{{ {library}\n {print}\n {web_panes}\n {project}\n const testPdf = {pdf};\n const testLocalApi = {local_api};\n const testDock = {dock};\n const testSpelling = {spelling};\n const testReminders = {reminders};\n const testProject = {test_project};\n const testParity = {parity_mode};\n const testCredentialProfile = {credential_profile};\n const keepOpen = {keep_open};\n const webSite = {web_site};\n {probe}\n }}"
         ));
     }
 }

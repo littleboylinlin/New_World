@@ -17,15 +17,17 @@ function environment(root) {
   return { ...process.env, NEW_WORLD_ELECTRON_TEST_APP_DATA: root, NEW_WORLD_DISABLE_INTRO: '1' }
 }
 
+const electronFlags = process.platform === 'linux' ? ['--no-sandbox', '--disable-gpu'] : []
+
 export async function seedElectron(root, providerUrl, { paragraphs = false } = {}) {
   const env = environment(root)
   if (providerUrl) Object.assign(env, { NEW_WORLD_TEST_CREDENTIALS: '1', NEW_WORLD_TEST_PROVIDER_URL: providerUrl })
   if (paragraphs) env.NEW_WORLD_TEST_MANUSCRIPT = 'paragraphs'
-  await exec(electronBinary, [fixture], { env, timeout: 30_000 })
+  await exec(electronBinary, [...electronFlags, fixture], { env, timeout: 30_000 })
 }
 
 export function startElectron(root) {
-  return _electron.launch({ executablePath: electronBinary, args: ['.'], env: environment(root) })
+  return _electron.launch({ executablePath: electronBinary, args: [...electronFlags, '.'], env: environment(root) })
 }
 
 export async function exportElectron(root) {
@@ -33,7 +35,7 @@ export async function exportElectron(root) {
   const prior = await readFile(path).catch((problem) => {
     if (problem.code !== 'ENOENT') throw problem
   })
-  const app = spawn(electronBinary, ['.'], { env: environment(root), stdio: ['ignore', 'ignore', 'inherit'] })
+  const app = spawn(electronBinary, [...electronFlags, '.'], { env: environment(root), stdio: ['ignore', 'ignore', 'inherit'] })
   const exited = once(app, 'exit')
   try {
     await expect.poll(async () => {

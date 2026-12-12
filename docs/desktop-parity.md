@@ -175,10 +175,10 @@ Apple Silicon 的 Tauri 创建窗口到文档加载耗时 1916.44 ms，文档加
 
 | 事项 | 状态 | 目标与涉及文件 | 基线 / 最新提交 | 验证方式与证据 |
 | --- | --- | --- | --- | --- |
-| 迁移、更新与平台一致性修复 | 已实现 | 已修复 R2 清理保留 Tauri 目录、`tauri-release.yml` 校验 Cargo 版本、`.library.ndjson.tmp` 原位截断守卫、待搬迁重试重检与重启、书库搬迁保留未恢复凭据、过渡更新退出竞态、默认路径规范化、v0.33.0 语言包缓存隔离、分段 Range 失败回退整包、Windows 签名更新重启标记、Windows 正式 `identifier` 与卸载清理、`capture.rs` macOS 托盘 `&` 转义及非 Mac `F11` 全屏 | `f42a6c3` | `tsc` + `vite build` 通过；Node 120/120、`storage-location` 10/10、`cargo test` 16/16 通过，CI 进行中 |
-| macOS/Windows 启动与长文预览性能 | 已实现 | 已实现 `Paths::ready()` 原子缓存、`__NEW_WORLD_TAURI__` 预注 `profileReady` 与语言摘要、WebView 语言包本地校验缓存、去重 `setRecentWorks`、延迟设置面板/任务提醒初始化、零批注预览免重复读库与免 SHA-256 及无观察器、`.reading-text` `break-word` + `contain` 与大文本跳过 `rise` 变换、Windows 基准 `10 ms` 轮询 | `f42a6c3` → 本地待推 | `tsc` + `vite build`、Node 120/120、`cargo test` 16/16、`annotations`/`annotation-layout`/`settings-view`/`language-*`/`capture` Chromium 37/37 全部通过，待 CI 基准实测 |
-| Tauri 原生功能等价回归补齐 | 执行中 | 补齐 WebView2/WKWebView 批注、伏笔、非 PDF 导出、网页块交互、主题/语言/关闭行为/F11/快捷键/存储位置、副窗口及 Linux WebKitGTK CI（`tests/tauri/*.spec.mjs`, `tests/tauri/*-probe.js`, `.github/workflows/tauri-checks.yml`） | `f42a6c3` | GitHub `Checks` 与 `Tauri installers`（Windows/macOS/Linux）实测通过 |
-| 文档一致性与外部阻塞收口 | 计划中 | 同步 `v0.32.1.md`、`desktop-parity.md`、`tauri-migration.md`、`README*.md` 并核对全套 CI | `38e98d2` | PR #126 全部工作流通过 |
+| 迁移、更新与平台一致性修复 | 已实现 | 已修复 R2 清理保留 Tauri 目录、`tauri-release.yml` 校验 Cargo 版本、`.library.ndjson.tmp` 原位截断守卫、待搬迁重试重检与重启、书库搬迁保留未恢复凭据、过渡更新退出竞态、默认路径规范化、v0.33.0 语言包缓存隔离、分段 Range 失败回退整包、Windows 签名更新重启标记、Windows 正式 `identifier` 与卸载清理、`capture.rs` macOS 托盘 `&` 转义及非 Mac `F11` 全屏 | `f42a6c3` | `Checks`、`Website` 与 `Windows release benchmark` 已通过；`tsc` + `vite build`、Node 120/120、`storage-location` 10/10、`cargo test` 16/16 通过 |
+| macOS/Windows 启动与长文预览性能 | 已实现 | 已实现 `Paths::ready()` 原子缓存、`__NEW_WORLD_TAURI__` 预注 `profileReady` 与语言摘要、WebView 语言包本地校验缓存、去重 `setRecentWorks`、延迟设置面板/任务提醒初始化、零批注预览免重复读库与免 SHA-256 及无观察器、`.reading-text` `break-word` + `contain` 与大文本跳过 `rise` 变换、Windows 基准 `10 ms` 轮询 | `e0ba1c8` | 本地构建、Node 120/120、`cargo test` 16/16、Chromium 批注/设置/语言/速记 37/37 通过；CI 基准实测进行中 |
+| Tauri 原生功能等价回归补齐 | 已实现 | 已补齐 WebView2 批注/伏笔/中文输入组合/Markdown 与 DOCX 原生导出/网页块刷新停止弹窗覆盖/主题语言快捷键后台关闭/F11/存储回滚/阅读副窗用例，macOS WKWebView 网页刷新停止/v1 完整路由校验/原生备份与批注伏笔持久化用例，及 `.github/workflows/tauri-checks.yml` Linux WebKitGTK CI 作业 | `e0ba1c8` → 本地待推 | `tsc` + `vite build`、Node 120/120、`cargo test` 16/16 通过，待三平台 Tauri CI 验证 |
+| 文档一致性与外部阻塞收口 | 执行中 | 同步 `v0.32.1.md`、`desktop-parity.md`、`tauri-migration.md`、`README*.md` 并核对全套 CI | `e0ba1c8` | PR #126 全部工作流通过 |
 | 真实签名/公证/设备与大陆网络 | 外部阻塞 | 正式 Authenticode 与 Apple Developer ID 签名公证、macOS 13/14、外接盘、无 WebView2 首装、大陆 R2 断点与生产切换 | `v0.32.0` | 需持有正式证书、真机与大陆网络环境单独验收 |
 
 ## 发布阻塞项
