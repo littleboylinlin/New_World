@@ -23,6 +23,13 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
+      - name: Require the persistent updater key pair
+        env:
+          HAS_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          HAS_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY != '' }}
+        run: |
+          [[ "$HAS_PRIVATE_KEY" == true ]] || { echo "::error::Missing TAURI_SIGNING_PRIVATE_KEY"; exit 1; }
+          [[ "$HAS_PUBLIC_KEY" == true ]] || { echo "::error::Missing TAURI_UPDATER_PUBLIC_KEY"; exit 1; }
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
@@ -73,13 +80,15 @@ jobs:
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.TAURI_WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $pfx = Join-Path $env:RUNNER_TEMP 'windows-signing.pfx'
-          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
           try {
-            $password = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
-            $certificate = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password | Where-Object HasPrivateKey | Select-Object -First 1
-            if (!$certificate) { throw 'No Windows signing certificate was installed' }
-            $env:TAURI_WINDOWS_CERTIFICATE_THUMBPRINT = $certificate.Thumbprint
+            if ($env:WINDOWS_CERTIFICATE) {
+              $pfx = Join-Path $env:RUNNER_TEMP 'windows-signing.pfx'
+              [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+              $password = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+              $certificate = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password | Where-Object HasPrivateKey | Select-Object -First 1
+              if (!$certificate) { throw 'No Windows signing certificate was installed' }
+              $env:TAURI_WINDOWS_CERTIFICATE_THUMBPRINT = $certificate.Thumbprint
+            }
             node scripts/tauri-release.mjs config "$env:RUNNER_TEMP/signed.json"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             npm run build:tauri -- --ci --config "$env:RUNNER_TEMP/signed.json" --bundles nsis
@@ -87,9 +96,9 @@ jobs:
             node scripts/tauri-release.mjs collect "$env:RELEASE_TAG" "$env:RUNNER_TEMP/assets"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $installer = Get-ChildItem "$env:RUNNER_TEMP/assets/*-setup.exe"
-            if ((Get-AuthenticodeSignature -FilePath $installer.FullName).Status -ne 'Valid') { throw 'NSIS installer signature is invalid' }
+            if ($certificate -and (Get-AuthenticodeSignature -FilePath $installer.FullName).Status -ne 'Valid') { throw 'NSIS installer signature is invalid' }
           } finally {
-            Remove-Item $pfx -ErrorAction SilentlyContinue
+            if ($pfx) { Remove-Item $pfx -ErrorAction SilentlyContinue }
             if ($certificate) { Remove-Item "Cert:\CurrentUser\My\$($certificate.Thumbprint)" -ErrorAction SilentlyContinue }
           }
       - if: runner.os == 'macOS'
@@ -106,12 +115,21 @@ jobs:
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
         run: |
-          test -n "$APPLE_CERTIFICATE" && test -n "$APPLE_ID" && test -n "$APPLE_PASSWORD" && test -n "$APPLE_TEAM_ID"
+          if [[ -z "$APPLE_CERTIFICATE" ]]; then
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+            export APPLE_SIGNING_IDENTITY='-'
+          else
+            : "${APPLE_SIGNING_IDENTITY:?}" "${APPLE_ID:?}" "${APPLE_PASSWORD:?}" "${APPLE_TEAM_ID:?}"
+          fi
           node scripts/tauri-release.mjs config "$RUNNER_TEMP/signed.json"
           npm run build:tauri -- --ci --config "$RUNNER_TEMP/signed.json" --bundles app,dmg
           app='src-tauri/target/release/bundle/macos/New World.app'
           codesign --verify --strict --deep "$app"
-          xcrun stapler validate "$app"
+          if [[ "$APPLE_SIGNING_IDENTITY" == '-' ]]; then
+            codesign -dv "$app" 2>&1 | grep -Fx 'Signature=adhoc'
+          else
+            xcrun stapler validate "$app"
+          fi
           node scripts/tauri-release.mjs collect "$RELEASE_TAG" "$RUNNER_TEMP/assets"
       - uses: actions/upload-artifact@v6
         with:

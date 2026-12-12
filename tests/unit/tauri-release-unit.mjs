@@ -82,6 +82,26 @@ test('Signed Tauri release config keeps the Electron application identifier on b
     assert.equal(win.identifier, 'com.littleboylinlin.newworld')
     assert.equal(mac.productName, 'New World')
     assert.equal(mac.identifier, 'com.littleboylinlin.newworld')
+    assert.equal(win.bundle.windows.certificateThumbprint, 'a'.repeat(40))
+    assert.equal(mac.bundle.macOS.signingIdentity, process.env.APPLE_SIGNING_IDENTITY)
+    delete process.env.TAURI_WINDOWS_CERTIFICATE_THUMBPRINT
+    delete process.env.APPLE_SIGNING_IDENTITY
+    for (const platform of ['win32', 'darwin']) {
+      await signingConfig(winFile, platform)
+      const config = JSON.parse(await readFile(winFile, 'utf8'))
+      assert.equal(config.identifier, win.identifier)
+      assert.equal(config.bundle.createUpdaterArtifacts, true)
+      assert.equal(config.plugins.updater.pubkey, process.env.TAURI_UPDATER_PUBLIC_KEY)
+      assert.equal(config.plugins.updater.requireSignedVersion, true)
+      if (platform === 'win32') {
+        assert.equal(config.bundle.windows, undefined)
+        assert.equal(config.plugins.updater.windows.installMode, 'quiet')
+      } else assert.equal(config.bundle.macOS.signingIdentity, '-')
+    }
+    delete process.env.TAURI_SIGNING_PRIVATE_KEY
+    await assert.rejects(signingConfig(winFile, 'win32'), /TAURI_SIGNING_PRIVATE_KEY/)
+    delete process.env.TAURI_UPDATER_PUBLIC_KEY
+    await assert.rejects(signingConfig(macFile, 'darwin'), /TAURI_UPDATER_PUBLIC_KEY/)
   } finally {
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[key]

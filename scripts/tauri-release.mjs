@@ -130,14 +130,16 @@ export async function signingConfig(path, platform = process.platform) {
   }
   if (platform === 'win32') {
     const thumbprint = process.env.TAURI_WINDOWS_CERTIFICATE_THUMBPRINT?.trim()
-    if (!thumbprint || !/^[0-9A-Fa-f]{40}$/.test(thumbprint)) throw new Error('A Windows signing certificate must be installed')
-    config.bundle.windows = { certificateThumbprint: thumbprint, digestAlgorithm: 'sha256', timestampUrl: 'http://timestamp.digicert.com' }
+    if (thumbprint && !/^[0-9A-Fa-f]{40}$/.test(thumbprint)) throw new Error('Invalid Windows certificate thumbprint')
+    if (thumbprint) config.bundle.windows = { certificateThumbprint: thumbprint, digestAlgorithm: 'sha256', timestampUrl: 'http://timestamp.digicert.com' }
     config.plugins.updater.windows = { installMode: 'quiet' }
   }
   if (platform === 'darwin') {
-    if (!process.env.APPLE_SIGNING_IDENTITY?.startsWith('Developer ID Application:')) {
-      throw new Error('A Developer ID Application certificate is required')
+    const signingIdentity = process.env.APPLE_SIGNING_IDENTITY?.trim() || '-'
+    if (signingIdentity !== '-' && !signingIdentity.startsWith('Developer ID Application:')) {
+      throw new Error('Invalid macOS signing identity')
     }
+    config.bundle.macOS = { signingIdentity }
   }
   await writeFile(path, JSON.stringify(config))
 }
