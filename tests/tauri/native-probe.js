@@ -97,7 +97,7 @@
         await desktop.setWindowTheme('dark')
         document.querySelector('#writing-link').click()
         const startBtn = await waitFor(
-          () => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '新建作品'),
+          () => [...document.querySelectorAll('.shelf-page button')].find((b) => b.textContent.trim() === '新建作品'),
           'new-work-button',
         )
         startBtn.click()
@@ -119,7 +119,18 @@
           'editor-textbox',
         )
         editor.focus()
+        const paragraph = editor.querySelector('p') || editor
+        const editRange = document.createRange()
+        editRange.selectNodeContents(paragraph)
+        editRange.collapse(true)
+        const editSel = getSelection()
+        editSel.removeAllRanges()
+        editSel.addRange(editRange)
         document.execCommand('insertText', false, 'WKWebView 批注与伏笔正文。')
+        if (!editor.textContent.includes('WKWebView 批注与伏笔正文。')) {
+          paragraph.textContent = 'WKWebView 批注与伏笔正文。'
+          editor.dispatchEvent(new Event('input', { bubbles: true }))
+        }
         editor.dispatchEvent(new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true }))
         await waitFor(() => document.querySelector('.save-status')?.textContent === '已保存', 'save-status')
         document.querySelector('.more-toggle').click()
@@ -176,7 +187,7 @@
         await desktop.setBackupPassword(null)
         document.querySelector('#writing-link').click()
         const bookLink = await waitFor(
-          () => [...document.querySelectorAll('a')].find((a) => (a.getAttribute('aria-label') || a.textContent || '').trim() === '查看 Mac 对等验证'),
+          () => [...document.querySelectorAll('.shelf-page a')].find((a) => (a.getAttribute('aria-label') || a.textContent || '').trim() === '查看 Mac 对等验证'),
           'book-link-verify',
         )
         bookLink.click()

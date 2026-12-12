@@ -10,7 +10,7 @@ import { chromium, expect, test } from '@playwright/test'
 import { desktopBookChatFlow } from '../desktop/book-chat-flow.mjs'
 import { desktopStoryAiFlow } from '../desktop/story-ai-flow.mjs'
 import { openWebPane, partitionFiles, startSite, webAttachment } from '../desktop/web-helpers.mjs'
-import { editWorkInformation, editorAction, openVersion, workAction } from '../editor-helpers.mjs'
+import { editWorkInformation, editorAction, openSidePanel, openVersion, workAction } from '../editor-helpers.mjs'
 import { fakeAiService } from '../helpers/fake-ai.mjs'
 import { startWork } from '../navigation-helpers.mjs'
 import { measureTyping, writingMotionFlow } from '../writing-motion-helpers.mjs'
@@ -621,10 +621,10 @@ test('WebView2 支持中文输入组合、批注、伏笔、非 PDF 导出与重
     await annotationDialog.getByLabel('批注内容').fill('WebView2 原生批注')
     await annotationDialog.getByRole('button', { name: '保存批注' }).click()
     await expect(page.locator('.annotation-mark')).toHaveText('中文组合')
-    await page.locator('.annotation-manager summary').click()
-    await page.getByRole('button', { name: '全部改为行间预览' }).click()
+    await openSidePanel(page, '批注')
+    await page.getByRole('button', { name: '全部改为行间批注', exact: true }).click()
     await expect(page.locator('.annotation-inline')).toContainText('WebView2 原生批注')
-    await page.getByRole('button', { name: '全部改为文字标记' }).click()
+    await page.getByRole('button', { name: '全部改为文字标记', exact: true }).click()
     await expect(page.locator('.annotation-mark')).toHaveText('中文组合')
 
     await workAction(page, '伏笔箱')
@@ -648,6 +648,7 @@ test('WebView2 支持中文输入组合、批注、伏笔、非 PDF 导出与重
     await workAction(page, '伏笔箱')
     await expect(page.locator('.foreshadowing-entry')).toContainText('旧钟伏笔')
     await page.getByRole('link', { name: /^返回(作品|章节)$/ }).click()
+    await openVersion(page, '初稿')
 
     await editorAction(page, '导出')
     const exporter = page.getByRole('dialog', { name: '导出编辑稿' })
