@@ -114,6 +114,23 @@ impl Paths {
         !self.pending_in_electron && load_json(&self.native.join(MARKER))["status"] == "ready"
     }
 
+    fn fresh_profile(&self) -> Result<bool, String> {
+        if self.profile != self.default_profile {
+            return Ok(false);
+        }
+        for name in [
+            "IndexedDB",
+            "Local Storage",
+            "NewWorld-tauri-import",
+            "NewWorld-migration",
+        ] {
+            if self.profile.join(name).try_exists().map_err(error)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     pub fn migration_call(&self, method: &str, args: &[Value]) -> Result<Value, String> {
         let mut snapshot = self.migration.lock().map_err(error)?;
         let marker = self.native.join(MARKER);
@@ -133,20 +150,7 @@ impl Paths {
                 }
                 Some("importing") => {}
                 _ if marker.try_exists().map_err(error)? => return Err("profile-marker".into()),
-                _ if matches!(fs::symlink_metadata(&export), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
-                    && self.profile == self.default_profile
-                    && !self.profile.join("IndexedDB").try_exists().map_err(error)?
-                    && !self
-                        .profile
-                        .join("Local Storage")
-                        .try_exists()
-                        .map_err(error)?
-                    && !self
-                        .profile
-                        .join("NewWorld-tauri-import")
-                        .try_exists()
-                        .map_err(error)? =>
-                {
+                _ if self.fresh_profile()? => {
                     let mut ready = json!({ "status": "ready" });
                     if cfg!(target_os = "macos") {
                         ready["localWebKitStorage"] = true.into();
@@ -221,6 +225,9 @@ impl Paths {
                 verified.bytes(id, offset, length)
             }
             ("legacyFinish", []) => {
+                verified
+                    .confirm_current(&self.profile.join(EXPORT))
+                    .map_err(|_| "legacy-export-invalid")?;
                 let mut ready = json!({ "status": "ready", "importedSha256": verified.checksum });
                 if cfg!(target_os = "macos") {
                     ready["localWebKitStorage"] = true.into();

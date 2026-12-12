@@ -35,6 +35,7 @@ async function exportProfile(profile, version, session, appData, safeStorage, lo
     await file.writeFile(bytes)
   }
   try {
+    await session.flushStorageData()
     await write({ kind: 'header', format: 'NewWorld', schema: 1, sourceVersion: version })
     reader = new WebContentsView({
       webPreferences: {
@@ -82,8 +83,9 @@ async function exportProfile(profile, version, session, appData, safeStorage, lo
   } finally {
     if (listening) ipcMain.removeHandler(channel)
     if (reader && !reader.webContents.isDestroyed()) reader.webContents.close()
+    // Only the successful rename clears the in-progress file. On failure Tauri
+    // must not import an older, valid snapshot that predates the latest edits.
     await file.close()
-    await rm(temp, { force: true })
   }
 }
 

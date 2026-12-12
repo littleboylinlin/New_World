@@ -68,6 +68,7 @@ pub struct Snapshot {
     binaries: HashMap<Uuid, Vec<Chunk>>,
     pub manifest: Value,
     pub checksum: String,
+    footer: u64,
 }
 
 fn next_line(file: &mut BufReader<File>, line: &mut Vec<u8>) -> Result<bool, String> {
@@ -90,11 +91,39 @@ fn entry(line: &[u8]) -> Result<Entry, String> {
 }
 
 impl Snapshot {
-    pub fn open(path: &Path) -> Result<Self, String> {
+    fn published(path: &Path) -> Result<BufReader<File>, String> {
+        if path
+            .with_file_name(".library.ndjson.tmp")
+            .try_exists()
+            .map_err(error)?
+        {
+            return Err("Electron has not finished exporting the latest library".into());
+        }
         if !fs::symlink_metadata(path).map_err(error)?.is_file() {
             return Err("Invalid migration file".into());
         }
-        let mut file = BufReader::new(File::open(path).map_err(error)?);
+        Ok(BufReader::new(File::open(path).map_err(error)?))
+    }
+
+    // Electron publishes by atomic rename. Reopen by path so an old handle cannot
+    // acknowledge an export superseded while IndexedDB was being restored.
+    pub fn confirm_current(&self, path: &Path) -> Result<(), String> {
+        let mut file = Self::published(path)?;
+        file.seek(SeekFrom::Start(self.footer)).map_err(error)?;
+        let mut line = Vec::new();
+        next_line(&mut file, &mut line)?;
+        match entry(&line)? {
+            Entry::Checksum { sha256 }
+                if sha256 == self.checksum && !next_line(&mut file, &mut line)? =>
+            {
+                Ok(())
+            }
+            _ => Err("A newer migration export is available".into()),
+        }
+    }
+
+    pub fn open(path: &Path) -> Result<Self, String> {
+        let mut file = Self::published(path)?;
         let mut line = Vec::new();
         let mut hash = Sha256::new();
         let mut rows = Vec::new();
@@ -149,6 +178,7 @@ impl Snapshot {
             }
             position += line.len() as u64;
         };
+        let footer = position + line.len() as u64;
         next_line(&mut file, &mut line)?;
         let checksum = format!("{:x}", hash.finalize());
         match entry(&line)? {
@@ -162,6 +192,7 @@ impl Snapshot {
             binaries,
             manifest,
             checksum,
+            footer,
         })
     }
 
@@ -236,6 +267,18 @@ mod tests {
         let contents = format!("{payload}{footer}\n");
         fs::write(&path, &contents).unwrap();
         let mut snapshot = Snapshot::open(&path).unwrap();
+        snapshot.confirm_current(&path).unwrap();
+        let temp = path.with_file_name(".library.ndjson.tmp");
+        fs::write(&temp, "partial").unwrap();
+        assert!(snapshot.confirm_current(&path).is_err());
+        assert!(Snapshot::open(&path).is_err());
+        fs::remove_file(temp).unwrap();
+        let updated = payload.replace("book", "edit");
+        let other_footer = serde_json::json!({"kind": "checksum", "sha256": format!("{:x}", Sha256::digest(&updated))});
+        fs::write(&path, format!("{updated}{other_footer}\n")).unwrap();
+        assert!(Snapshot::open(&path).is_ok());
+        assert!(snapshot.confirm_current(&path).is_err());
+        fs::write(&path, &contents).unwrap();
         assert_eq!(snapshot.row(0).unwrap()[1], "book");
         assert_eq!(snapshot.bytes(Uuid::nil(), 0, 1).unwrap(), "AQ==");
         fs::write(
