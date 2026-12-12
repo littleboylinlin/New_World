@@ -648,7 +648,7 @@ test('WebView2 支持中文输入组合、批注、伏笔、非 PDF 导出与重
     await workAction(page, '伏笔箱')
     await expect(page.locator('.foreshadowing-entry')).toContainText('旧钟伏笔')
     await page.getByRole('link', { name: /^返回(作品|章节)$/ }).click()
-    await openVersion(page, '初稿')
+    await expect(page.locator('.more-toggle')).toBeVisible()
 
     await editorAction(page, '导出')
     const exporter = page.getByRole('dialog', { name: '导出编辑稿' })
