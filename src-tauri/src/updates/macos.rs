@@ -108,6 +108,17 @@ fn signature_requirement(app: &Path, candidate: &Path) -> Result<String> {
         .ok_or_else(|| "The installed application has no designated signing requirement".into())
 }
 
+fn valid_signature(candidate: &Path, requirement: &str) -> Result<bool> {
+    // codesign treats -R as a file path unless the expression begins with '='.
+    Ok(Command::new("/usr/bin/codesign")
+        .args(["--verify", "--strict", "--deep", "-R"])
+        .arg(format!("={requirement}"))
+        .arg(candidate)
+        .status()
+        .map_err(error)?
+        .success())
+}
+
 fn verify(app: &Path, candidate: &Path, executable: &OsStr, version: &str) -> Result<String> {
     if read_metadata(candidate, "CFBundleIdentifier")? != read_metadata(app, "CFBundleIdentifier")?
         || read_metadata(candidate, "CFBundleShortVersionString")? != version
@@ -130,13 +141,7 @@ fn verify(app: &Path, candidate: &Path, executable: &OsStr, version: &str) -> Re
         return Err("The update is for another Mac architecture".into());
     }
     let requirement = signature_requirement(app, candidate)?;
-    let status = Command::new("/usr/bin/codesign")
-        .args(["--verify", "--strict", "--deep", "-R"])
-        .arg(&requirement)
-        .arg(candidate)
-        .status()
-        .map_err(error)?;
-    if !status.success() {
+    if !valid_signature(candidate, &requirement)? {
         return Err("The update is not signed by the installed application’s publisher".into());
     }
     Ok(requirement)
@@ -448,13 +453,7 @@ mod tests {
         let new = sign("new");
         let requirement = signature_requirement(&old, &new).unwrap();
         for path in [&new, &old] {
-            let valid = Command::new("/usr/bin/codesign")
-                .args(["--verify", "--strict", "--deep", "-R"])
-                .arg(&requirement)
-                .arg(path)
-                .status()
-                .unwrap()
-                .success();
+            let valid = valid_signature(path, &requirement).unwrap();
             assert_eq!(valid, path == &new);
         }
     }
