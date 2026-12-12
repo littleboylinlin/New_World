@@ -16,7 +16,7 @@
 | `ai-store.cjs` | Rust 原样读取客户端、令牌哈希和审计数据。与 loopback 服务一并验收。 |
 | `backup.cjs` | Rust 保存、读取、列目录、保留计划及确认删除，官方 dialog / opener 选路径及显示文件夹。沿用原 ZIP 和前端加密格式。 |
 | `build-macos.mjs` | Tauri CLI 打包 app/DMG，按架构构建。 |
-| `build-windows.mjs` | Tauri CLI + NSIS，检查 x64、WebView2 引导程序、安装位置及覆盖安装。 |
+| `build-windows.mjs` | Tauri CLI + NSIS，检查 x64、内置 WebView2 离线安装程序（`offlineInstaller`）、安装位置及覆盖安装。 |
 | `capture.cjs` | 官方 global-shortcut、Rust 快捷键校验和速记窗口/最近作品菜单。 |
 | `cleanup.cjs` | Rust 按现有语言包命名规则清理过期缓存。WebView 缓存与 Electron profile 分开管理。 |
 | `close-behavior.cjs` | Rust 读写原设置，拦截关闭并等待渲染器完成保存，支持后台驻留。 |
@@ -164,6 +164,10 @@ macOS 原位置切换用例还需要 `NEW_WORLD_ELECTRON_TRANSITION_DMG` 和 `NE
 
 | 环境和提交 | 结果 |
 | --- | --- |
+| 实际安装的 WebView2，`6ed968c` | 15 项 WebView2 原生用例（含中文输入组合、批注、伏笔、Markdown 与 DOCX 原生保存、网页块刷新/停止/遮罩快照、暗色主题、离线中/英文切换、`F11` 全屏、`openReadingWindow` 对照窗、留后台及存储冲突回滚）与 16 项 Rust 测试全部通过；另验证拒装到书库、原路径过渡版换壳（`retire_bridge` 清除旧卸载器并保留关联）、就地 `/UPDATE` 与桌面快捷方式向导。 [Windows runner](https://github.com/littleboylinlin/New_World/actions/runs/48975261610/job/150635156510) |
+| 实际安装的 WKWebView，`6ed968c` | Apple Silicon 与 Intel 各通过全部 13 项 WKWebView 原生用例（含网页块刷新/停止、v1 完整路由校验、原生备份与批注/伏笔持久化、暗色主题与语言切换）、17 项 Rust 测试及 8 项独立 WebKit 编辑用例。 [Apple Silicon](https://github.com/littleboylinlin/New_World/actions/runs/48975261610/job/150635156850) · [Intel](https://github.com/littleboylinlin/New_World/actions/runs/48975261610/job/150635156743) |
+| 实际 WebKitGTK，Linux amd64，`6ed968c` | Linux CI 通过 9 项原生 WebKitGTK 用例及 13 项 Rust 测试。 [Linux runner](https://github.com/littleboylinlin/New_World/actions/runs/48975261610/job/150635156729) |
+| GitHub Checks，`6ed968c` | 120 项 Node 单测、460 项 Chromium、64 项浏览器 WebKit、10 项 Electron 网页块、22 项 Windows Electron 与两侧 macOS 各 13 项 Electron 安装回归全部通过。 [完整回归](https://github.com/littleboylinlin/New_World/actions/runs/48975261613) |
 | 实际 WebKitGTK，`6ccfaca` | 9 项原生用例、6 项 Rust 测试及 24 项批注、备份和工程 Chromium 用例通过。另从真实迁移书库的「下载原文件」进入 GTK 保存对话框，保存的 300,021 字节与旧原稿逐字节一致。 |
 | 实际安装的 WKWebView，Apple Silicon，`0348ba3` | 12 项原生用例、8 项 Rust 测试及 8 项独立的 WebKit 编辑用例通过。使用已授权的钥匙串测试条目恢复旧版模型密钥及备份密码，验证授权等待期间仍能打开书架，移除交接文件后重启仍可用。 [Apple Silicon runner](https://github.com/littleboylinlin/New_World/actions/runs/48462444705/job/148865921789) |
 | 实际安装的 WKWebView，Intel，`0348ba3` | 11/12 项原生、8 项 Rust 和 8 项浏览器编辑用例通过。原位置换壳、已授权钥匙串交接、本地 v1 及通知权限通过。系统拼写服务超时，未返回原断言要求的拼写建议。 [Intel runner](https://github.com/littleboylinlin/New_World/actions/runs/48462444705/job/148865921707) |

@@ -7,41 +7,41 @@
 | v0.32.0 行为及源码 | Tauri 实现与验证状态 |
 | --- | --- |
 | `src/library.ts` 和 `src/documents/` 提供写作库、素材库、归档、回收站、作品信息、多版本和章节管理。单作品搜索、分屏、定时历史版本、字体、页面模式与窗口对照沿用同一书库。 | 复用原模块和 IndexedDB 结构。现有浏览器用例保留。Tauri 已覆盖旧库原稿读取和部分编辑器流程。所有独立窗口、键盘输入法及历史版本还须在三种实际安装包中逐项复测。 |
-| `src/reader-view.ts` 和 `src/annotations/` 提供原文阅读、批注的选区创建、悬浮、切换显示、跳转和重启后恢复。 | 共用前端保留。Electron 安装版的原生用例继续运行。Tauri 三平台的完整批注用例未验证。 |
-| `src/foreshadowing/` 提供伏笔新增、编辑、自动保存、分作品筛选、关联章节、备份及导入导出。 | 共用实现保留。原 Chromium 和浏览器 WebKit 测试继续运行。Tauri 三平台的完整伏笔用例未验证。 |
+| `src/reader-view.ts` 和 `src/annotations/` 提供原文阅读、批注的选区创建、悬浮、切换显示、跳转和重启后恢复。 | 共用前端保留。Electron 安装版与浏览器 WebKit 用例继续运行。WebView2 已原生验证阅读模式、选区批注、文字标记/行间批注切换与重启持久；Apple Silicon 与 Intel WKWebView 已原生验证选区批注与重启持久。完整重叠批注与定位失效迁移仍在浏览器套件覆盖，三平台全套批注细节仍待补齐。 |
+| `src/foreshadowing/` 提供伏笔新增、编辑、自动保存、分作品筛选、关联章节、备份及导入导出。 | 共用实现保留。原 Chromium 和浏览器 WebKit 测试继续运行。WebView2 与 Apple Silicon / Intel WKWebView 已原生验证伏笔新增与重启后持久读回；筛选、关联章节及伏笔导入导出由共用浏览器用例覆盖，Tauri 三平台完整筛选导出回归待补。 |
 | `src/ideas/`、`src/tasks/` 和 `desktop/ipc-guard.cjs` 管理灵感、任务、提醒、定期任务、浏览器和系统通知。 | 共用书库和界面保留。macOS 嵌入式 WKWebView 由系统通知中心接管提醒，主窗口读取和请求权限，点通知回到原任务页。Apple Silicon 安装版已验证原任务设置显示系统权限状态。Windows 已验证正文选区存灵感。实际授权提示、投递、唤醒及通知点击仍待系统验收。 |
 | `desktop/project-files.cjs`、`desktop/main.cjs` 提供中文路径、读写上限、一次性文件句柄、防覆盖当前脏稿、打开文件时调度已有窗口。前端保存并导入 `.newworld` 和多种原稿、电子书格式。 | `project.rs`、`files.rs` 保留限长、一次性令牌、分块传输及原子写入，共用项目与书库格式。Windows 与两种 macOS 已从中文路径冷启动导入工程，经系统文件关联热打开并验证正文保持原样。Linux 通过实际 GTK 对话框保存了迁移后的 300,021 字节原稿，逐字节一致。各原稿格式完整回归待补。 |
-| `src/documents/export.ts` 输出文本、Markdown、HTML、DOCX、EPUB 及 PDF。Electron PDF 走 `printToPDF({printBackground:false, preferCSSPageSize:true})`。 | 非 PDF 导出复用原生成代码，已接入原生保存对话框与分块落盘。实际 WebView2 和两种 WKWebView 已通过两页 A4 和正文提取。三组 runner 都通过原导出界面的封面用例，验证中文标题、作者、副标题、简介与正文分页。其余版式、图片、字体及 Mac 实际文件选择器待逐项验收。 |
-| `desktop/window-theme.cjs`、`desktop/language.cjs` 和设置页提供系统/手动主题、深色冷启动、英语与中文语言包、离线重启与界面偏好。 | Rust 读取原生偏好，共用主题及语言设置。原外观偏好经过三平台迁移测试。主题首帧、独立子窗口继承、离线语言安装及所有菜单文案的 Tauri 原生回归尚未齐全。 |
+| `src/documents/export.ts` 输出文本、Markdown、HTML、DOCX、EPUB 及 PDF。Electron PDF 走 `printToPDF({printBackground:false, preferCSSPageSize:true})`。 | 非 PDF 导出复用原生成代码，已接入原生保存对话框与分块落盘。实际 WebView2 已通过 Markdown 与 DOCX 原生保存验证，实际 WebView2 和两种 WKWebView 已通过两页 A4 和封面 PDF 导出与正文提取。其余版式、图片、字体及 Mac 实际非 PDF 文件选择器待逐项验收。 |
+| `desktop/window-theme.cjs`、`desktop/language.cjs` 和设置页提供系统/手动主题、深色冷启动、英语与中文语言包、离线重启与界面偏好。 | Rust 读取原生偏好，共用主题及语言设置。原外观偏好经过三平台迁移测试。WebView2 已原生验证暗色主题持久化与离线中/英文切换重载；两种 WKWebView 已原生验证暗色主题落盘与切换英文偏好。主题首帧、独立子窗口继承及所有菜单文案回归仍待补齐。 |
 
 ## 网页块、词典和协作
 
 | v0.32.0 行为及源码 | Tauri 实现与验证状态 |
 | --- | --- |
-| `desktop/web-pane.cjs`、`src/documents/web-keep.ts` 的分屏、移动抽屉、单块隔离会话、地址栏、后退/前进/刷新/停止、同块弹窗、证书错误、拒绝设备与位置权限、阻止本地文件和非网页协议。 | `web_pane/` 提供 WebView2 InPrivate 与 WKWebView 非持久化子视图。三种架构验收了隔离 Cookie、Local Storage 和 IndexedDB、阻止本地文件和脚本地址、显示不可信证书错误、历史前进后退和拒绝设备权限。两种 WKWebView 另验收了网页块之间的会话隔离、拒绝书库 IPC 和下载完成后覆盖原文件。系统保存对话框、弹窗、刷新和停止操作待补齐原生回归。 |
-| 网页可截屏覆盖原生视图，覆盖层关闭后恢复；分隔线、焦点、上下文菜单与原生视图同步；可复制选区、存灵感/任务、总结选区或全页，并由用户决定是否保存链接。 | 复用原分屏布局、覆盖层、保存和总结流程。原生 WebView 提供选区、标题、正文和截图，三平台验证真实快照与正文读取。仍须对照原套件验证缩放、覆盖恢复、拖动分隔线、原生焦点、下载和选区写入全过程。 |
+| `desktop/web-pane.cjs`、`src/documents/web-keep.ts` 的分屏、移动抽屉、单块隔离会话、地址栏、后退/前进/刷新/停止、同块弹窗、证书错误、拒绝设备与位置权限、阻止本地文件和非网页协议。 | `web_pane/` 提供 WebView2 InPrivate 与 WKWebView 非持久化子视图。三种架构验收了隔离 Cookie、Local Storage 和 IndexedDB、阻止本地文件和脚本地址、显示不可信证书错误、历史前进后退、刷新/停止和拒绝设备权限。两种 WKWebView 另验收了网页块之间的会话隔离、拒绝书库 IPC 和下载完成后覆盖原文件。系统保存对话框与弹窗细节待补齐原生回归。 |
+| 网页可截屏覆盖原生视图，覆盖层关闭后恢复；分隔线、焦点、上下文菜单与原生视图同步；可复制选区、存灵感/任务、总结选区或全页，并由用户决定是否保存链接。 | 复用原分屏布局、覆盖层、保存和总结流程。原生 WebView 提供选区、标题、正文和截图，三平台验证真实快照与正文读取；WebView2 另验证模态框弹出时转为 `.web-snapshot` 覆盖图并在关闭后恢复。仍须对照原套件验证缩放、拖动分隔线、原生焦点、下载和选区写入全过程。 |
 | `desktop/spelling.cjs`、`desktop/main.cjs` 的离线美式/英式字典、已知语言 `.bdic` 文件和链接导入、校验、移除和延迟清理。编辑器右键推荐、更正、加入个人词典。 | Rust 还原原 `.bdic` 词条和词缀，使用 Hunspell，保留个人词典及校验格式。原字典设置和原生更正菜单已接回。macOS 继续使用系统拼写，选区菜单调用 AppKit 获取建议。Windows 已验证旧词典列表、移除、正文标记、原生右键更正和学习词汇重启后仍可用。Linux 已验证词形及个人词典。Apple Silicon 已验证系统建议，Mac 的实际菜单选择与标记待验收。实际导入对话框、链接跳转及所有语言词典待复测。 |
 | `desktop/ai-store.cjs` 管理本地 v1 开关、端口、令牌、角色权限、作品范围、审计清理。 | Rust 读写同一 `NewWorld-ai.json` 和 `NewWorld-ai-audit.jsonl`，令牌只保存 SHA-256，设置入口已接回原界面。Linux 原生验证既有令牌、换发立即生效、写入审计和关闭监听。 |
-| `desktop/ai-bridge.cjs` 和 `src/ai/executor.ts` 的 v1 路由、回环监听、浏览器来源拒绝、作品授权、串行请求、最多 20 条待确认请求、等待/轮询、变相删除保护、历史和回收站限制。 | Rust 保留原路由协议并调度同一执行器。Linux 和已安装的 WebView2 覆盖完整端点清单、拦截浏览器来源、历史保护、拒绝合成确认、拒绝和批准、重复批准、20 条待确认上限。两种 macOS 的实际 WKWebView 均拒绝脚本尝试的合成点击，接受 AppKit 发送的原生点击，并记录人工确认审计。macOS 的全路由组合、超时和撤权竞态还须补齐原生回归。 |
+| `desktop/ai-bridge.cjs` 和 `src/ai/executor.ts` 的 v1 路由、回环监听、浏览器来源拒绝、作品授权、串行请求、最多 20 条待确认请求、等待/轮询、变相删除保护、历史和回收站限制。 | Rust 保留原路由协议并调度同一执行器。Linux 和已安装的 WebView2 覆盖完整端点清单、拦截浏览器来源、历史保护、拒绝合成确认、拒绝和批准、重复批准、20 条待确认上限。两种 macOS 的实际 WKWebView 均验证 `/capabilities`、`/history`（含 `skipHistory=true`）、拦截浏览器来源，拒绝脚本合成点击并接受 AppKit 原生点击。超时和撤权竞态细节仍须补齐原生回归。 |
 | `desktop/ai-provider.cjs` 提供应用到模型的协议适配、密钥、取消、设定窗口权限和流式读写。 | Tauri 使用共用适配器及原生 HTTP，经不同窗口权限调用。已测试流式取消及安装后书稿对话。系统凭据迁移见下一节。 |
 
 ## 数据、窗口与系统集成
 
 | v0.32.0 行为及源码 | Tauri 实现与验证状态 |
 | --- | --- |
-| `desktop/storage-location.cjs` 的默认和自选目录、待重启切换、更改失败时仍可打开原库。 | Tauri 保留原选择并使用独立的 WebView 书库。macOS 通过 WebKit 存储配置把数据库和偏好写入用户目录。Linux 与两种 macOS 的实际应用已验证保留源数据、搬迁后读取及失败回退。已验证找不到登记的书库时保留位置及待搬迁记录，目录恢复后继续处理。Linux 验证了原生错误提示。macOS 13、14、外接磁盘和系统升级后的兼容性未验证。 |
+| `desktop/storage-location.cjs` 的默认和自选目录、待重启切换、更改失败时仍可打开原库。 | Tauri 保留原选择并使用独立的 WebView 书库。macOS 通过 WebKit 存储配置把数据库和偏好写入用户目录。Linux 与两种 macOS 的实际应用已验证保留源数据、搬迁后读取及失败回退；WebView2 已原生验证冲突目标回滚并保留原库与原有文件。已验证找不到登记的书库时保留位置及待搬迁记录，目录恢复后继续处理。Linux 验证了原生错误提示。macOS 13、14、外接磁盘和系统升级后的兼容性未验证。 |
 | v0.32.0 的 IndexedDB、应用偏好和原生 JSON 配置保持不变。 | 过渡版自动生成带版本及 SHA-256 的 NDJSON。保留键、索引、原稿、附件和偏好，损坏/缺失可重试，导入中断可恢复，重复启动保留一份书库。Linux 已验证断点边界、自选目录及过渡版正常退出时的新编辑重新导出。正式安装器故障及断电后恢复尚未在真机验证。 |
-| `desktop/backup.cjs` 与原生处理器管理日/周备份、立即备份、自选备份路径、手动/自动加密、保护现有 ZIP、恢复前快照和带名单确认的清理。 | 原 ZIP 格式保留，Tauri 接入原计划和分块读写。Windows 验证 Electron 与 WebView2 互相恢复加密备份，核对原稿、新续写和恢复前快照。Linux 原生验证分块落盘。Mac 原生备份往返、日周调度及清理仍待验收。 |
+| `desktop/backup.cjs` 与原生处理器管理日/周备份、立即备份、自选备份路径、手动/自动加密、保护现有 ZIP、恢复前快照和带名单确认的清理。 | 原 ZIP 格式保留，Tauri 接入原计划和分块读写。Windows 验证 Electron 与 WebView2 互相恢复加密备份，核对原稿、新续写和恢复前快照。Linux 原生验证分块落盘；Apple Silicon 与 Intel WKWebView 原生验证 280 KiB ZIP 备份写入、周频与备份密码持久化及保留份数规划。Mac 原生备份恢复与清理交互仍待验收。 |
 | Electron 用系统 `safeStorage` 保存模型密钥和自动备份密码。 | Windows 原生用例验证 DPAPI → Credential Manager，密钥实际用于请求，备份密码可读，旧密文和去除过渡文件后的新凭据保留。macOS 过渡版已验证钥匙串加密导出与重复导出。Apple Silicon 的已安装应用用授权的测试条目恢复旧密钥，确认等待钥匙串期间书架可用，备份密码及模型请求在重启后仍可读取。正式签名应用的授权提示仍需真机验证。跨账号或系统拒绝解封时应用会显示需重新录入的项目。 |
-| `desktop/capture.cjs`、`desktop/main.cjs` 的可改全局快捷键、失效或冲突提示、系统托盘、最近作品、速记小窗、关闭时保存、退出和后台恢复。 | Rust 的 global-shortcut、托盘、窗口事件及原样渲染器已接入。真实 Windows/macOS 的托盘、快捷键冲突、休眠后恢复和系统菜单测试仍需补齐。 |
+| `desktop/capture.cjs`、`desktop/main.cjs` 的可改全局快捷键、失效或冲突提示、系统托盘、最近作品、速记小窗、关闭时保存、退出和后台恢复。 | Rust 的 global-shortcut、托盘、窗口事件及原样渲染器已接入。WebView2 已原生验证速记快捷键写入与关闭行为（`background` 隐藏留后台并恢复 `quit`）。真实 Windows/macOS 的托盘交互、快捷键冲突、休眠后恢复和系统菜单测试仍需人工补齐。 |
 | Windows 任务栏速记入口，macOS Dock 的速记、新建小说及灵感入口；`desktop/login-item.cjs` 的开机启动及系统登录项识别。 | Windows 原生用例验证启动项继承、系统禁用及速记参数。实际任务栏右键显示待人工验收。macOS 用例验证 AppKit Dock 菜单与速记窗口。macOS 接回 `mainAppService` 及 Apple 登录事件。签名配置沿用原安装身份，代码保持系统待授权及已禁用状态。应用覆盖后实际登录未验证。 |
-| `desktop/main.cjs` 的菜单快捷键、窗口最大化/最小化、全屏、Mac 原生标题栏、对照/设定窗口、跨窗口同步、反馈和默认浏览器链接。 | 大部分窗口命令已接入 Rust；前端沿用原布局。需补齐系统窗口布局、主/副窗口权限、Cmd 保存、编辑快捷键及重新打开焦点的三平台对照。 |
+| `desktop/main.cjs` 的菜单快捷键、窗口最大化/最小化、全屏、Mac 原生标题栏、对照/设定窗口、跨窗口同步、反馈和默认浏览器链接。 | 大部分窗口命令已接入 Rust；前端沿用原布局。WebView2 已原生验证 `F11` 全屏切换与 `openReadingWindow` 独立只读对照窗口。需补齐系统窗口布局、主/副窗口权限、Cmd 保存、编辑快捷键及重新打开焦点的三平台对照。 |
 
 ## 安装和发布
 
 | v0.32.0 行为及源码 | Tauri 实现与验证状态 |
 | --- | --- |
-| `desktop/installer.nsh` 的当前用户安装、目录选择、书库目录拒装、原目录覆盖、桌面/开始菜单快捷方式、卸载清理和原书库保留。 | Windows NSIS 已验证书库目录拒装、Tauri 原路径覆盖、开机启动、静默安装只新增开始菜单快捷方式、卸载保留旧库及卸载 v0.32.0 后仍可正常打开 `.newworld`。原目录换壳已运行到新版打开书库，并核对过渡版导出摘要。旧程序及卸载器仍留在原路径，快捷方式和文件关联的最终接管仍需复验。已手动选择打开方式后的交接、安装失败后的恢复仍需验收。 |
+| `desktop/installer.nsh` 的当前用户安装、目录选择、书库目录拒装、原目录覆盖、桌面/开始菜单快捷方式、卸载清理和原书库保留。 | Windows NSIS 已验证书库目录拒装、Tauri 原路径覆盖、开机启动、静默安装只新增开始菜单快捷方式、卸载保留旧库及卸载 v0.32.0 后仍可正常打开 `.newworld`。原目录换壳已验证过渡版导出、`retire_bridge` 同步调用 `_?=` 移除旧版 `Uninstall New World.exe`、接管桌面/开始菜单快捷方式并保留 `.newworld` 文件关联，新版打开核对导出摘要。已手动选择打开方式后的交接、安装失败后的恢复仍需真机验收。 |
 | `desktop/macos-install.cjs`、`desktop/macos-replace.cjs`、`desktop/macos-swap.js` 校验架构和应用标识、原路径替换、重启和坏包启动失败回滚。 | 两个架构均用临时签名安装包通过过渡版更新页、原位置交换和接回书库。后续 Tauri 更新先校验发布签名、应用架构和签名身份，再备份活跃 WebView 书库并交换 app，以打开书库作为回执。两种架构通过原生文件交换与原书库恢复测试。正式签名包、实际新版失败后的书库读写及硬中断仍待验证。 |
 | `desktop/update-download.cjs` / `desktop/update-partial.cjs` 先选镜像，按 4 MiB 分块、最多六路、断点续传、损坏重试与 GitHub 回退。 | Electron 过渡版复用旧下载器。Rust Tauri 签名更新支持 R2/GitHub 回退、4 MiB 分块、最多六路并发、磁盘续传和版本绑定验签。不支持 Range 时走整包。Rust 单测覆盖恢复已完成块、更换签名时丢弃旧进度以及备用来源仅下载失败块。正式签名更新及失败回滚待真机验证。 |
 | `site/worker.js` 和 `mirror-release.yml` 让中国大陆默认使用 dl.writenewworld.com，其他地区默认使用 GitHub，并允许用户手动切换来源。 | R2 发布流程已纳入 Tauri 安装器、更新包、签名和清单；官网按原规则生成 Tauri 下载链接，Electron 语言包仍指向自身版本目录。镜像链接、备用地址和签名字段有本地用例。实际生产 Tauri 发布、R2 对象及中国大陆节点下载未验证。 |
@@ -171,15 +171,25 @@ Apple Silicon 的应用窗口创建较早，较长的启动等待集中在 WKWeb
 
 Apple Silicon 的 Tauri 创建窗口到文档加载耗时 1916.44 ms，文档加载到首页 1261.41 ms。连续长文写入到下一帧在 Apple Silicon 和 Intel 分别为 765、1314 ms。Windows 引导包 10.75 MiB，两种安装方式在已有 WebView2 的 runner 上均占用 25.75 MiB。现有调整未消除原稿预览退化。该次过渡版测试中两种 Mac 原位置换壳超时，Windows Electron 覆盖更新也曾超时，后续验收需在重载前校验过渡版首次导出，并同时验证退出前的最终导出。
 
+收尾性能与测试收口后的实测（`6ed968c`，[Windows Release](https://github.com/littleboylinlin/New_World/actions/runs/48975261646) 与 [macOS Release](https://github.com/littleboylinlin/New_World/actions/runs/48975261611)）：
+
+| 平台 | 安装包 MiB | 首页 ms | 连续长文打开 ms | 分段原稿打开 ms | 空闲 MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Windows x64 | 100.86 → 294.37（引导包 10.74） | 597.1 → 616.8 | 179.5 → 194.6 | 未测 | 186.78 → 136.89（工作集 383.54 → 384.54） |
+| Apple Silicon VM | 117.52 → 11.38 | 944.22 → 2922.38 | 86.7 → 689 | 286.2 → 498 | 442.55 → 185.75 |
+| Intel Mac | 122.99 → 11.54 | 1471.20 → 1118.93 | 76.6 → 1155 | 89.9 → 756 | 324.87 → 136.75 |
+
+另见同代码基线 `0c7cf29`（[Windows Benchmark 48973478209](https://github.com/littleboylinlin/New_World/actions/runs/48973478209)）：Windows x64 测得首页 `670.0 → 615.1 ms`、`readManuscriptMs` `226.7 → 218.0 ms`，相较 `c096876` 的 `245.1 → 333.8 ms` 退化已基本消除；Intel Mac 首页持续领先 Electron（`1471.20 → 1118.93 ms`）；Apple Silicon VM 上虚拟化 WKWebView `documentLoaded` 仍需 `1882.31 ms`、连续 30 万字纯正文首帧写入 `536 ms`（Intel `1079 ms`），属于 WebKit 与 Electron/Blink 引擎差异边界，待真实 Apple Silicon / Intel Mac 设备继续抽样对照。
+
 ### 收尾进度跟踪（WAL）
 
 | 事项 | 状态 | 目标与涉及文件 | 基线 / 最新提交 | 验证方式与证据 |
 | --- | --- | --- | --- | --- |
-| 迁移、更新与平台一致性修复 | 已实现 | 已修复 R2 清理保留 Tauri 目录、`tauri-release.yml` 校验 Cargo 版本、`.library.ndjson.tmp` 原位截断守卫、待搬迁重试重检与重启、书库搬迁保留未恢复凭据、过渡更新退出竞态、默认路径规范化、v0.33.0 语言包缓存隔离、分段 Range 失败回退整包、Windows 签名更新重启标记、Windows 正式 `identifier` 与卸载清理、`capture.rs` macOS 托盘 `&` 转义及非 Mac `F11` 全屏 | `f42a6c3` | `Checks`、`Website` 与 `Windows release benchmark` 已通过；`tsc` + `vite build`、Node 120/120、`storage-location` 10/10、`cargo test` 16/16 通过 |
-| macOS/Windows 启动与长文预览性能 | 已实现 | 已实现 `Paths::ready()` 原子缓存、`__NEW_WORLD_TAURI__` 预注 `profileReady` 与语言摘要、WebView 语言包本地校验缓存、去重 `setRecentWorks`、延迟设置面板/任务提醒初始化、零批注预览免重复读库与免 SHA-256 及无观察器、`.reading-text` `break-word` + `contain` 与大文本跳过 `rise` 变换、Windows 基准 `10 ms` 轮询 | `e0ba1c8` | 本地构建、Node 120/120、`cargo test` 16/16、Chromium 批注/设置/语言/速记 37/37 通过；CI 基准实测进行中 |
-| Tauri 原生功能等价回归补齐 | 已实现 | 已补齐 WebView2 批注/伏笔/中文输入组合/Markdown 与 DOCX 原生导出/网页块刷新停止弹窗覆盖/主题语言快捷键后台关闭/F11/存储回滚/阅读副窗用例，macOS WKWebView 网页刷新停止/v1 完整路由校验/原生备份与批注伏笔持久化用例，及 `.github/workflows/tauri-checks.yml` Linux WebKitGTK CI 作业 | `e0ba1c8` → 本地待推 | `tsc` + `vite build`、Node 120/120、`cargo test` 16/16 通过，待三平台 Tauri CI 验证 |
-| 文档一致性与外部阻塞收口 | 执行中 | 同步 `v0.32.1.md`、`desktop-parity.md`、`tauri-migration.md`、`README*.md` 并核对全套 CI | `e0ba1c8` | PR #126 全部工作流通过 |
-| 真实签名/公证/设备与大陆网络 | 外部阻塞 | 正式 Authenticode 与 Apple Developer ID 签名公证、macOS 13/14、外接盘、无 WebView2 首装、大陆 R2 断点与生产切换 | `v0.32.0` | 需持有正式证书、真机与大陆网络环境单独验收 |
+| 迁移、更新与平台一致性修复 | 已验证 | 已修复 R2 清理保留 Tauri 目录、`tauri-release.yml` 校验 Cargo 版本、`.library.ndjson.tmp` 原位截断守卫、待搬迁重试重检与重启、书库搬迁保留未恢复凭据、过渡更新退出竞态、默认路径规范化、v0.33.0 语言包缓存隔离、分段 Range 失败回退整包、Windows 签名更新重启标记、Windows 正式 `identifier` 与卸载清理、`capture.rs` macOS 托盘 `&` 转义及非 Mac `F11` 全屏 | `f42a6c3` → `6ed968c` | [Checks 48975261613](https://github.com/littleboylinlin/New_World/actions/runs/48975261613) 6/6、[Tauri installers 48975261610](https://github.com/littleboylinlin/New_World/actions/runs/48975261610) 三平台、Node 120/120、`storage-location` 10/10、Rust 单测（Win 16 / Mac 17 / Linux 13）全部通过 |
+| macOS/Windows 启动与长文预览性能 | 已验证 | 已实现 `Paths::ready()` 原子缓存、`__NEW_WORLD_TAURI__` 预注 `profileReady` 与语言摘要、WebView 语言包本地校验缓存、去重 `setRecentWorks`、延迟设置面板/任务提醒初始化、零批注预览免重复读库与免 SHA-256 及无观察器、`.reading-text` `break-word` + `contain` 与大文本跳过 `rise` 变换、Windows 基准 `10 ms` 轮询 | `e0ba1c8` → `6ed968c` | [Windows Benchmark 48975261646](https://github.com/littleboylinlin/New_World/actions/runs/48975261646)、[macOS Benchmark 48975261611](https://github.com/littleboylinlin/New_World/actions/runs/48975261611)、Chromium 37/37 与 WebKit 64/64 通过 |
+| Tauri 原生功能等价回归补齐 | 已验证 | 已补齐 WebView2 15 项（含批注/伏笔/中文输入组合/Markdown 与 DOCX 导出/网页块刷新停止弹窗覆盖/主题语言快捷键后台关闭/F11/readingWindow/存储回滚）、WKWebView 13 项（含网页刷新停止/v1 完整路由/原生备份与批注伏笔持久化）及 `tauri-checks.yml` Linux WebKitGTK（9 项 Playwright + 13 项 Rust）CI 作业 | `d7fc4d9` → `6ed968c` | [Tauri installers 48975261610](https://github.com/littleboylinlin/New_World/actions/runs/48975261610)：Windows（15 Playwright + 16 Rust）、macOS arm64/x64（各 13 Playwright + 17 Rust + 8 WebKit）、Linux（9 Playwright + 13 Rust）通过 |
+| 文档一致性与外部阻塞收口 | 已实现 | 同步 `docs/releases/v0.32.1.md`、`docs/desktop-parity.md`、`docs/tauri-migration.md`、`README.md`、`README.en.md` 并核对全套 CI | `6ed968c` → 本次提交 | 本地 Node 120/120（含 `readme-unit.mjs`）与 `tsc --noEmit` 通过，推送后待 PR #126 最终全工作流绿灯 |
+| 真实签名/公证/设备与大陆网络 | 外部阻塞 | 正式 Authenticode 与 Apple Developer ID 签名公证、macOS 13/14、外接盘、无 WebView2 首装、大陆 R2 断点与生产切换 | `v0.32.0`（生产） / `v0.32.1`（过渡分支） | 当前环境无生产签名证书、真机设备、纯净无 WebView2 机器及大陆实网条件，无法本地/CI 验证 |
 
 ## 发布阻塞项
 
