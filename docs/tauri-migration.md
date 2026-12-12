@@ -39,9 +39,9 @@
 | `installer.nsh` | Tauri NSIS 与文件关联，旧安装位置/快捷方式/任务栏任务的接管需单独验证。 |
 | `ipc-guard.cjs` | Tauri 本地 capability、Rust 调用者窗口检查及固定路由校验。外部页面无桌面 IPC 权限。 |
 | `language.cjs` | Rust 使用原语言偏好及版本缓存，保留可离线启动能力。 |
-| `login-item.cjs` | Windows `login.rs` 继承 `NewWorldBackground` 和系统禁用状态。macOS 使用原 `mainAppService` 类型和启动事件。正式包沿用原 bundle 标识，继承已启用的状态并遵守系统禁用和待授权。正式签名替换后的实际登录待验证。 |
+| `login-item.cjs` | Windows `login.rs` 继承 `NewWorldBackground` 和系统禁用状态。macOS 使用原 `mainAppService` 类型和启动事件。正式包沿用原 bundle 标识，继承已启用的状态并遵守系统禁用和待授权。本地签名替换后的实际登录待验证。 |
 | `macos-install.cjs` | `updates/macos.rs` 校验已签名的 app 归档、版本、架构、bundle 标识和签名要求。 |
-| `macos-replace.cjs` | `updates/macos.rs` 等待原进程退出，原位置交换应用，核对新版打开书库的回执。新版启动失败后恢复旧应用。正式签名包的完整链路未验证。 |
+| `macos-replace.cjs` | `updates/macos.rs` 等待原进程退出，原位置交换应用，核对新版打开书库的回执。新版启动失败后恢复旧应用。生产包的完整链路未验证。 |
 | `macos-swap.js` | Rust 直接调用 macOS 的 `renamex_np` 原子交换。 |
 | `macos-update.cjs` | Rust 下载版本绑定的签名归档，支持 R2 优先和 GitHub 回退。 |
 | `migration-collect.js` | Electron 的同源页面读取原始数据库，保留记录键、对象存储、索引、原文件和偏好。 |
@@ -76,8 +76,8 @@
 - **数据兼容**。Electron 使用 `new-world://app/` 和 Chromium 自有的 IndexedDB / Local Storage 数据文件。WebView2 的 profile/来源与 Electron 有区别，WKWebView 和 WebKitGTK 的磁盘格式也不同。即使设相同的路径也无法原地读取这些数据库。迁移需在原 profile 下保留 Electron 源文件，并用浏览器 API 复制完整记录、Blob、键和索引；保留逻辑数据格式及原选定根目录。未完成的迁移必须显式阻止启动，避免旧用户误在空库写入。系统密文、不同壳并行写入、既有自选路径和中断重试需单独验收。
 - **拼写检查**。WebView2 无加载 Chromium 字典的公开 API，Rust 使用原目录和 Hunspell 提供离线检查。需要对照各语言词典、原生建议、更正、输入法和 macOS 系统拼写行为。
 - **网页块（web-pane）**。应用子 WebView 需要按页无痕、隔离本地调用权限、拒绝权限/证书例外，并处理弹窗、快照、选区和分隔线。普通 iframe 无法满足这些语义。
-- **自动更新**。R2 继续镜像过渡版和 Tauri 的独立签名安装包、更新包及清单。正式签名的版本链、安装器权限、应用和书库恢复以及大陆网络仍需真机验证。
-- **安装器**。MSI/NSIS/DMG 的覆盖行为随格式变化。验证安装位置、WebView2 离线可用性、文件关联、登录项目录、签名/公证、卸载重装以及保留数据。试验构建不得覆盖官方 Electron 安装包。
+- **自动更新**。R2 继续镜像过渡版和 Tauri 的安装包、独立签名更新包及清单。正式签名的版本链、安装器权限、应用和书库恢复以及大陆网络仍需真机验证。
+- **安装器**。MSI/NSIS/DMG 的覆盖行为随格式变化。验证安装位置、WebView2 离线可用性、文件关联、登录项目录、系统来源提示、卸载重装以及保留数据。试验构建不得覆盖官方 Electron 安装包。
 - **WebView2 与 WKWebView**。CSP/自定义协议、下载、剪贴板、原生打印、字体、输入法、键盘与 child WebView 行为需在两套引擎上实测。WebKitGTK 或 Playwright WebKit 的结果只覆盖各自的运行环境。
 
 ## 验证计划
@@ -134,11 +134,12 @@ npm run build:tauri -- --debug --no-bundle
 ## 发布顺序
 
 1. 合并后手动运行 **Checks**，输入 `v0.32.1`。过渡版沿用原来的安装包名称、GitHub Latest 和 R2 的 `latest.json`。请等 Windows x64、macOS Intel 及 Apple Silicon 安装包都上线，并确认旧版更新页能看到过渡版。
-2. 在 `main` 运行 **Prepare signed Tauri release**，输入 `v0.33.0`。工作流要求独立的 Tauri 签名密钥和各平台发行证书，创建 GitHub 草稿并验证三份 updater 签名。单独保存密钥和密码，之后沿用同一公钥签名。Windows 需要 `TAURI_WINDOWS_CERTIFICATE`、`TAURI_WINDOWS_CERTIFICATE_PASSWORD`；macOS 需要 `APPLE_CERTIFICATE`、`APPLE_CERTIFICATE_PASSWORD`、`APPLE_ID`、`APPLE_PASSWORD` 及 `APPLE_SIGNING_IDENTITY`、`APPLE_TEAM_ID`。Updater 使用仓库变量 `TAURI_UPDATER_PUBLIC_KEY` 和机密 `TAURI_SIGNING_PRIVATE_KEY`、`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。
-3. 完成真机验证后发布草稿，保留 Electron v0.32.1 为 GitHub Latest，可以用 `gh release edit v0.33.0 --draft=false --latest=false`。**Mirror release** 校验 GitHub 附件，上传安装器、签名更新包、签名和校验清单至 R2 的版本目录，检查镜像文件大小后发布 `tauri-transition.json`、`tauri-installers.json` 和独立的 `tauri-update.json`。官网沿用按地区选择镜像或 GitHub 的规则，仍可手动选择来源。Tauri 优先请求 R2 清单和安装包，失败时使用 GitHub 的稳定版本元数据或对应签名包，下载后沿用同一版本绑定的签名校验。
+2. 在 `main` 运行 **Prepare signed Tauri release**，输入 `v0.33.0`。Windows 默认不使用 Authenticode，macOS 默认使用本地临时签名（`-`），两端沿用 `com.littleboylinlin.newworld`。商业证书和公证可选。macOS 临时签名随构建变化，后续升级用已验签归档内新版的 CDHash 复核待安装应用。
+   Tauri 更新签名必需。复用仓库变量 `TAURI_UPDATER_PUBLIC_KEY` 和机密 `TAURI_SIGNING_PRIVATE_KEY`、`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`，在仓库外安全备份。仅在首次确认无密钥时生成，后续版本不得自动换钥。工作流用公钥逐一验签并核对签名版本后创建草稿。
+3. 确认过渡版 GitHub 和 R2 安装包、旧更新入口、草稿签名及校验清单有效后发布草稿，保留 Electron v0.32.1 为 GitHub Latest，可以用 `gh release edit v0.33.0 --draft=false --latest=false`。**Mirror release** 校验 GitHub 附件，上传安装器、签名更新包、签名和校验清单至 R2 的版本目录，检查镜像文件大小后发布 `tauri-transition.json`、`tauri-installers.json` 和独立的 `tauri-update.json`。官网沿用按地区选择镜像或 GitHub 的规则，仍可手动选择来源。Tauri 优先请求 R2 清单和安装包，失败时使用 GitHub 的稳定版本元数据或对应签名包，下载后沿用同一版本绑定的签名校验。
 4. 后续 Tauri 稳定版继续更新 `tauri-update.json`。保留 Electron v0.32.1 和首个 Tauri 版附件，未迁移用户仍可按上述顺序升级。
 
-签名和公证需要正式证书。本分支的 CI 测试包用于验证功能。发布前仍需用正式包在 Windows 和 macOS 真机完成 v0.32.0 → v0.32.1 → v0.33.0、Tauri → 下一签名版本，以及 WebView2 首装、文件关联、登录项和快捷键、卸载重装、PDF 的文件对话框、中文字体与输入法验证。
+CI 测试包用于验证功能。以下真机风险已接受，仍待核实 Windows 和 macOS 上的  v0.32.0 → v0.32.1 → v0.33.0、Tauri → 下一签名版本，以及 WebView2 首装、文件关联、登录项和快捷键、卸载重装、PDF 的文件对话框、中文字体与输入法验证。
 
 ## Playwright 验证范围
 
@@ -203,4 +204,4 @@ macOS 原位置切换用例还需要 `NEW_WORLD_ELECTRON_TRANSITION_DMG` 和 `NE
 
 macOS 两种架构的 Release 数据已在同机采集，含安装包、安装占用、首页、书架、原稿和空闲内存。[Release 实测](desktop-parity.md#macos-release-同机实测)
 
-开发密钥已用于验证签名和版本绑定，改动更新包字节后验签被拒绝。正式 Authenticode、Apple 公证和生产域名的全链路升级未验证。完整等价性和真机剩余项见功能对照。 [功能对照与剩余问题](desktop-parity.md)
+开发密钥已用于验证签名和版本绑定，改动更新包字节后验签被拒绝。生产域名的全链路升级未验证。完整等价性和真机剩余项见功能对照。 [功能对照与剩余问题](desktop-parity.md)

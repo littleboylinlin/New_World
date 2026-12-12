@@ -27,6 +27,7 @@ struct Plan {
     previous: String,
     version: String,
     parent: u32,
+    requirement: String,
 }
 
 fn bundle() -> Result<(PathBuf, PathBuf)> {
@@ -73,9 +74,9 @@ fn read_metadata(app: &Path, key: &str) -> Result<String> {
         .to_owned())
 }
 
-fn signature_requirement(app: &Path) -> Result<String> {
+fn signing_details(app: &Path) -> Result<String> {
     let output = Command::new("/usr/bin/codesign")
-        .args(["-d", "-r-"])
+        .args(["-d", "-r-", "--verbose=4"])
         .arg(app)
         .output()
         .map_err(error)?;
@@ -84,15 +85,30 @@ fn signature_requirement(app: &Path) -> Result<String> {
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);
-    stderr
+    Ok(format!("{stderr}\n{stdout}"))
+}
+
+fn signature_requirement(app: &Path, candidate: &Path) -> Result<String> {
+    let installed = signing_details(app)?;
+    if installed.lines().any(|line| line == "Signature=adhoc") {
+        // Ad-hoc requirements bind a single build. Pin the CDHash from the
+        // updater-verified archive for both staging and the swap worker.
+        let details = signing_details(candidate)?;
+        let hash = details
+            .lines()
+            .find_map(|line| line.strip_prefix("CDHash="))
+            .filter(|hash| hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or("Missing update code directory hash")?;
+        return Ok(format!(r#"cdhash H"{hash}""#));
+    }
+    installed
         .lines()
-        .chain(stdout.lines())
         .find_map(|line| line.strip_prefix("designated => "))
         .map(str::to_owned)
         .ok_or_else(|| "The installed application has no designated signing requirement".into())
 }
 
-fn verify(app: &Path, candidate: &Path, executable: &OsStr, version: &str) -> Result<()> {
+fn verify(app: &Path, candidate: &Path, executable: &OsStr, version: &str) -> Result<String> {
     if read_metadata(candidate, "CFBundleIdentifier")? != read_metadata(app, "CFBundleIdentifier")?
         || read_metadata(candidate, "CFBundleShortVersionString")? != version
         || executable != OsStr::new(&read_metadata(candidate, "CFBundleExecutable")?)
@@ -113,16 +129,17 @@ fn verify(app: &Path, candidate: &Path, executable: &OsStr, version: &str) -> Re
     if !architecture_matches {
         return Err("The update is for another Mac architecture".into());
     }
+    let requirement = signature_requirement(app, candidate)?;
     let status = Command::new("/usr/bin/codesign")
         .args(["--verify", "--strict", "--deep", "-R"])
-        .arg(signature_requirement(app)?)
+        .arg(&requirement)
         .arg(candidate)
         .status()
         .map_err(error)?;
     if !status.success() {
         return Err("The update is not signed by the installed application’s publisher".into());
     }
-    Ok(())
+    Ok(requirement)
 }
 
 fn candidate_from(package: &[u8], stage: &Path) -> Result<PathBuf> {
@@ -156,10 +173,11 @@ pub fn prepare(version: &str, package: &[u8]) -> Result<()> {
     let executable_name = executable
         .file_name()
         .ok_or("Invalid New World executable")?;
-    verify(&app, &candidate, executable_name, version)?;
+    let requirement = verify(&app, &candidate, executable_name, version)?;
     fs::rename(candidate, scratch.path().join(CANDIDATE)).map_err(error)?;
     fs::remove_dir(stage).map_err(error)?;
     let plan = Plan {
+        requirement,
         previous: read_metadata(&app, "CFBundleShortVersionString")?,
         version: version.into(),
         parent: std::process::id(),
@@ -313,7 +331,7 @@ fn apply(id: Uuid) -> Result<()> {
     if !fs::symlink_metadata(&stage).map_err(error)?.is_dir() {
         return Err("Invalid staged application".into());
     }
-    verify(
+    let requirement = verify(
         &app,
         &stage,
         executable
@@ -321,6 +339,9 @@ fn apply(id: Uuid) -> Result<()> {
             .ok_or("Invalid New World executable")?,
         &plan.version,
     )?;
+    if requirement != plan.requirement {
+        return Err("The staged update signature changed".into());
+    }
     write_json(
         &root.join("worker.json"),
         &json!({ "pid": std::process::id() }),
@@ -408,6 +429,35 @@ pub fn confirm_ready() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ad_hoc_updates_pin_the_new_build_instead_of_the_installed_hash() {
+        let dir = tempfile::tempdir().unwrap();
+        let sign = |name: &str| {
+            let path = dir.path().join(name);
+            fs::copy(std::env::current_exe().unwrap(), &path).unwrap();
+            assert!(Command::new("/usr/bin/codesign")
+                .args(["--force", "--sign", "-", "--identifier", name])
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success());
+            path
+        };
+        let old = sign("old");
+        let new = sign("new");
+        let requirement = signature_requirement(&old, &new).unwrap();
+        for path in [&new, &old] {
+            let valid = Command::new("/usr/bin/codesign")
+                .args(["--verify", "--strict", "--deep", "-R"])
+                .arg(&requirement)
+                .arg(path)
+                .status()
+                .unwrap()
+                .success();
+            assert_eq!(valid, path == &new);
+        }
+    }
 
     #[test]
     fn swaps_the_bundle_and_restores_it_if_startup_fails() {
