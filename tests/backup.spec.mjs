@@ -254,7 +254,7 @@ test('备份与恢复完整保留章节去重历史与灵感历史，并兼容�
     const chId = ed.chapters[0].id
     const revContent = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '被去重压缩保存的旧章节内容。' }] }] }
     const raw = new TextEncoder().encode(JSON.stringify(revContent))
-    const blobHash = 'deadbeefcafebabe'
+    const blobHash = '5ff3dd1ca8b960e0' // v0.15.2 synchronousContentHash(JSON.stringify(revContent))
     const tx = db.transaction(['revisionBlobs', 'revisions', 'ideaRevisions'], 'readwrite', { durability: 'strict' })
     tx.objectStore('revisionBlobs').put({
       hash: blobHash,
@@ -380,7 +380,7 @@ test('全库备份与恢复包含 AI 防丢基线，并兼容不含基线的旧�
     const chId = ed.chapters[0].id
     const revContent = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '基线对应的历史快照。' }] }] }
     const raw = new TextEncoder().encode(JSON.stringify(revContent))
-    const blobHash = 'ba5e11ed0001'
+    const blobHash = 'd497b1fb1eb14db9' // v0.15.2 synchronousContentHash(JSON.stringify(revContent))
     const baseline = {
       clientId: 'client-baseline-test',
       library: ed.library,

@@ -1,21 +1,39 @@
 import { t } from './i18n'
 import { cornerTip } from './corner-tips'
-import { downloadFile } from './ui'
-import { listBooks } from './library'
-import type { Book } from './library'
+import { element } from './ui'
+import { libraryChanges, openDatabase, resultOf } from './library'
 
-const lastExportKey = 'new-world:last-export'
+const legacyExportKey = 'new-world:last-export'
+const lastProjectKey = 'new-world:last-project-export'
+const lastBackupKey = 'new-world:last-library-backup'
+const lastInspectionKey = 'new-world:last-library-inspection'
+const firstWorkKey = 'new-world:first-work-seen'
 const reminderKey = 'new-world:backup-reminder'
+const dismissedKey = reminderKey + ':dismissed'
 const noticeKey = 'new-world:web-notice-seen'
 export const backupReminderDays = 7
 const dayMs = 24 * 60 * 60 * 1000
+const interval = backupReminderDays * dayMs
 export const desktopDownloadUrl = 'https://writenewworld.com/'
 
+const session = new Map<string, string | null>()
 function read(key: string) {
+  if (session.has(key)) return session.get(key) ?? null
   try { return localStorage.getItem(key) } catch { return null }
 }
 function write(key: string, value: string | null) {
-  try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value) } catch { /* Kept for this visit only. */ }
+  try {
+    if (value === null) localStorage.removeItem(key)
+    else localStorage.setItem(key, value)
+    session.delete(key)
+  } catch {
+    session.set(key, value)
+  }
+}
+
+function timestamp(key: string) {
+  const value = Number(read(key))
+  return Number.isSafeInteger(value) && value > 0 && value <= Date.now() ? value : 0
 }
 
 /** Asks the browser not to evict the library under storage pressure. Null where the API is missing. */
@@ -33,9 +51,45 @@ export async function persistenceState(): Promise<boolean | null> {
   try { return await navigator.storage.persisted() } catch { return false }
 }
 
-/** Any copy that leaves the browser counts: a project export, a full backup or a folder write. */
-export function recordExport(time = Date.now()) {
-  write(lastExportKey, String(time))
+const summaryChanges = new EventTarget()
+
+function record(key: string) {
+  if (window.newWorldDesktop) return
+  write(key, String(Date.now()))
+  summaryChanges.dispatchEvent(new Event('change'))
+}
+
+export function recordProjectExport() { record(lastProjectKey) }
+export function recordLibraryInspection() { record(lastInspectionKey) }
+
+/** A ZIP was generated. A browser download cannot prove the file was kept or restored. */
+export function recordLibraryBackup() {
+  if (window.newWorldDesktop) return
+  record(lastBackupKey)
+  scheduleReminder()
+}
+
+export function webBackupSummary() {
+  const summary = element('div', 'web-backup-summary')
+  const dates = element('dl')
+  dates.setAttribute('aria-live', 'polite')
+  dates.setAttribute('aria-atomic', 'true')
+  summary.append(dates, element('p', 'dialog-help', t('webBackup.evidence')))
+  const formatter = new Intl.DateTimeFormat(document.documentElement.lang || undefined, { dateStyle: 'medium', timeStyle: 'short' })
+  function paint() {
+    dates.replaceChildren()
+    for (const [key, label, empty] of [
+      [lastProjectKey, 'webBackup.lastProject', 'webBackup.unrecorded'],
+      [lastBackupKey, 'webBackup.lastBackup', 'webBackup.unrecorded'],
+      [lastInspectionKey, 'webBackup.lastInspection', 'webBackup.unchecked'],
+    ]) {
+      const time = timestamp(key)
+      dates.append(element('dt', '', t(label)), element('dd', '', time ? formatter.format(time) : t(empty)))
+    }
+  }
+  summaryChanges.addEventListener('change', paint)
+  paint()
+  return summary
 }
 
 export function backupReminderEnabled() {
@@ -47,53 +101,63 @@ export const reminderChanges = new EventTarget()
 export function setBackupReminder(enabled: boolean) {
   write(reminderKey, enabled ? null : 'off')
   reminderChanges.dispatchEvent(new Event('change'))
+  scheduleReminder()
 }
 
-function filename(book: Book) {
-  return `${book.title.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 180) || 'New World'}.newworld`
+let active: ReturnType<typeof cornerTip> | undefined
+let timer = 0
+let generation = 0
+
+function hideReminder() {
+  active?.remove()
+  active = undefined
 }
 
-async function works() {
-  return [...await listBooks('original'), ...await listBooks('reference')].filter((book) => !book.workId)
+function scheduleReminder() {
+  void checkReminder().catch(() => {})
 }
 
-/** Downloads every work as its own .newworld file. */
-export async function downloadAllWorks() {
-  const { exportProject } = await import('./projects/store')
-  const roots = await works()
-  for (const book of roots) downloadFile(await exportProject({ library: book.library, id: book.id }), filename(book))
-  recordExport()
-  return roots.length
-}
-
-let reminding = false
 async function checkReminder() {
-  if (reminding || document.hidden || !backupReminderEnabled()) return
+  const turn = ++generation
+  window.clearTimeout(timer)
+  if (!backupReminderEnabled()) return hideReminder()
   const now = Date.now()
-  const last = Number(read(lastExportKey))
-  if (!last) {
-    // The clock starts with the first visit, not at the epoch.
-    if ((await works()).length) recordExport(now)
+  const generated = timestamp(lastBackupKey)
+  // Older versions also set last-export for a single project or simply seeing a
+  // work. On upgrade it signals an unknown history, never a successful ZIP.
+  const baseline = generated || (read(legacyExportKey) ? 0 : timestamp(firstWorkKey))
+  const due = Math.max(baseline, timestamp(dismissedKey)) + interval
+  if (due > now) {
+    hideReminder()
+    timer = window.setTimeout(scheduleReminder, due - now)
     return
   }
-  const snoozed = Number(read(`${reminderKey}:dismissed`))
-  if (now - last < backupReminderDays * dayMs || (snoozed && now - snoozed < backupReminderDays * dayMs)) return
-  if (!(await works()).length) return
-  reminding = true
-  const tip = cornerTip('backup', t('webBackup.reminder', [Math.floor((now - last) / dayMs)]), [
+  if (document.hidden) return
+  const db = await openDatabase()
+  const count = await resultOf(db.transaction('books').objectStore('books').count())
+  if (turn !== generation || document.hidden) return
+  if (!count) return hideReminder()
+  if (!generated && !timestamp(firstWorkKey) && !read(legacyExportKey)) {
+    // Start once the first work exists. This is not a backup timestamp.
+    write(firstWorkKey, String(now))
+    return scheduleReminder()
+  }
+  if (active) return
+  const message = generated ? t('webBackup.reminder', [Math.floor((now - generated) / dayMs)]) : t('webBackup.noRecord')
+  active = cornerTip('backup', message, [
     {
-      label: t('webBackup.export'), primary: true,
-      run: async () => {
-        await downloadAllWorks()
-        tip.remove()
-        reminding = false
-      },
+      label: t('webBackup.open'), primary: true,
+      run: () => { hideReminder(); location.hash = '#/settings/backup' },
     },
     {
       label: t('webBackup.never'),
-      run: () => { setBackupReminder(false); tip.remove(); reminding = false },
+      run: () => setBackupReminder(false),
     },
-  ], () => { write(`${reminderKey}:dismissed`, String(Date.now())); reminding = false })
+  ], () => {
+    active = undefined
+    write(dismissedKey, String(Date.now()))
+    scheduleReminder()
+  })
 }
 
 function showFirstVisitNotice() {
@@ -108,6 +172,14 @@ export function mountWebStorage() {
   if (window.newWorldDesktop) return
   void requestPersistence()
   showFirstVisitNotice()
-  void checkReminder().catch(() => {})
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) void checkReminder().catch(() => {}) })
+  scheduleReminder()
+  libraryChanges.addEventListener('update', scheduleReminder)
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleReminder() })
+  window.addEventListener('storage', ({ key }) => {
+    if (!key) session.clear()
+    else session.delete(key)
+    if (!key || [lastProjectKey, lastBackupKey, lastInspectionKey].includes(key)) summaryChanges.dispatchEvent(new Event('change'))
+    if (!key || key === reminderKey) reminderChanges.dispatchEvent(new Event('change'))
+    if (!key || [lastBackupKey, reminderKey, dismissedKey, firstWorkKey].includes(key)) scheduleReminder()
+  })
 }

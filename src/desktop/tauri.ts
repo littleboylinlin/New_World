@@ -169,9 +169,9 @@ export function installDesktopAdapter() {
     resetBackupFolder: () => call('resetBackupFolder'),
     setBackupPassword: (password) => call('setBackupPassword', password),
     getBackupPassword: () => call('getBackupPassword'),
-    saveBackup: async (name, bytes) => {
-      const id = await call<string>('saveBackup', name, bytes.length)
-      return writeFile(id, bytes, 'finishBackup')
+    saveBackup: async (name, bytes, checked, token, rotate) => {
+      const id = await call<string>('saveBackup', name, bytes.length, checked === true, token ?? null)
+      return writeFile(id, bytes, 'finishBackup', checked === true, token ?? null, rotate !== false)
     },
     openBackup: async () => readFile(await call('openBackup')),
     showBackupFolder: () => call('showBackupFolder'),

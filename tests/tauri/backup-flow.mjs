@@ -80,7 +80,8 @@ export async function backupRoundTrip(root, startTauri, chooseFile) {
 
     tauri = await startTauri(newRoot)
     newPage = await tauri.firstWindow()
-    await expect(newPage.locator('#main')).toContainText('最近项目')
+    await expect(newPage.locator('#main .home[data-empty] .recent-head h2')).toHaveText('开始写作')
+    await expect(newPage.locator('.first-work .first-actions button').first()).toBeVisible()
     const newPanel = await backupPanel(newPage)
     await setPassword(newPage, newPanel)
     await restore(newPage, newPanel, () => chooseFile(tauri.pid, '选择备份文件', oldBackup))

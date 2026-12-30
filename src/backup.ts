@@ -1,9 +1,21 @@
 // A backup is one zip file with the whole library: a manifest of every record and the original
 // files beside it. It can be AES-256 encrypted with a password. Restoring replaces the library.
 
-import type { FileEntry } from '@zip.js/zip.js'
+import { BackupError, backupChecksum, formatName, formatVersion, parseBackupJson, readArchive, writeArchive } from './backup-archive'
+import type { ArchiveResource } from './backup-archive'
+import { encodeManifest, maxBackupTotalUncompressedBytes, maxSegmentedManifestBytes } from './backup-limits'
+export { BackupError, isEncrypted } from './backup-archive'
+export type { BackupProblem } from './backup-archive'
+export { maxBackupZipEntries, maxBackupManifestBytes, maxBackupEntryBytes, maxBackupTotalUncompressedBytes } from './backup-limits'
 import { t } from './i18n'
-import { committed, coverOf, libraryChanges, libraryStores, openDatabase, resultOf } from './library'
+import { synchronousContentHash } from './confirm-state'
+import { checkProtectedRows } from './restore-safety'
+import type { ProtectedRows } from './restore-safety'
+import { committed, coverOf, libraryChanges, libraryStores, maxTitleLength, openDatabase, resultOf } from './library'
+import { validAnnotations } from './annotations/model'
+import { formats } from './formats'
+import { withTrialLibrary } from './trial-library'
+import { checkFileStorage } from './file-import-storage'
 import type { AiChapterBaseline, Book, BookFile, ChapterRevision, IdeaRevision, LibraryId, RevisionBlobRecord, TrashEntry } from './library'
 import type { ChapterRecord, Edition } from './documents/model'
 import { runningVersion } from './updates'
@@ -22,17 +34,8 @@ import { decodeTaskResources, encodeTaskResources } from './tasks/transfer'
 import { validateTaskAssets } from './tasks/resources'
 import { announceTasks } from './tasks/store'
 import { announceStoryChange } from './story-settings/changes'
-import { repairStoryRows, validStoryRows } from './story-settings/model'
+import { upgradeBackupStories, validStoryRows } from './story-settings/model'
 import type { StoryBoard } from './story-settings/model'
-
-const manifestName = 'new-world-backup.json'
-const formatName = 'new-world-backup'
-const formatVersion = 6
-
-export const maxBackupZipEntries = 10_000
-export const maxBackupManifestBytes = 64 * 1024 * 1024
-export const maxBackupEntryBytes = 256 * 1024 * 1024
-export const maxBackupTotalUncompressedBytes = 2 * 1024 * 1024 * 1024
 
 interface StoredFile {
   library: LibraryId
@@ -151,19 +154,6 @@ function validateAiBaselines(value: unknown): AiChapterBaseline[] {
   return baselines
 }
 
-export type BackupProblem = 'password' | 'format' | 'newer' | 'tooLarge'
-
-export class BackupError extends Error {
-  constructor(readonly problem: BackupProblem) {
-    super({
-      password: t('backup.wrongPassword'),
-      format: t('backup.notABackup'),
-      newer: t('backup.newerBackup'),
-      tooLarge: t('backup.tooLarge'),
-    }[problem])
-  }
-}
-
 function summarize(manifest: Pick<Manifest, 'createdAt' | 'app' | 'books' | 'chapters' | 'trash'>): BackupSummary {
   return {
     createdAt: manifest.createdAt,
@@ -182,32 +172,43 @@ export function backupName(time: Date, kind: 'backup' | 'auto-backup' | 'before-
 }
 
 /** Reads the whole library at one moment and packs it into a zip, encrypted when a password is given. */
-export async function createBackup(password?: string) {
+export async function createBackup(password?: string, protect = false) {
   const db = await openDatabase()
   const tx = db.transaction([...libraryStores, 'writingDays', 'ideas', 'revisions', 'revisionBlobs', 'ideaRevisions', 'aiBaselines', 'bookChats', styleStore, ...taskStores])
-  const styleRows: Promise<StyleRecord[]> = resultOf(tx.objectStore(styleStore).getAll())
-  const taskReads = Promise.all(taskStores.map(async name => [name, await resultOf(tx.objectStore(name).getAll())]))
-  const [books, files, editions, chapters, storedTrash, writingDays, ideas, revisions, revisionBlobRows, ideaRevisions, aiBaselines, storedBoards, bookChats, foreshadowing]: [
+  const snapshot = new Map<string, unknown[]>()
+  let empty = true
+  const all = async (name: string) => {
+    const rows = await resultOf(tx.objectStore(name).getAll())
+    if (rows.length) empty = false
+    if (protect) snapshot.set(name, rows)
+    return rows
+  }
+  const [books, files, editions, chapters, storedTrash, writingDays, ideas, revisions, revisionBlobRows, ideaRevisions, aiBaselines, storedBoards, bookChats, foreshadowing, writingStyles, taskRows]: [
     Book[], BookFile[], Edition[], ChapterRecord[], TrashEntry[], WritingDay[], Idea[], ChapterRevision[], RevisionBlobRecord[], IdeaRevision[], AiChapterBaseline[], StoryBoard[], BookChat[], Foreshadowing[],
+    StyleRecord[], (readonly [string, unknown[]])[], void,
   ] = await Promise.all([
-    resultOf(tx.objectStore('books').getAll()),
-    resultOf(tx.objectStore('files').getAll()),
-    resultOf(tx.objectStore('editions').getAll()),
-    resultOf(tx.objectStore('chapters').getAll()),
-    resultOf(tx.objectStore('trash').getAll()),
-    resultOf(tx.objectStore('writingDays').getAll()),
-    resultOf(tx.objectStore('ideas').getAll()),
-    resultOf(tx.objectStore('revisions').getAll()),
-    resultOf(tx.objectStore('revisionBlobs').getAll()),
-    resultOf(tx.objectStore('ideaRevisions').getAll()),
-    resultOf(tx.objectStore('aiBaselines').getAll()),
-    resultOf(tx.objectStore('storyBoards').getAll()),
-    resultOf(tx.objectStore('bookChats').getAll()),
-    resultOf(tx.objectStore('foreshadowing').getAll()),
+    all('books'),
+    all('files'),
+    all('editions'),
+    all('chapters'),
+    all('trash'),
+    all('writingDays'),
+    all('ideas'),
+    all('revisions'),
+    all('revisionBlobs'),
+    all('ideaRevisions'),
+    all('aiBaselines'),
+    all('storyBoards'),
+    all('bookChats'),
+    all('foreshadowing'),
+    all(styleStore),
+    Promise.all(taskStores.map(async name => [name, await all(name)] as const)),
+    // A final successful request is not a successful transaction. An abort
+    // at this boundary must block writes, rotation and library replacement.
+    committed(tx),
   ])
 
-  // Canvas rows saved by an earlier build of the story canvas are brought up to date, never left to block the backup.
-  const { boards: storyBoards, trash } = repairStoryRows(storedBoards, storedTrash, t('story.untitledCard'))
+  const { boards: storyBoards, trash } = upgradeBackupStories(storedBoards, storedTrash)
   const blobs: [string, Blob][] = []
   const store = (file: BookFile, folder: string): StoredFile => {
     const path = `${folder}/${file.library}/${file.id}`
@@ -232,12 +233,15 @@ export async function createBackup(password?: string) {
     if (book.metadata !== undefined) validateWorkMetadata(book.metadata)
     const { cover: _stored, ...rest } = book
     const cover = coverOf(book)
-    if (!cover) return rest as Book
+    if (!cover) {
+      requireRecord(book.cover === undefined)
+      return rest as Book
+    }
     const path = `${folder}/${book.library}/${book.id}`
     blobs.push([path, cover])
     return { ...rest, cover: { path, type: cover.type } as unknown as Blob } as Book
   }
-  const taskData = Object.fromEntries(await taskReads) as unknown as TaskData
+  const taskData = Object.fromEntries(taskRows) as unknown as TaskData
   validateTasks(taskData)
   await validateTaskAssets(taskData)
   const taskAssets = new Set<string>()
@@ -246,7 +250,7 @@ export async function createBackup(password?: string) {
     if (!taskAssets.has(path)) { taskAssets.add(path); blobs.push([path, blob]) }
     return path
   })
-  if (!validStoryRows(storyBoards, books, chapters, trash)) throw new BackupError('format')
+  if (!validStoryRows(storyBoards, books, chapters, trash)) throw new BackupError('story')
   if (!validBookChats(bookChats, books, trash)) throw new BackupError('format')
   if (!validForeshadowingRows(foreshadowing, books) || !validTrashedForeshadowing(trash)) throw new BackupError('format')
   const manifest: Manifest = {
@@ -259,7 +263,7 @@ export async function createBackup(password?: string) {
     revisionBlobs: storedRevisionBlobs,
     ideaRevisions,
     aiBaselines,
-    writingStyles: await styleRows,
+    writingStyles,
     books: books.map((book) => pack(book, 'covers')),
     files: files.map((file) => store(file, 'files')),
     trash: trash.map((entry) => ({
@@ -269,55 +273,12 @@ export async function createBackup(password?: string) {
     })),
   }
 
-  const options = password ? { password, encryptionStrength: 3 as const } : {}
-  const { BlobReader, BlobWriter, ZipWriter } = await import('@zip.js/zip.js')
-  const zip = new ZipWriter(new BlobWriter('application/zip'), { useWebWorkers: false, ...options })
-  await zip.add(manifestName, new BlobReader(new Blob([JSON.stringify(manifest)], { type: 'application/json' })))
-  for (const [path, blob] of blobs) await zip.add(path, new BlobReader(blob))
-  const blob = await zip.close()
-  return { blob, summary: summarize(manifest) }
-}
-
-function isSafeZipPath(filename: string): boolean {
-  if (!filename || filename.startsWith('/') || filename.includes('\\') || filename.includes('\0')) return false
-  return !filename.split('/').some((segment) => segment === '..')
-}
-
-async function openZip(file: Blob) {
-  if (file.size > maxBackupTotalUncompressedBytes) {
-    throw new BackupError('tooLarge')
-  }
-  const { BlobReader, ZipReader } = await import('@zip.js/zip.js')
-  const zip = new ZipReader(new BlobReader(file), { useWebWorkers: false })
-  try {
-    const entries = new Map<string, FileEntry>()
-    let count = 0
-    for await (const entry of zip.getEntriesGenerator()) {
-      count++
-      if (count > maxBackupZipEntries) {
-        throw new BackupError('tooLarge')
-      }
-      if (entry.directory) continue
-      if (!isSafeZipPath(entry.filename) || entries.has(entry.filename)) {
-        throw new BackupError('format')
-      }
-      entries.set(entry.filename, entry)
-    }
-    return { zip, entries }
-  } catch (error) {
-    await zip.close()
-    if (error instanceof BackupError) throw error
-    throw new BackupError('format')
-  }
-}
-
-/** Whether a backup needs a password to open. */
-export async function isEncrypted(file: Blob) {
-  const { zip, entries } = await openZip(file)
-  await zip.close()
-  const manifest = entries.get(manifestName)
-  if (!manifest) throw new BackupError('format')
-  return manifest.encrypted
+  const json = encodeManifest(manifest)
+  if (!json) throw new BackupError('tooLarge')
+  const blob = await writeArchive(json, blobs, password)
+  // No success, rotation or replacement until the regular restore decoder accepts the actual ZIP.
+  const { summary } = await readBackup(blob, password)
+  return { blob, summary, snapshot, empty }
 }
 
 function list(value: unknown) {
@@ -325,179 +286,373 @@ function list(value: unknown) {
   return value as Record<string, unknown>[]
 }
 
-/** Opens a backup and checks it before anything in the library changes. */
-export async function readBackup(file: Blob, password?: string): Promise<BackupContents> {
-  const { zip, entries } = await openZip(file)
-  try {
-    let cumulativeBytes = 0
-    const read = async (path: string, type = '', entryLimit = maxBackupEntryBytes) => {
-      const entry = entries.get(path)
-      if (!entry) throw new BackupError('format')
-      if (entry.encrypted && !password) throw new BackupError('password')
-      if (
-        typeof entry.uncompressedSize === 'number' &&
-        (entry.uncompressedSize > entryLimit || cumulativeBytes + entry.uncompressedSize > maxBackupTotalUncompressedBytes)
-      ) {
-        throw new BackupError('tooLarge')
-      }
-      const chunks: Uint8Array<ArrayBuffer>[] = []
-      let received = 0
-      const counter = new WritableStream<Uint8Array>({
-        write(chunk) {
-          received += chunk.byteLength
-          cumulativeBytes += chunk.byteLength
-          if (received > entryLimit || cumulativeBytes > maxBackupTotalUncompressedBytes) {
-            throw new BackupError('tooLarge')
-          }
-          chunks.push(Uint8Array.from(chunk))
-        },
-      })
-      try {
-        await entry.getData(counter, { password, checkSignature: true })
-        return new Blob(chunks, type ? { type } : undefined)
-      } catch (error) {
-        if (error instanceof BackupError) throw error
-        const message = error instanceof Error ? error.message : ''
-        if (entry.encrypted && /password/i.test(message)) throw new BackupError('password')
-        throw new BackupError('format')
-      }
-    }
+function requireRecord(valid: unknown): asserts valid {
+  if (!valid) throw new BackupError('format')
+}
 
-    let manifest: Manifest
-    try {
-      manifest = JSON.parse(await (await read(manifestName, 'application/json', maxBackupManifestBytes)).text())
-    } catch (error) {
-      if (error instanceof BackupError) throw error
-      throw new BackupError('format')
-    }
-    if (manifest?.format !== formatName || !Number.isSafeInteger(manifest.version) || manifest.version < 1) throw new BackupError('format')
-    if (manifest.version > formatVersion) throw new BackupError('newer')
-    if ((manifest.version < 2 && manifest.taskData !== undefined) || (manifest.version >= 2 && manifest.taskData === undefined)) throw new BackupError('format')
-    if ((manifest.version < 3 && manifest.aiBaselines !== undefined) || (manifest.version >= 3 && !Array.isArray(manifest.aiBaselines))) throw new BackupError('format')
-    for (const name of ['books', 'files', 'editions', 'chapters', 'trash'] as const) list(manifest[name])
-    if (manifest.version < 4 && (manifest.storyBoards !== undefined
-      || manifest.trash.some((entry) => entry?.kind === 'storyCard' || entry?.storyBoard !== undefined || entry?.storyCard !== undefined))) throw new BackupError('format')
-    // A backup made by an earlier build of the story canvas restores in the current format.
-    if (manifest.version >= 4 && Array.isArray(manifest.storyBoards) && manifest.storyBoards.every((board) => board && typeof board === 'object' && board.scene)
-      && manifest.trash.every((entry) => entry && typeof entry === 'object')) {
-      const repaired = repairStoryRows(manifest.storyBoards, manifest.trash, t('story.untitledCard'))
-      manifest.storyBoards = repaired.boards
-      manifest.trash = repaired.trash
-    }
-    const storyBoards = manifest.version < 4 ? [] : manifest.storyBoards
-    for (const record of [...manifest.books, ...manifest.editions, ...manifest.chapters]) {
-      if (!record || (record.library !== 'original' && record.library !== 'reference') || typeof record.id !== 'string') {
-        throw new BackupError('format')
-      }
-    }
+function keysOf(rows: unknown, ...keys: string[]) {
+  const seen = new Set<string>()
+  if (rows === undefined) return seen
+  for (const row of list(rows)) {
+    requireRecord(row && keys.every(name => typeof row[name] === 'string' && row[name].length > 0))
+    const key = JSON.stringify(keys.map(name => row[name]))
+    requireRecord(!seen.has(key))
+    seen.add(key)
+  }
+  return seen
+}
 
-    if (!validStoryRows(storyBoards, manifest.books, manifest.chapters, manifest.trash)) throw new BackupError('format')
-    if (manifest.version < 5 ? manifest.bookChats !== undefined : !validBookChats(manifest.bookChats, manifest.books, manifest.trash)) {
-      throw new BackupError('format')
+// Work routes have required lowercase UUIDs since v0.1. Apply the project
+// format's rule only to real, navigable entities. Historical records and
+// detached references are allowed to use their original opaque keys.
+const manuscriptId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const revisionNumber = (value: number) => Number.isSafeInteger(value) && value >= 0 && value < Number.MAX_SAFE_INTEGER
+function validateManuscriptKeys(data: Pick<Manifest, 'books' | 'editions' | 'chapters'>) {
+  for (const rows of [data.books, data.editions, data.chapters]) {
+    for (const row of rows) {
+      if (typeof row?.id !== 'string' || !manuscriptId.test(row.id)) throw new BackupError('identity')
     }
-    if (manifest.version < 6
-      ? manifest.foreshadowing !== undefined || manifest.trash.some((entry) => entry.foreshadowing !== undefined)
-      : !validForeshadowingRows(manifest.foreshadowing, manifest.books) || !validTrashedForeshadowing(manifest.trash)) {
-      throw new BackupError('format')
+  }
+  const books = keysOf(data.books, 'library', 'id')
+  const sources = new Set<string>()
+  for (const book of data.books) {
+    requireRecord(typeof book.title === 'string')
+    if (book.format !== 'draft') {
+      requireRecord(typeof book.format === 'string' && Object.hasOwn(formats, book.format)
+        && typeof book.originalName === 'string' && book.originalName.length && book.size > 0)
+      const notes = book.readingAnnotations
+      if (notes !== undefined) requireRecord(notes && typeof notes === 'object' && !Array.isArray(notes)
+        && Object.values(notes).every(validAnnotations))
     }
+    if (book.workId !== undefined) {
+      requireRecord(book.library === 'reference' && book.format !== 'draft'
+        && typeof book.workId === 'string' && book.workId.length && book.workId !== book.id)
+      sources.add(JSON.stringify([book.library, book.id]))
+    }
+  }
+  // These fields are consumed directly on editor mount and the first save.
+  // Include standalone recycled chapters which have no edition in their row.
+  for (const edition of data.editions) {
+    requireRecord(Array.isArray(edition.notes) && edition.notes.every(note => typeof note === 'string')
+      && revisionNumber(edition.revision))
+  }
+  for (const chapter of data.chapters) {
+    requireRecord(revisionNumber(chapter.revision)
+      && (chapter.readingAnnotations === undefined || validAnnotations(chapter.readingAnnotations)))
+  }
+  return { books, sources }
+}
 
-    const restore = async (stored: StoredFile): Promise<BookFile> => {
-      if (typeof stored?.path !== 'string') throw new BackupError('format')
-      return { library: stored.library, id: stored.id, blob: await read(stored.path, stored.type) }
+/** Check each edition against its own chapter records, including editions held
+ * inside one trash item. A chapter removed separately is no longer in this list. */
+function validateDirectory(rows: Pick<Manifest, 'editions' | 'chapters'>, books: Set<string>) {
+  keysOf(rows.editions, 'library', 'bookId', 'id')
+  keysOf(rows.editions, 'library', 'bookId', 'name')
+  const chapters = keysOf(rows.chapters, 'library', 'bookId', 'editionId', 'id')
+  for (const edition of rows.editions) {
+    requireRecord(books.has(JSON.stringify([edition.library, edition.bookId])) && Array.isArray(edition.chapters) && edition.chapters.length > 0)
+    for (const chapter of edition.chapters) {
+      requireRecord(typeof chapter.title === 'string'
+        && chapters.delete(JSON.stringify([edition.library, edition.bookId, edition.id, chapter.id])))
     }
-    const unpack = async (book: Book): Promise<Book> => {
-      if (book.metadata !== undefined) validateWorkMetadata(book.metadata)
-      const cover = book.cover as unknown as { path?: unknown; type?: unknown } | undefined
-      const { cover: _stored, ...rest } = book
-      if (!cover || typeof cover.path !== 'string') return rest as Book
-      return { ...rest, cover: await read(cover.path, typeof cover.type === 'string' ? cover.type : '') } as Book
+  }
+  requireRecord(!chapters.size)
+}
+
+/** A trash row can round-trip through IndexedDB even when restoring it would
+ * orphan the text. Check exactly what restoreTrash needs within the row.
+ * Parent works/editions can be trashed separately or permanently removed. */
+function validateTrash(entry: StoredTrashEntry) {
+  const { kind, library, bookId, books, files, editions, chapters, position, ideas } = entry
+  requireRecord((library === 'original' || library === 'reference') && typeof bookId === 'string'
+    && (kind === 'idea' || bookId.length > 0) && typeof entry.title === 'string' && Number.isFinite(entry.deletedAt))
+  requireRecord(Array.isArray(books) && Array.isArray(files) && Array.isArray(editions) && Array.isArray(chapters))
+  const { books: bookKeys } = validateManuscriptKeys(entry)
+  requireRecord(ideas === undefined || Array.isArray(ideas))
+  if (kind !== 'idea') requireRecord(!ideas?.length)
+  if (kind !== 'chapter') requireRecord(position === undefined)
+
+  if (kind === 'book' || kind === 'original') {
+    keysOf(files, 'library', 'id')
+    for (const book of books) requireRecord(book.library === library && (book.workId ?? book.id) === bookId)
+    if (kind === 'original') {
+      // The first source shares its ID with the active continuation work.
+      requireRecord(books.length === 1 && files.length === 1 && !editions.length && !chapters.length)
+      return
     }
-    const books: Book[] = []
-    for (const book of manifest.books) books.push(await unpack(book))
-    const files: BookFile[] = []
-    for (const stored of manifest.files) files.push(await restore(stored))
-    const trash: TrashEntry[] = []
-    for (const entry of manifest.trash) {
-      const entryFiles: BookFile[] = []
-      for (const stored of list(entry.files) as unknown as StoredFile[]) entryFiles.push(await restore(stored))
-      const entryBooks: Book[] = []
-      for (const book of list(entry.books) as unknown as Book[]) entryBooks.push(await unpack(book))
-      trash.push({ ...entry, books: entryBooks, files: entryFiles })
+    requireRecord(bookKeys.has(JSON.stringify([library, bookId])))
+  } else requireRecord(!books.length && !files.length)
+
+  if (kind === 'book' || kind === 'edition') {
+    requireRecord(kind === 'book' || editions.length === 1)
+    validateDirectory(entry, new Set([JSON.stringify([library, bookId])]))
+    return
+  }
+  requireRecord(!editions.length)
+  if (kind === 'chapter') {
+    keysOf(chapters, 'library', 'bookId', 'editionId', 'id')
+    requireRecord(chapters.length === 1 && chapters[0].library === library && chapters[0].bookId === bookId
+      && position && position.editionId === chapters[0].editionId && Number.isSafeInteger(position.index) && position.index >= 0)
+    return
+  }
+  requireRecord(!chapters.length)
+  if (kind === 'idea') {
+    requireRecord(ideas?.length === 1 && typeof ideas[0].text === 'string')
+    keysOf(ideas, 'id')
+  } else requireRecord(kind === 'storyCard') // Card contents are validated by validStoryRows.
+}
+
+/** Mirror key paths and the unique edition index. A damaged optional row must never be silently
+ * filtered out of an apparently successful backup. Historical formats may omit entire stores. */
+function validateRecords(m: Manifest) {
+  requireRecord(typeof m.app === 'string' && Number.isFinite(m.createdAt))
+  const { books, sources } = validateManuscriptKeys(m)
+  const files = keysOf(m.files, 'library', 'id')
+  for (const book of m.books) {
+    if (book.workId) {
+      const parent = JSON.stringify([book.library, book.workId])
+      requireRecord(books.has(parent) && !sources.has(parent))
     }
-    let revisionBlobs: RevisionBlobRecord[] | undefined
-    const validBlobHashes = new Set<string>()
-    if (Array.isArray(manifest.revisionBlobs)) {
-      revisionBlobs = []
-      for (const item of manifest.revisionBlobs) {
-        if (
-          !item ||
-          typeof item.hash !== 'string' ||
-          typeof item.path !== 'string' ||
-          (item.encoding !== 'gzip' && item.encoding !== 'json') ||
-          !Number.isFinite(item.rawBytes) ||
-          !Number.isFinite(item.storedBytes)
-        ) {
-          throw new BackupError('format')
-        }
-        const rawBlob = await read(item.path)
-        const bytes = new Uint8Array(await rawBlob.arrayBuffer())
-        revisionBlobs.push({
-          hash: item.hash,
-          encoding: item.encoding,
-          data: bytes,
-          rawBytes: item.rawBytes,
-          storedBytes: item.storedBytes,
-          createdAt: typeof item.createdAt === 'number' ? item.createdAt : Date.now(),
-        })
-        validBlobHashes.add(item.hash)
-      }
-    }
-    let taskData: TaskData | undefined
-    if (manifest.taskData !== undefined) {
-      const attachments = [...manifest.taskData.taskAttachments, ...manifest.taskData.taskTemplates.flatMap(t => t.attachments)]
-      const types = new Map(attachments.map(a => [(a.content as unknown as { $taskResource?: string })?.$taskResource, a.type]))
-      taskData = await decodeTaskResources(manifest.taskData, async (path) => {
-        if (!/^tasks\/assets\/[a-f0-9]{64}\.bin$/.test(path) || !types.has(path)) throw new BackupError('format')
-        return read(path, types.get(path)!, 16 * 1024 * 1024)
-      })
-      validateTasks(taskData)
-      await validateTaskAssets(taskData)
-    }
-    return {
-      ...(taskData ? { taskData } : {}),
-      summary: summarize(manifest),
-      storyBoards,
-      bookChats: manifest.bookChats,
-      foreshadowing: manifest.foreshadowing,
-      books, files, editions: manifest.editions, chapters: manifest.chapters, trash,
-      writingDays: (Array.isArray(manifest.writingDays) ? manifest.writingDays : [])
-        .filter((day) => typeof day?.date === 'string' && Number.isFinite(day.words)),
-      ideas: Array.isArray(manifest.ideas)
-        ? manifest.ideas.filter((idea) => typeof idea?.id === 'string' && typeof idea.text === 'string') : undefined,
-      revisions: Array.isArray(manifest.revisions)
-        ? manifest.revisions.filter(
-          (rev) =>
-            typeof rev?.id === 'string' &&
-            typeof rev.chapterId === 'string' &&
-            (rev.content?.type === 'doc' || (typeof rev.blobHash === 'string' && validBlobHashes.has(rev.blobHash))),
-        )
-        : undefined,
-      revisionBlobs,
-      ideaRevisions: Array.isArray(manifest.ideaRevisions)
-        ? manifest.ideaRevisions.filter((rev) => typeof rev?.id === 'string' && typeof rev.ideaId === 'string' && typeof rev.text === 'string')
-        : undefined,
-      writingStyles: Array.isArray(manifest.writingStyles)
-        ? manifest.writingStyles.filter((row) => typeof row?.id === 'string' && (row.type === 'style' || row.type === 'workDefault'))
-        : undefined,
-      aiBaselines: manifest.aiBaselines !== undefined ? validateAiBaselines(manifest.aiBaselines) : undefined,
-    }
-  } finally {
-    await zip.close()
+    if (book.format !== 'draft') requireRecord(files.delete(JSON.stringify([book.library, book.id])))
+  }
+  requireRecord(files.size === 0)
+  // An attached source must belong to a root. An edition can still be
+  // opened on that source's own reader route in older projects.
+  validateDirectory(m, books)
+  for (const chapter of m.chapters) requireRecord(chapter.content?.type === 'doc' && Array.isArray(chapter.content.content))
+  keysOf(m.trash, 'id')
+  for (const entry of m.trash) validateTrash(entry)
+  keysOf(m.revisions, 'id')
+  keysOf(m.revisionBlobs, 'hash')
+  keysOf(m.writingDays, 'date')
+  keysOf(m.ideas, 'id')
+  keysOf(m.ideaRevisions, 'id')
+  keysOf(m.writingStyles, 'id')
+  for (const day of m.writingDays ?? []) requireRecord(Number.isFinite(day.words))
+  for (const idea of m.ideas ?? []) requireRecord(typeof idea.text === 'string')
+  for (const rev of m.ideaRevisions ?? []) {
+    requireRecord(typeof rev.ideaId === 'string' && typeof rev.text === 'string')
+    checkInlineHash(rev.contentHash, {
+      text: rev.text, library: rev.library ?? null, bookId: rev.bookId ?? null, usedAt: rev.usedAt ?? null,
+    })
+  }
+  for (const row of m.writingStyles ?? []) requireRecord(row.type === 'style' || row.type === 'workDefault')
+}
+
+// Older inline snapshots can have an opaque or absent marker. When the
+// v0.15.1 fingerprint is present it must identify the exact historical text.
+function checkInlineHash(hash: string | undefined, content: object) {
+  requireRecord(hash === undefined || (typeof hash === 'string' && hash.length > 0))
+  if (typeof hash === 'string' && /^[0-9a-f]{16}$/.test(hash)) {
+    requireRecord(synchronousContentHash(JSON.stringify(content)) === hash)
   }
 }
 
-/** Replaces the whole library with a backup in one transaction: either all of it or nothing. */
-export async function restoreBackup(contents: BackupContents) {
+// A history payload may itself contain gzip. The outer ZIP limit cannot bound that expansion.
+async function validateRevision(item: StoredRevisionBlob, blob: Blob) {
+  requireRecord(blob.size === item.storedBytes && Number.isSafeInteger(item.rawBytes) && item.rawBytes > 0)
+  if (item.rawBytes > maxSegmentedManifestBytes) throw new BackupError('tooLarge')
+  let data = blob
+  if (item.encoding === 'gzip') {
+    const chunks: Uint8Array<ArrayBuffer>[] = []
+    let size = 0
+    await blob.stream().pipeThrough(new DecompressionStream('gzip')).pipeTo(new WritableStream({
+      write(chunk) {
+        size += chunk.byteLength
+        if (size > item.rawBytes) throw new BackupError('format')
+        chunks.push(Uint8Array.from(chunk))
+      },
+    }))
+    data = new Blob(chunks)
+  }
+  requireRecord(data.size === item.rawBytes)
+  // The key since v0.15.2 is computed over the original, uncompressed JSON.
+  // A perfectly readable document can still be the wrong historical draft.
+  return parseBackupJson(data, text => synchronousContentHash(text) === item.hash)
+}
+
+export async function readBackup(file: Blob, password?: string): Promise<BackupContents> {
+  return (await readArchive(file, password, false, decodeContents)).contents
+}
+
+/** Inspection deliberately exposes no restorable records. Oversize historical packages can only
+ * be copied to a new checked container. An encrypted source always retains its password. */
+export async function inspectBackup(file: Blob, password?: string) {
+  const { contents, details, migration } = await readArchive(file, password, true, decodeContents)
+  const books = new Map(contents.books.map(b => [JSON.stringify([b.library, b.id]), b.title]))
+  const migrate = migration ? async (protectPlainCopy?: string) => {
+    const protection = password ?? protectPlainCopy
+    const blob = await writeArchive(migration.json, migration.resources, protection)
+    await readBackup(blob, protection)
+    return blob
+  } : undefined
+  return {
+    ...contents.summary, ...details, migrate,
+    titles: contents.books.filter(b => !b.workId).map(b => b.title),
+    sections: contents.editions.map(e => ({ name: e.name, count: e.chapters.length, last: e.chapters.at(-1)?.title,
+      book: books.get(JSON.stringify([e.library, e.bookId])) })),
+    tryRestore: !migration ? () => trialRestore(file, password) : undefined,
+    editions: contents.editions.length, files: contents.files.length, tasks: contents.taskData?.tasks.length,
+  }
+}
+
+async function decodeContents(value: unknown, read: ArchiveResource): Promise<BackupContents> {
+  const manifest = value as Manifest
+  if (manifest?.format !== formatName || !Number.isSafeInteger(manifest.version) || manifest.version < 1) throw new BackupError('format')
+  if (manifest.version > formatVersion) throw new BackupError('newer')
+  if ((manifest.version < 2 && manifest.taskData !== undefined) || (manifest.version >= 2 && manifest.taskData === undefined)) throw new BackupError('format')
+  if ((manifest.version < 3 && manifest.aiBaselines !== undefined) || (manifest.version >= 3 && !Array.isArray(manifest.aiBaselines))) throw new BackupError('format')
+  for (const name of ['books', 'files', 'editions', 'chapters', 'trash'] as const) list(manifest[name])
+  if (manifest.version < 4 && (manifest.storyBoards !== undefined
+    || manifest.trash.some((entry) => entry?.kind === 'storyCard' || entry?.storyBoard !== undefined || entry?.storyCard !== undefined))) throw new BackupError('format')
+  // A backup made by an earlier build of the story canvas restores in the current format.
+  if (manifest.version >= 4 && Array.isArray(manifest.storyBoards)) {
+    const upgraded = upgradeBackupStories(manifest.storyBoards, manifest.trash)
+    manifest.storyBoards = upgraded.boards
+    manifest.trash = upgraded.trash
+  }
+  const storyBoards = manifest.version < 4 ? [] : manifest.storyBoards
+  for (const record of [...manifest.books, ...manifest.editions, ...manifest.chapters]) {
+    if (!record || (record.library !== 'original' && record.library !== 'reference')) {
+      throw new BackupError('format')
+    }
+  }
+
+  validateRecords(manifest)
+  // A successful IDB round trip cannot detect an unreadable ProseMirror tree.
+  // Check every path back to the editor, including old inline history and trash.
+  const { checkBackupDocument } = await import('./documents/schema')
+  for (const chapter of manifest.chapters) checkBackupDocument(chapter.content)
+  for (const entry of manifest.trash) {
+    for (const chapter of entry.chapters) checkBackupDocument(chapter.content)
+  }
+  if (!validStoryRows(storyBoards, manifest.books, manifest.chapters, manifest.trash)) throw new BackupError('story')
+  if (manifest.version < 5 ? manifest.bookChats !== undefined : !validBookChats(manifest.bookChats, manifest.books, manifest.trash)) {
+    throw new BackupError('format')
+  }
+  if (manifest.version < 6
+    ? manifest.foreshadowing !== undefined || manifest.trash.some((entry) => entry.foreshadowing !== undefined)
+    : !validForeshadowingRows(manifest.foreshadowing, manifest.books) || !validTrashedForeshadowing(manifest.trash)) {
+    throw new BackupError('format')
+  }
+
+  const restoreFiles = async (rows: StoredFile[], owners: Book[]) => {
+    const sources = new Map(owners.filter(b => b.format !== 'draft').map(b => [JSON.stringify([b.library, b.id]), b]))
+    const restored: BookFile[] = []
+    for (const stored of rows) {
+      const key = JSON.stringify([stored.library, stored.id])
+      const book = sources.get(key)
+      requireRecord(book && typeof stored.path === 'string')
+      const blob = await read(stored.path, stored.type)
+      requireRecord(book.size === blob.size && await backupChecksum(blob) === book.digest)
+      restored.push({ library: stored.library, id: stored.id, blob })
+      sources.delete(key)
+    }
+    requireRecord(sources.size === 0)
+    return restored
+  }
+  const unpack = async (book: Book): Promise<Book> => {
+    if (book.metadata !== undefined) validateWorkMetadata(book.metadata)
+    const cover = book.cover as unknown as { path?: unknown; type?: unknown } | undefined
+    const { cover: _stored, ...rest } = book
+    if (cover === undefined) return rest as Book
+    requireRecord(cover && typeof cover.path === 'string' && typeof cover.type === 'string')
+    const image = await read(cover.path, cover.type)
+    requireRecord(image.size > 0)
+    return { ...rest, cover: image } as Book
+  }
+  const books: Book[] = []
+  for (const book of manifest.books) books.push(await unpack(book))
+  const files = await restoreFiles(manifest.files, books)
+  const trash: TrashEntry[] = []
+  for (const entry of manifest.trash) {
+    const entryBooks: Book[] = []
+    for (const book of list(entry.books) as unknown as Book[]) entryBooks.push(await unpack(book))
+    const entryFiles = await restoreFiles(list(entry.files) as unknown as StoredFile[], entryBooks)
+    trash.push({ ...entry, books: entryBooks, files: entryFiles })
+  }
+  let revisionBlobs: RevisionBlobRecord[] | undefined
+  const checkedBlobs = new Map<string, StoredRevisionBlob>()
+  let historyBytes = 0
+  if (Array.isArray(manifest.revisionBlobs)) {
+    revisionBlobs = []
+    for (const item of manifest.revisionBlobs) {
+      if (
+        !item ||
+        typeof item.hash !== 'string' ||
+        item.path !== `revision-blobs/${item.hash}` ||
+        (item.encoding !== 'gzip' && item.encoding !== 'json') ||
+        !Number.isFinite(item.rawBytes) ||
+        !Number.isFinite(item.storedBytes)
+      ) {
+        throw new BackupError('format')
+      }
+      historyBytes += item.rawBytes
+      if (historyBytes > maxBackupTotalUncompressedBytes) throw new BackupError('tooLarge')
+      const rawBlob = await read(item.path)
+      checkBackupDocument(await validateRevision(item, rawBlob))
+      const bytes = new Uint8Array(await rawBlob.arrayBuffer())
+      revisionBlobs.push({
+        hash: item.hash,
+        encoding: item.encoding,
+        data: bytes,
+        rawBytes: item.rawBytes,
+        storedBytes: item.storedBytes,
+        createdAt: typeof item.createdAt === 'number' ? item.createdAt : Date.now(),
+      })
+      checkedBlobs.set(item.hash, item)
+    }
+  }
+  for (const revision of manifest.revisions ?? []) {
+    requireRecord(typeof revision.chapterId === 'string' && revision.chapterId.length
+      && typeof revision.chapterTitle === 'string' && revision.chapterTitle.trim().length > 0
+      && revision.chapterTitle.trim().length <= maxTitleLength && Number.isSafeInteger(revision.words) && revision.words >= 0
+      && (revision.plainText === undefined || typeof revision.plainText === 'string'))
+    if (revision.content !== undefined) {
+      checkBackupDocument(revision.content) // v0.15.1 stored the document inline.
+      checkInlineHash(revision.contentHash, revision.content)
+      continue
+    }
+    const block = revision.blobHash && checkedBlobs.get(revision.blobHash)
+    requireRecord(block && revision.contentHash === block.hash)
+    requireRecord(revision.rawBytes === undefined || revision.rawBytes === block.rawBytes)
+    if (revision.storedBytes !== undefined && revision.storedBytes !== block.storedBytes) {
+      // An edit can reuse a block compressed in another browser. Older writers
+      // recorded the size of their own proposed encoding even when deduplicating.
+      // Normalize this estimate on the decoded copy only, after checking the
+      // actual stored bytes, expanded length, document and both reference IDs.
+      requireRecord(Number.isSafeInteger(revision.storedBytes)
+        && revision.storedBytes > 0 && revision.storedBytes <= block.rawBytes)
+      revision.storedBytes = block.storedBytes
+    }
+  }
+  let taskData: TaskData | undefined
+  if (manifest.taskData !== undefined) {
+    const attachments = [...manifest.taskData.taskAttachments, ...manifest.taskData.taskTemplates.flatMap(t => t.attachments)]
+    const types = new Map(attachments.map(a => [(a.content as unknown as { $taskResource?: string })?.$taskResource, a.type]))
+    taskData = await decodeTaskResources(manifest.taskData, async (path) => {
+      if (!/^tasks\/assets\/[a-f0-9]{64}\.bin$/.test(path) || !types.has(path)) throw new BackupError('format')
+      return read(path, types.get(path)!, 16 * 1024 * 1024)
+    })
+    validateTasks(taskData)
+    await validateTaskAssets(taskData)
+  }
+  return {
+    ...(taskData ? { taskData } : {}),
+    summary: summarize(manifest),
+    storyBoards,
+    bookChats: manifest.bookChats,
+    foreshadowing: manifest.foreshadowing,
+    books, files, editions: manifest.editions, chapters: manifest.chapters, trash,
+    writingDays: manifest.writingDays ?? [],
+    ideas: manifest.ideas,
+    revisions: manifest.revisions,
+    revisionBlobs, ideaRevisions: manifest.ideaRevisions, writingStyles: manifest.writingStyles,
+    aiBaselines: manifest.aiBaselines !== undefined ? validateAiBaselines(manifest.aiBaselines) : undefined,
+  }
+}
+
+async function applyBackup(db: IDBDatabase, contents: BackupContents, snapshot: ProtectedRows) {
   const storyBoards = structuredClone(contents.storyBoards ?? [])
   if (!validStoryRows(storyBoards, contents.books, contents.chapters, contents.trash)) throw new BackupError('format')
   const bookChats = structuredClone(contents.bookChats ?? [])
@@ -506,74 +661,84 @@ export async function restoreBackup(contents: BackupContents) {
   if (!validForeshadowingRows(foreshadowing, contents.books) || !validTrashedForeshadowing(contents.trash)) throw new BackupError('format')
   const incomingTasks = contents.taskData === undefined ? undefined : structuredClone(contents.taskData)
   if (incomingTasks) { validateTasks(incomingTasks); await validateTaskAssets(incomingTasks) }
-  const { clearAllBaselines } = await import('./ai/guard')
-  const db = await openDatabase()
+  // These are the exact rows to write and (for a trial) compare with the committed state.
+  const rows: Record<string, unknown[]> = {
+    books: contents.books, files: contents.files, editions: contents.editions,
+    chapters: contents.chapters, trash: contents.trash, storyBoards,
+    foreshadowing: foreshadowing.map(row => ({ ...row, revision: crypto.randomUUID() })),
+    bookChats, revisions: contents.revisions ?? [], revisionBlobs: contents.revisionBlobs ?? [],
+    aiBaselines: contents.aiBaselines ?? [],
+  }
+  // A stream in another window must not finish a pending turn from the restored snapshot.
+  for (const chat of bookChats) for (const turn of chat.turns) if (!turn.reply) turn.id = crypto.randomUUID()
+  if (contents.writingStyles) rows[styleStore] = contents.writingStyles
+  if (incomingTasks) for (const name of taskStores) rows[name] = incomingTasks[name]
+  if (contents.ideas) rows.ideas = contents.ideas
+  if (contents.ideas || contents.ideaRevisions) rows.ideaRevisions = contents.ideaRevisions ?? []
+
   const tx = db.transaction([...libraryStores, 'writingDays', 'ideas', 'revisions', 'revisionBlobs', 'ideaRevisions', 'aiBaselines', 'bookChats', styleStore, ...taskStores], 'readwrite', { durability: 'strict' })
   try {
-    if (contents.writingStyles) {
-      const styles = tx.objectStore(styleStore)
-      styles.clear()
-      for (const row of contents.writingStyles) styles.put(row)
+    await checkProtectedRows(tx, snapshot)
+    for (const [name, records] of Object.entries(rows)) {
+      const store = tx.objectStore(name)
+      store.clear()
+      for (const row of records) store.add(row)
     }
-    if (incomingTasks) for (const name of taskStores) {
-      tx.objectStore(name).clear()
-      for (const row of incomingTasks[name]) tx.objectStore(name).add(row)
-    }
-    for (const name of [...libraryStores, 'revisions', 'revisionBlobs', 'aiBaselines', 'bookChats']) tx.objectStore(name).clear()
-    if (contents.revisions) {
-      const revisions = tx.objectStore('revisions')
-      for (const revision of contents.revisions) revisions.add(revision)
-    }
-    if (contents.revisionBlobs) {
-      const revisionBlobs = tx.objectStore('revisionBlobs')
-      for (const blob of contents.revisionBlobs) revisionBlobs.put(blob)
-    }
-    if (contents.aiBaselines) {
-      const baselines = tx.objectStore('aiBaselines')
-      for (const baseline of contents.aiBaselines) baselines.add(baseline)
-    }
-    if (contents.ideas) {
-      const ideas = tx.objectStore('ideas')
-      ideas.clear()
-      for (const idea of contents.ideas) ideas.add(idea)
-      const ideaRevisions = tx.objectStore('ideaRevisions')
-      ideaRevisions.clear()
-      if (contents.ideaRevisions) {
-        for (const rev of contents.ideaRevisions) ideaRevisions.add(rev)
-      }
-    } else if (contents.ideaRevisions) {
-      const ideaRevisions = tx.objectStore('ideaRevisions')
-      ideaRevisions.clear()
-      for (const rev of contents.ideaRevisions) ideaRevisions.add(rev)
-    }
-    // Writing history is kept across restores: each day keeps the larger of the two counts.
+    // Preserve activity history across restores. On an empty trial DB this writes the exact rows.
     const days = tx.objectStore('writingDays')
     for (const day of contents.writingDays) {
       const stored = days.get(day.date)
       stored.onsuccess = () => {
-        const current = (stored.result as WritingDay | undefined)?.words ?? 0
-        if (day.words > current) days.put({ date: day.date, words: day.words })
+        const current = stored.result as WritingDay | undefined
+        if (!current || day.words > current.words) days.put(day)
       }
-    }
-    for (const book of contents.books) tx.objectStore('books').add(book)
-    for (const file of contents.files) tx.objectStore('files').add(file)
-    for (const edition of contents.editions) tx.objectStore('editions').add(edition)
-    for (const chapter of contents.chapters) tx.objectStore('chapters').add(chapter)
-    for (const entry of contents.trash) tx.objectStore('trash').add(entry)
-    for (const board of storyBoards) tx.objectStore('storyBoards').add(board)
-    for (const row of foreshadowing) tx.objectStore('foreshadowing').add({ ...row, revision: crypto.randomUUID() })
-    for (const chat of bookChats) {
-      // A stream in another window must not finish a pending turn from the restored snapshot.
-      for (const turn of chat.turns) if (!turn.reply) turn.id = crypto.randomUUID()
-      tx.objectStore('bookChats').add(chat)
     }
     await committed(tx)
   } catch (error) {
     try { tx.abort() } catch { /* Already completed or aborted. */ }
-    // Records that break the library's rules mean the backup is damaged; anything else (a full disk) is reported as is.
     if (error instanceof DOMException && ['ConstraintError', 'DataError'].includes(error.name)) throw new BackupError('format')
     throw error
   }
+  return { ...rows, writingDays: contents.writingDays } as Record<string, unknown[]>
+}
+
+// A profile that can store text may still fail or hang on a single File/Blob.
+// Probe in an isolated database before writing any manuscript or clearing any store.
+export async function checkRestoreStorage({ books, files, trash, taskData }: BackupContents) {
+  if (files.length || books.some(coverOf) || trash.some(row => row.files.length || row.books.some(coverOf))
+    || taskData?.taskAttachments.length || taskData?.taskTemplates.some(template => template.attachments.length)) {
+    await checkFileStorage()
+  }
+}
+
+async function trialRestore(file: Blob, password?: string) {
+  const contents = await readBackup(file, password)
+  await checkRestoreStorage(contents)
+  await withTrialLibrary(async (db, stores) => {
+    const empty = new Map(stores.map(name => [name, []]))
+    const records = await applyBackup(db, contents, empty)
+    const tx = db.transaction(stores)
+    const expected = new Map<string, unknown[]>()
+    for (const name of stores) {
+      const path = tx.objectStore(name).keyPath!
+      const key = (row: unknown) => {
+        const record = row as Record<string, IDBValidKey>
+        return typeof path === 'string' ? record[path] : path.map(part => record[part])
+      }
+      expected.set(name, (records[name] ?? []).slice().sort((a, b) => indexedDB.cmp(key(a), key(b))))
+    }
+    // A readback is inconclusive if the transaction aborts after its last
+    // request. The handoff must never record this as a successful trial.
+    await Promise.all([checkProtectedRows(tx, expected), committed(tx)])
+  })
+}
+
+/** Replace the live library only after comparing the protected snapshot in the write transaction.
+ * A trial never runs the live caches, notifications or window reload below. */
+export async function restoreBackup(contents: BackupContents, snapshot: ProtectedRows) {
+  await checkRestoreStorage(contents)
+  const { clearAllBaselines } = await import('./ai/guard')
+  await applyBackup(await openDatabase(), contents, snapshot)
   clearAllBaselines()
   clearWritingSnapshotClock()
   libraryChanges.dispatchEvent(new Event('update'))

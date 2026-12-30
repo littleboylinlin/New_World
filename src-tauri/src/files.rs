@@ -32,6 +32,7 @@ enum TransferData {
         destination: PathBuf,
         digest: Box<Sha256>,
         kind: WriteKind,
+        project: Option<crate::project::Replacement>,
     },
 }
 
@@ -66,6 +67,29 @@ impl Transfers {
         limit: u64,
         kind: WriteKind,
     ) -> Result<Value, String> {
+        self.begin_write(owner, destination, size, limit, kind, None)
+    }
+
+    pub(crate) fn write_project(
+        &self,
+        owner: &str,
+        destination: PathBuf,
+        size: u64,
+        limit: u64,
+        project: Option<crate::project::Replacement>,
+    ) -> Result<Value, String> {
+        self.begin_write(owner, destination, size, limit, WriteKind::Project, project)
+    }
+
+    fn begin_write(
+        &self,
+        owner: &str,
+        destination: PathBuf,
+        size: u64,
+        limit: u64,
+        kind: WriteKind,
+        project: Option<crate::project::Replacement>,
+    ) -> Result<Value, String> {
         if (size == 0 && kind != WriteKind::Download) || size > limit {
             return Err("Invalid file size".into());
         }
@@ -81,6 +105,7 @@ impl Transfers {
                 destination,
                 digest: Box::new(Sha256::new()),
                 kind,
+                project,
             },
             size,
         )?;
@@ -168,6 +193,19 @@ impl Transfers {
         kind: WriteKind,
         validate: impl FnOnce(&Path) -> Result<(), String>,
     ) -> Result<PathBuf, String> {
+        self.finish_checked(owner, id, kind, validate)
+            .map(|(path, _)| path)
+    }
+
+    /// Return a receipt for the exact bytes received and re-read from the
+    /// temporary file. Do not fingerprint whatever later occupies the path.
+    pub fn finish_checked(
+        &self,
+        owner: &str,
+        id: &Value,
+        kind: WriteKind,
+        validate: impl FnOnce(&Path) -> Result<(), String>,
+    ) -> Result<(PathBuf, String), String> {
         let id = id
             .as_str()
             .and_then(|id| Uuid::parse_str(id).ok())
@@ -187,6 +225,7 @@ impl Transfers {
             mut file,
             destination,
             digest,
+            project,
             ..
         } = removed.data
         else {
@@ -206,11 +245,19 @@ impl Transfers {
         file.rewind().map_err(error)?;
         let mut actual = Sha256::new();
         std::io::copy(&mut file, &mut actual).map_err(error)?;
-        if actual.finalize() != digest.finalize() {
+        let expected = digest.finalize();
+        if actual.finalize() != expected {
             return Err("File write verification failed".into());
         }
-        file.persist(&destination).map_err(error)?;
-        Ok(destination)
+        if kind == WriteKind::Backup {
+            // A same-second backup or external file may have appeared during the transfer.
+            file.persist_noclobber(&destination).map_err(error)?;
+        } else if kind == WriteKind::Project {
+            crate::project::publish(file, &destination, project)?;
+        } else {
+            file.persist(&destination).map_err(error)?;
+        }
+        Ok((destination, format!("{expected:x}")))
     }
 
     pub fn clear(&self, owner: &str) {
@@ -316,5 +363,28 @@ mod tests {
             .unwrap();
         transfers.call("main", "fileCancel", &[ticket]).unwrap();
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "draft");
+    }
+
+    #[test]
+    fn backup_cannot_overwrite_a_file_created_during_transfer() {
+        let folder = tempfile::tempdir().unwrap();
+        let destination = folder.path().join("backup.zip");
+        let transfers = Transfers::default();
+        let ticket = transfers
+            .write("main", destination.clone(), 3, 3, WriteKind::Backup)
+            .unwrap();
+        transfers
+            .call(
+                "main",
+                "fileWrite",
+                &[ticket.clone(), json!(STANDARD.encode("new"))],
+            )
+            .unwrap();
+        std::fs::write(&destination, b"unchanged").unwrap();
+        assert!(transfers
+            .finish("main", &ticket, WriteKind::Backup, |_| Ok(()))
+            .is_err());
+        assert_eq!(std::fs::read(&destination).unwrap(), b"unchanged");
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
     }
 }

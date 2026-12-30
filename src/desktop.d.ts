@@ -32,6 +32,8 @@ interface CaptureState {
 type CaptureShortcutResult = { ok: true; state: CaptureState } | { ok: false; error: 'invalid' | 'taken' }
 
 interface BackupState {
+  /** Opaque snapshot of folder, schedule, retention and sealed credentials. */
+  writeToken?: string
   frequency: BackupFrequency
   folder: string
   defaultFolder: string
@@ -144,7 +146,7 @@ interface Window {
     resetBackupFolder?: () => Promise<BackupState>
     setBackupPassword?: (password: string | null) => Promise<BackupState>
     getBackupPassword?: () => Promise<string | null>
-    saveBackup?: (name: string, bytes: Uint8Array) => Promise<{ path: string; state: BackupState }>
+    saveBackup?: (name: string, bytes: Uint8Array, checked?: boolean, writeToken?: string, rotate?: boolean) => Promise<{ path: string; state: BackupState }>
     openBackup?: () => Promise<{ name: string; bytes: Uint8Array } | null>
     showBackupFolder?: () => Promise<void>
     getSpellingDictionaries?: () => Promise<SpellingState>

@@ -24,7 +24,7 @@ export async function readFile(descriptor: IncomingFile | null) {
   }
 }
 
-export async function writeFile<T>(id: string, contents: Uint8Array | Blob, finish: string): Promise<T> {
+export async function writeFile<T>(id: string, contents: Uint8Array | Blob, finish: string, ...args: unknown[]): Promise<T> {
   try {
     const size = contents instanceof Blob ? contents.size : contents.length
     for (let offset = 0; offset < size; offset += chunkSize) {
@@ -37,7 +37,7 @@ export async function writeFile<T>(id: string, contents: Uint8Array | Blob, fini
       }
       await call('fileWrite', id, btoa(blocks.join('')))
     }
-    return await call<T>(finish, id)
+    return await call<T>(finish, id, ...args)
   } finally {
     await call('fileCancel', id).catch(() => {})
   }

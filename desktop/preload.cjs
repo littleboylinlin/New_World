@@ -68,7 +68,7 @@ contextBridge.exposeInMainWorld('newWorldDesktop', {
   resetBackupFolder: () => ipcRenderer.invoke('new-world:backup-reset-folder'),
   setBackupPassword: (password) => ipcRenderer.invoke('new-world:backup-set-encryption', password),
   getBackupPassword: () => ipcRenderer.invoke('new-world:backup-password'),
-  saveBackup: (name, bytes) => ipcRenderer.invoke('new-world:backup-save', name, bytes),
+  saveBackup: (name, bytes, checked, writeToken, rotate) => ipcRenderer.invoke('new-world:backup-save', name, bytes, checked, writeToken, rotate),
   openBackup: () => ipcRenderer.invoke('new-world:backup-open'),
   showBackupFolder: () => ipcRenderer.invoke('new-world:backup-show-folder'),
   getSpellingDictionaries: () => ipcRenderer.invoke('new-world:spelling-state'),
