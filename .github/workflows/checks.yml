@@ -71,7 +71,14 @@ jobs:
       - run: npm ci
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-      - run: npm run test:${{ matrix.engine }} -- --shard=${{ matrix.shard }}/${{ matrix.total }}
+      - name: Run ${{ matrix.engine }} tests
+        run: |
+          # Firefox requires HOME to belong to the user running the browser.
+          if [ "${{ matrix.engine }}" = firefox ]; then
+            HOME=$(mktemp -d)
+            export HOME
+          fi
+          npm run test:${{ matrix.engine }} -- --shard=${{ matrix.shard }}/${{ matrix.total }}
       - uses: actions/upload-artifact@v6
         if: always()
         with:
