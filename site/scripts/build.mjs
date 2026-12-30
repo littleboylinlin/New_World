@@ -2,6 +2,7 @@ import { cp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { LICENSE_URL, RELEASES_URL, REPO_URL, SITE_URL, WEB_APP_URL } from '../config.mjs'
 import { latestRelease } from './latest.mjs'
+import { installationGuide } from './install-guide.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const src = `${root}src/`
@@ -11,12 +12,14 @@ const exists = (path) => stat(path).then(() => true, () => false)
 const text = (name) => readFile(`${src}${name}`, 'utf-8')
 
 const latest = await latestRelease()
+const guide = installationGuide(latest)
 await rm(dist, { recursive: true, force: true })
 await mkdir(dist, { recursive: true })
 
 const [style, langScript, icon] = await Promise.all([text('styles.css'), text('lang.js'), readFile(`${src}icon-64.png`)])
-const data = { latest, webAppUrl: WEB_APP_URL }
+const data = { latest, webAppUrl: WEB_APP_URL, channel: guide.CHANNEL }
 const values = {
+  ...guide,
   STYLE: style,
   LANG_SCRIPT: langScript,
   DATA: JSON.stringify(data).replaceAll('<', '\\u003c'),
@@ -34,6 +37,8 @@ const fill = (template) => template.replace(/\{\{([A-Z_]+)\}\}/g, (match, key) =
   if (!(key in values)) throw new Error(`Unknown placeholder ${match}`)
   return values[key]
 })
+
+values.INSTALL_GUIDE = fill(await text('install-guide.html'))
 
 for (const page of ['index.html', 'notice.html', '404.html', 'robots.txt']) {
   await writeFile(`${dist}${page}`, fill(await text(page)))
