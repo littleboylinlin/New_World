@@ -2,6 +2,12 @@ name: 功能建议 / Feature request
 description: 建议一项新功能或改进。 / Suggest a new feature or improvement.
 title: "[功能建议 / Feature] "
 body:
+  - type: markdown
+    attributes:
+      value: |
+        **这里的内容可能公开。** 请用虚构样本。请勿上传真实书稿、工程、备份 ZIP、账号、密钥或未脱敏日志。疑似丢稿、覆盖或泄露请先保留原件，向 feedback@writenewworld.com 简述现象，不附原始数据。
+
+        **This form may be public.** Use fictional examples. Keep real manuscripts, projects, backup ZIPs, accounts, secrets and unredacted logs private. For suspected loss, overwrites or leaks, preserve the originals and email a brief description to feedback@writenewworld.com without attaching the data.
   - type: input
     id: version
     attributes:
