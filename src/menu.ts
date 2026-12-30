@@ -13,7 +13,7 @@ let current: { menu: HTMLElement; close: (returnFocus?: boolean) => void } | und
  * Opens a list of actions at a point (a right click) or under an element (a menu button).
  * Arrow keys move between items, Enter runs one, Escape or a click elsewhere closes it.
  */
-export function openMenu(items: MenuItem[], at: { x: number; y: number } | HTMLElement, label: string, opener?: HTMLElement) {
+export function openMenu(items: MenuItem[], at: { x: number; y: number } | HTMLElement, label: string, opener?: HTMLElement, returnTo = opener) {
   current?.close()
   const menu = element('div', 'popup-menu')
   menu.setAttribute('role', 'menu')
@@ -26,7 +26,9 @@ export function openMenu(items: MenuItem[], at: { x: number; y: number } | HTMLE
     if (item.icon) entry.append(icon(item.icon))
     entry.append(element('span', '', item.label))
     entry.addEventListener('click', () => {
-      close(false)
+      // Return focus before the command runs. A command opening a dialog
+      // or navigating elsewhere can then move focus to its own target.
+      close(true)
       item.action()
     })
     menu.append(entry)
@@ -78,7 +80,11 @@ export function openMenu(items: MenuItem[], at: { x: number; y: number } | HTMLE
     else if (event.key === 'Home') focus(0)
     else if (event.key === 'End') focus(buttons.length - 1)
     else if (event.key === 'Escape') close(true)
-    else if (event.key === 'Tab') close(false)
+    else if (event.key === 'Tab') {
+      // Let native Tab or Shift+Tab continue at the invoking control.
+      close(true)
+      return
+    }
     else return
     event.preventDefault()
     event.stopPropagation()
@@ -127,7 +133,7 @@ export function openMenu(items: MenuItem[], at: { x: number; y: number } | HTMLE
     document.removeEventListener('scroll', scrolled, { capture: true })
     window.removeEventListener('wheel', scrolled)
     window.removeEventListener('touchmove', scrolled)
-    if (returnFocus) opener?.focus()
+    if (returnFocus) returnTo?.focus({ preventScroll: true })
   }
   current = { menu, close }
   opener?.setAttribute('aria-expanded', 'true')

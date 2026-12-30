@@ -1,37 +1,42 @@
-import { libraryChanges, listBooks } from './library'
-import type { Book } from './library'
-import { chapterSaves } from './documents/store'
-import { taskChanges } from './tasks/store'
-import { recordExport } from './web-storage'
+import { cornerTip } from './corner-tips'
+import { t } from './i18n'
+import type { FolderEntry, FolderProject } from './projects/folder'
 
-// The folder handle lives in its own small database so the library schema stays untouched.
+// Never write through a remembered directory handle. The browser offers no
+// atomic "create only if absent" or "replace if still this exact version".
 const databaseName = 'new-world-folder'
-const handleKey = 'folder'
-
-export interface FolderState {
+const legacyKey = 'folder'
+const handleKey = 'read-only-folder'
+interface FolderLink { handle: FileSystemDirectoryHandle; token: string }
+interface FolderState {
   name: string | null
   permission: FolderPermission | null
-  lastWrite: number | null
-  written: number
-  error: string | null
+  scanning: boolean
+  checked: number
+  checkedAt: number | null
+  entries: FolderEntry[]
+}
+
+function empty(): FolderState {
+  return { name: null, permission: null, scanning: false, checked: 0, checkedAt: null, entries: [] }
 }
 
 export const folderChanges = new EventTarget()
-const state: FolderState = { name: null, permission: null, lastWrite: null, written: 0, error: null }
-let folder: FileSystemDirectoryHandle | null = null
-const signatures = new Map<string, string>()
-// Works waiting for a write: a chapter save names its work, other library changes may touch any.
-let dirty: Set<string> | 'all' = 'all'
+let state = empty()
+let folder: FolderLink | null = null
+let scan: AbortController | undefined
+let generation = 0
 
 export function folderSupported() {
   return !window.newWorldDesktop && typeof window.showDirectoryPicker === 'function'
 }
 
-export function folderState(): FolderState {
-  return { ...state }
+export function folderState(): Readonly<FolderState> {
+  return state
 }
 
-function announce() {
+function update(fields: Partial<FolderState>) {
+  state = { ...state, ...fields }
   folderChanges.dispatchEvent(new Event('change'))
 }
 
@@ -44,175 +49,165 @@ function openStore() {
   })
 }
 
-async function stored(value?: FileSystemDirectoryHandle | null) {
+function link(handle: FileSystemDirectoryHandle): FolderLink {
+  return { handle, token: crypto.randomUUID() }
+}
+
+// Move the legacy handle to a different key in one transaction. A cached old
+// build opened later will no longer find its automatic write destination.
+async function stored(value?: FolderLink | null, migrate = false) {
   const db = await openStore()
   try {
-    const tx = db.transaction('handles', value === undefined ? 'readonly' : 'readwrite')
+    const tx = db.transaction('handles', migrate || value !== undefined ? 'readwrite' : 'readonly')
     const store = tx.objectStore('handles')
-    const request = value === undefined ? store.get(handleKey) : value === null ? store.delete(handleKey) : store.put(value, handleKey)
-    return await new Promise<FileSystemDirectoryHandle | null>((resolve, reject) => {
-      tx.oncomplete = () => resolve(value === undefined ? (request.result as FileSystemDirectoryHandle | undefined) ?? null : value)
-      tx.onerror = () => reject(tx.error)
+    let current = value ?? null
+    let migrated = false
+    if (value === null) {
+      // A stale tab must not detach a newer association chosen in another tab.
+      const token = folder?.token
+      const request = store.get(handleKey)
+      request.onsuccess = () => {
+        if (request.result?.token === token) {
+          store.delete(handleKey)
+          store.delete(legacyKey)
+        }
+      }
+    } else if (value) {
+      store.put(value, handleKey)
+      store.delete(legacyKey)
+    } else {
+      const request = store.get(handleKey)
+      request.onsuccess = () => { current = request.result ?? null }
+      if (migrate) {
+        const legacy = store.get(legacyKey)
+        legacy.onsuccess = () => {
+          if (!legacy.result) return
+          if (!current) {
+            current = link(legacy.result)
+            store.put(current, handleKey)
+          }
+          store.delete(legacyKey)
+          migrated = true
+        }
+      }
+    }
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve()
+      tx.onabort = () => reject(tx.error)
     })
+    return { current: current as FolderLink | null, migrated }
   } finally {
     db.close()
   }
 }
 
 async function permission(handle: FileSystemDirectoryHandle, ask = false): Promise<FolderPermission> {
-  const options = { mode: 'readwrite' } as const
+  const options = { mode: 'read' } as const
   const current = await handle.queryPermission?.(options) ?? 'granted'
-  return current === 'prompt' && ask ? await handle.requestPermission?.(options) ?? 'denied' : current
+  return current !== 'granted' && ask ? await handle.requestPermission?.(options) ?? 'denied' : current
 }
 
-const unsafe = /[<>:"/\\|?*\x00-\x1f]/g
-function fileName(book: Book) {
-  const title = book.title.replace(unsafe, '_').trim().slice(0, 120) || 'New World'
-  return `${title} (${book.id.slice(0, 8)}).newworld`
+function select(next: FolderLink | null, access: FolderPermission | null) {
+  scan?.abort()
+  folder = next
+  update({ ...empty(), name: next?.handle.name ?? null, permission: access })
 }
 
-// Cheap change detection: the work's records with blobs reduced to size and type.
-async function signature(book: Book) {
-  const { collectProject } = await import('./projects/store')
-  const data = await collectProject({ library: book.library, id: book.id })
-  const text = JSON.stringify(data, (_key, value: unknown) =>
-    value instanceof Blob ? `blob:${value.size}:${value.type}` : value instanceof Uint8Array ? `bytes:${value.byteLength}` : value)
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
-}
-
-async function entries(handle: FileSystemDirectoryHandle) {
-  const files: FileSystemFileHandle[] = []
-  for await (const entry of handle.values()) if (entry.kind === 'file' && /\.newworld$/i.test(entry.name)) files.push(entry as FileSystemFileHandle)
-  return files
-}
-
-async function writeWork(handle: FileSystemDirectoryHandle, book: Book, existing: FileSystemFileHandle[]) {
-  const key = `${book.library}/${book.id}`
-  const next = await signature(book)
-  const name = fileName(book)
-  if (signatures.get(key) === next && existing.some((file) => file.name === name)) return false
-  const { exportProject } = await import('./projects/store')
-  const blob = await exportProject({ library: book.library, id: book.id })
-  const file = await handle.getFileHandle(name, { create: true })
-  const stream = await file.createWritable()
-  try { await stream.write(blob); await stream.close() } catch (error) { await stream.abort().catch(() => {}); throw error }
-  // A renamed work leaves its old file behind; the id suffix finds it.
-  const suffix = ` (${book.id.slice(0, 8)}).newworld`
-  for (const old of existing) if (old.name !== name && old.name.endsWith(suffix)) await handle.removeEntry(old.name).catch(() => {})
-  signatures.set(key, next)
-  return true
-}
-
-/** Writes every work whose content changed since the last write. Deleting a work never deletes its file. */
-export async function syncFolder() {
-  if (!folder) return 0
-  state.permission = await permission(folder)
-  if (state.permission !== 'granted') { announce(); return 0 }
-  const pending = dirty
-  dirty = new Set()
-  const books = [...await listBooks('original'), ...await listBooks('reference')].filter((book) => !book.workId)
-  const existing = await entries(folder)
-  let written = 0
+async function inspect(selected: FolderLink, previous: FolderEntry[] = []) {
+  scan?.abort()
+  const controller = new AbortController()
+  scan = controller
+  update({ scanning: true, checked: 0, checkedAt: null, entries: [] })
   try {
-    for (const book of books) {
-      if (pending !== 'all' && !pending.has(`${book.library}/${book.id}`)) continue
-      if (await writeWork(folder, book, existing)) written++
-    }
-  } catch (error) {
-    dirty = 'all'
-    throw error
-  }
-  if (written) {
-    state.lastWrite = Date.now()
-    state.written = written
-    recordExport(state.lastWrite)
-  }
-  state.error = null
-  announce()
-  return written
-}
-
-/** Brings back works that are in the folder but not in this browser, such as after clearing site data. */
-export async function restoreFromFolder() {
-  if (!folder) return 0
-  const [{ readProject }, { importProject, inspectConflicts }] = await Promise.all([import('./projects/archive'), import('./projects/store')])
-  let restored = 0
-  for (const entry of await entries(folder)) {
-    try {
-      const contents = await readProject(await entry.getFile())
-      const found = await inspectConflicts(contents)
-      if (found.ids || found.works || found.originals) continue
-      await importProject(contents, 'preserve')
-      restored++
-    } catch { /* Unreadable or foreign files are left alone. */ }
-  }
-  return restored
-}
-
-let timer = 0
-let running: Promise<unknown> = Promise.resolve()
-function schedule(event?: Event) {
-  if (!folder) return
-  const work = (event as CustomEvent<{ library: string; bookId: string }> | undefined)?.detail
-  if (dirty !== 'all') {
-    if (work?.bookId) dirty.add(`${work.library}/${work.bookId}`)
-    else dirty = 'all'
-  }
-  window.clearTimeout(timer)
-  timer = window.setTimeout(() => {
-    running = running.then(syncFolder).catch((error: unknown) => {
-      state.error = error instanceof Error ? error.message : String(error)
-      announce()
+    const { inspectDirectory } = await import('./projects/folder')
+    const entries = await inspectDirectory(selected.handle, controller.signal, (checked) => {
+      if (!controller.signal.aborted && checked % 10 === 0) update({ checked })
     })
-  }, 1200)
+    if (controller.signal.aborted) return
+    if ((await stored()).current?.token !== selected.token) throw new Error(t('webFolder.linkChanged'))
+    if (controller.signal.aborted) return
+    const before = new Map(previous.map((entry) => [entry.name, 'bytesKey' in entry ? entry.bytesKey : null]))
+    for (const entry of entries) {
+      if ('bytesKey' in entry && before.has(entry.name)) entry.changed = before.get(entry.name) !== entry.bytesKey
+    }
+    update({ entries, checked: entries.length, checkedAt: Date.now() })
+  } catch (error) {
+    if (controller.signal.aborted) return
+    if (error instanceof DOMException && error.name === 'NotAllowedError') update({ permission: 'denied' })
+    throw error
+  } finally {
+    if (!controller.signal.aborted) update({ scanning: false })
+  }
 }
 
 export async function chooseFolder() {
-  const handle = await window.showDirectoryPicker!({ id: 'new-world', mode: 'readwrite' })
+  const turn = ++generation
+  const handle = await window.showDirectoryPicker!({ id: 'new-world', mode: 'read' })
   if (await permission(handle, true) !== 'granted') throw new DOMException('Permission denied', 'NotAllowedError')
-  folder = await stored(handle)
-  signatures.clear()
-  dirty = 'all'
-  state.name = handle.name
-  const restored = await restoreFromFolder()
-  await syncFolder()
-  return restored
+  if (turn !== generation) return
+  const selected = link(handle)
+  await stored(selected)
+  if (turn !== generation) return
+  select(selected, 'granted')
+  await inspect(selected)
 }
 
-/** Chrome asks again after a restart unless the visitor chose to allow it on every visit. */
 export async function reconnectFolder() {
-  if (!folder) return 0
-  state.permission = await permission(folder, true)
-  if (state.permission !== 'granted') { announce(); return 0 }
-  dirty = 'all'
-  const restored = await restoreFromFolder()
-  await syncFolder()
-  return restored
+  const selected = folder
+  if (!selected) return
+  const turn = ++generation
+  const access = await permission(selected.handle, true)
+  if (turn !== generation) return
+  const previous = state.entries
+  select(selected, access)
+  if (access !== 'granted') throw new DOMException('Permission denied', 'NotAllowedError')
+  await inspect(selected, previous)
 }
 
 export async function forgetFolder() {
-  window.clearTimeout(timer)
+  ++generation
+  scan?.abort()
+  update({ scanning: false, checkedAt: null, entries: [] })
   await stored(null)
-  folder = null
-  signatures.clear()
-  Object.assign(state, { name: null, permission: null, lastWrite: null, written: 0, error: null })
-  announce()
+  select(null, null)
 }
 
-export async function mountFolderSync() {
-  if (!folderSupported()) return
-  libraryChanges.addEventListener('update', schedule)
-  taskChanges.addEventListener('update', schedule)
-  chapterSaves.addEventListener('save', schedule)
+/** Revalidate the selected file before preview and again at confirmation.
+ * Only the validated preview is imported, never a subsequently re-read replacement. */
+export async function checkedFolderFile(project: FolderProject) {
+  const selected = folder
+  const changed = () => new Error(t('webFolder.fileChanged'))
+  if (!selected || !state.entries.includes(project)) throw changed()
+  const { folderBytesKey } = await import('./projects/folder')
+  let file: File
   try {
-    folder = await stored()
-    if (!folder) return
-    state.name = folder.name
-    state.permission = await permission(folder)
-    announce()
-    if (state.permission === 'granted') schedule()
+    const handle = await selected.handle.getFileHandle(project.name)
+    file = await handle.getFile()
+    if (await folderBytesKey(file) !== project.bytesKey) throw changed()
   } catch {
-    folder = null
+    throw changed()
+  }
+  if ((await stored()).current?.token !== selected.token || !state.entries.includes(project)) throw new Error(t('webFolder.linkChanged'))
+  return file
+}
+
+export async function mountFolderAccess() {
+  if (window.newWorldDesktop) return
+  const turn = generation
+  try {
+    const { current, migrated } = await stored(undefined, true)
+    if (!current || turn !== generation) return
+    const access = await permission(current.handle).catch(() => 'denied' as const)
+    if (turn !== generation) return
+    select(current, access)
+    if (migrated) {
+      const close = () => tip.remove()
+      const tip = cornerTip('folder-paused', t('webFolder.migration'), [
+        { label: t('webFolder.review'), run: () => { location.hash = '#/settings/storage'; close() } },
+        { label: t('webStorage.understood'), primary: true, run: close },
+      ], close)
+    }
+  } catch {
+    // A missing/unavailable handle store must never prevent opening a local library.
   }
 }

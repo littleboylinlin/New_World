@@ -1,11 +1,12 @@
 import { locale, t } from '../i18n'
-import { button, downloadFile, element, icon, link, notice } from '../ui'
+import { button, element, icon, link, notice } from '../ui'
 import { openMenu } from '../menu'
 import type { MenuItem } from '../menu'
 import { offerActionUndo, showNotice } from '../undo'
 import { listBooks, readBook, storageError } from '../library'
 import type { Book } from '../library'
-import { field, taskForm } from './forms'
+import { taskForm } from './forms'
+import { buildLegacyExtras, newTaskDialog } from './dialog'
 import {
   addDays,
   dateKey,
@@ -14,7 +15,7 @@ import {
   scheduleInstant,
   taskMatches,
 } from './model'
-import type { Task, TaskAttachment, TaskData, TaskWorkLink } from './model'
+import type { Task, TaskData, TaskWorkLink } from './model'
 import {
   addTask,
   completeTasks,
@@ -45,12 +46,6 @@ const b = (key: string, action: () => unknown, cls = 'button button-quiet button
       .catch((e) => showNotice(storageError(e)))
   })
   return node
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
 function formatShortDate(day: string, today: string): string {
@@ -123,54 +118,6 @@ function collectChecklist(tasks: Task[], rootId: string): Task[] {
   return out
 }
 
-/** Read-only display for legacy data (description, comments, attachments) so old user data is never hidden. */
-function buildLegacyExtras(task: Partial<Task>, attachments: TaskAttachment[]): HTMLElement | null {
-  const description = (task.description ?? '').trim()
-  const comments = (task.comments ?? []).filter((c) => c.deletedAt === null)
-  if (!description && !comments.length && !attachments.length) return null
-
-  const box = element('div', 'task-legacy-box')
-  if (description) {
-    const sec = element('div', 'task-legacy-section')
-    sec.append(
-      element('span', 'task-legacy-title', labelKey('legacyDescription')),
-      element('p', 'task-legacy-text', description),
-    )
-    box.append(sec)
-  }
-  if (comments.length) {
-    const sec = element('div', 'task-legacy-section')
-    sec.append(element('span', 'task-legacy-title', labelKey('legacyComments')))
-    const list = element('ul', 'task-legacy-list')
-    for (const comment of comments) {
-      const li = element('li', 'task-legacy-comment')
-      li.append(
-        element('p', 'task-legacy-text', comment.text),
-        element('span', 'task-legacy-meta', new Date(comment.createdAt).toLocaleString(locale)),
-      )
-      list.append(li)
-    }
-    sec.append(list)
-    box.append(sec)
-  }
-  if (attachments.length) {
-    const sec = element('div', 'task-legacy-section')
-    sec.append(element('span', 'task-legacy-title', labelKey('legacyAttachments')))
-    const list = element('ul', 'task-legacy-list')
-    for (const att of attachments) {
-      const li = element('li', 'task-legacy-attachment')
-      const info = element('span', 'task-legacy-att-name', `${att.name} · ${formatBytes(att.bytes)}`)
-      const dl = button(labelKey('downloadAttachment'), 'button button-quiet button-small', 'download')
-      dl.addEventListener('click', () => downloadFile(att.content, att.name))
-      li.append(info, dl)
-      list.append(li)
-    }
-    sec.append(list)
-    box.append(sec)
-  }
-  return box
-}
-
 function isDueTodayOrOverdue(task: Task, today: string): boolean {
   const day = scheduleDay(task)
   return (day !== null && day <= today) || Boolean(task.deadline && task.deadline <= today)
@@ -187,76 +134,6 @@ function isOverdue(task: Task, today: string): boolean {
   const instant = scheduleInstant(task)
   const lateSchedule = instant === null ? Boolean(task.planDate && task.planDate < today) : instant < Date.now()
   return lateSchedule || Boolean(task.deadline && task.deadline < today)
-}
-
-/** Streamlined dialog used by Home, Ideas-to-Task, Editor chapter-task creation, and Reader work controls. */
-export async function taskDialog(
-  data: TaskData,
-  task?: Task,
-  patch: Partial<Task> = {},
-  onCreated?: (task: Task) => void,
-) {
-  const initial: Partial<Task> = task ?? {
-    title: '',
-    description: '',
-    notes: '',
-    priority: 4,
-    labelIds: [],
-    projectId: null,
-    sectionId: null,
-    parentId: null,
-    planDate: null,
-    ...patch,
-  }
-  const title = field(labelKey('title'), 'text', initial.title ?? '')
-  title.input.required = true
-  title.input.maxLength = 500
-
-  const notes = field(labelKey('notes'), 'textarea', initial.notes ?? '')
-  notes.input.maxLength = 20000
-  notes.input.placeholder = labelKey('notesPlaceholder')
-
-  const schedule = taskScheduleControls(initial)
-  const association = await taskLinkFields(initial.link)
-  const attachments = task ? data.taskAttachments.filter((a) => a.taskId === task.id) : []
-  const legacyExtras = buildLegacyExtras(initial, attachments)
-
-  const fields: HTMLElement[] = [
-    title.wrapper,
-    notes.wrapper,
-    schedule.element,
-    ...association.fields,
-    ...(legacyExtras ? [legacyExtras] : []),
-  ]
-
-  taskForm(
-    {
-      title: labelKey(task ? 'edit' : 'add'),
-      action: labelKey('save'),
-      fields,
-    },
-    async () => {
-      const { planDate, repeat } = schedule.read()
-      const linkValue = association.read()
-      const corePatch: Partial<Task> = {
-        title: title.input.value.trim(),
-        notes: notes.input.value,
-        planDate,
-        repeat,
-        link: linkValue,
-      }
-      if (task) {
-        // Only patch streamlined fields so all legacy/hidden fields stay 100% preserved.
-        await editTask(task.id, task.revision, corePatch)
-      } else {
-        const created = await addTask(corePatch.title!, {
-          ...patch,
-          ...corePatch,
-        })
-        onCreated?.(created)
-      }
-    },
-  )
 }
 
 /**
@@ -328,7 +205,7 @@ export function renderTasks(root: HTMLElement, signal: AbortSignal, currentRoute
   if (embed) {
     quick.append(
       b('addDetailed', () =>
-        taskDialog(data, undefined, {
+        newTaskDialog({
           title: input.value.trim(),
           ...(contextLink ? { link: contextLink } : {}),
         }),
@@ -1004,7 +881,7 @@ export function renderTasks(root: HTMLElement, signal: AbortSignal, currentRoute
       row.addEventListener('contextmenu', (event) => {
         if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return
         event.preventDefault()
-        openMenu(buildRowMenuItems(task, false), { x: event.clientX, y: event.clientY }, labelKey('moreActions'))
+        openMenu(buildRowMenuItems(task, false), { x: event.clientX, y: event.clientY }, labelKey('moreActions'), more)
       })
     }
 

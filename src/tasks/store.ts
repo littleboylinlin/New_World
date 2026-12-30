@@ -1,4 +1,4 @@
-import { openDatabase, writing } from '../library'
+import { committed, openDatabase, resultOf, writing } from '../library'
 import { t } from '../i18n'
 import {
   taskStores,
@@ -25,8 +25,24 @@ const channel =
 channel?.addEventListener('message', () => taskChanges.dispatchEvent(new Event('update')))
 export function announceTasks() {
   taskChanges.dispatchEvent(new Event('update'))
-  channel?.postMessage('update')
+  // This update is already committed. A closed peer channel cannot roll it back.
+  try { channel?.postMessage('update') } catch { /* Peers can refresh from local storage. */ }
 }
+
+/** The home card and reminder poll need neither attachment bytes, templates,
+ * completion history nor the settings journal. Read one consistent schedule. */
+export async function readTaskSchedule() {
+  const db = await openDatabase()
+  const tx = db.transaction(['tasks', 'taskProjects', 'taskSettings'])
+  const [tasks, taskProjects, enabled] = await Promise.all([
+    resultOf<Task[]>(tx.objectStore('tasks').getAll()),
+    resultOf<TaskProject[]>(tx.objectStore('taskProjects').getAll()),
+    resultOf<TaskData['taskSettings'][number] | undefined>(tx.objectStore('taskSettings').get('reminders:enabled')),
+    committed(tx),
+  ])
+  return { tasks, taskProjects, remindersEnabled: enabled?.value === 'true' }
+}
+
 export async function readTasks(): Promise<TaskData> {
   const db = await openDatabase(),
     tx = db.transaction([...taskStores]),

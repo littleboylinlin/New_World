@@ -2,6 +2,7 @@ import { t } from '../i18n'
 export const exportStyles = {
   standard: { label: t('exportStyle.standard'), fontPt: 13, lineHeight: 1.95, paragraphGap: 1, marginMm: 18 },
   compact: { label: t('exportStyle.compact'), fontPt: 11, lineHeight: 1.6, paragraphGap: .65, marginMm: 15 },
+  doubleSpaced: { label: t('exportStyle.doubleSpaced'), fontPt: 12, lineHeight: 2, paragraphGap: 0, marginMm: 25.4 },
   spacious: { label: t('exportStyle.spacious'), fontPt: 14, lineHeight: 2.15, paragraphGap: 1.15, marginMm: 24 },
 } as const
 

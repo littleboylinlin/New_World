@@ -1,10 +1,12 @@
+import './first-work.css'
 import { showProjectExport } from './projects/view'
 import { showWorkInformation, workMetadataFields } from './work-information-view'
 import { locale, t } from './i18n'
 import { bookImport } from './book-import-view'
 import { formDialog, nameField } from './dialogs'
+import { openNewDraft } from './documents/new-draft-focus'
 import { createNovel } from './documents/store'
-import { coverOf, deleteBook, libraryChanges, listBooks, listShelf, maxTitleLength, renameBook, setArchived, setCover, storageError } from './library'
+import { coverOf, deleteBook, homeShelfState, libraryChanges, listShelf, maxTitleLength, renameBook, setArchived, setCover, storageError } from './library'
 import type { Book, LibraryId } from './library'
 import { bookPath, button, element, fileDetails, icon, libraries, link, notice } from './ui'
 import { stagger } from './motion'
@@ -12,13 +14,16 @@ import { offerArchiveUndo, offerUndo } from './undo'
 import { renderWritingStats } from './writing-stats'
 import { renderHomeTasks } from './home-tasks'
 import { openMenu } from './menu'
-import { lastOpened, recentWorks } from './ideas'
+import { lastOpened, recentBooks, recentWorks } from './ideas'
 import { recentStyle, writingFilter, writingSort } from './navigation-preferences'
 import { chooseWorkType, workType } from './work-type'
 import type { MenuItem } from './menu'
 import { canOpenWindow, defaultSource, lastEdition, openWindow, readCatalog, requestOpen } from './documents/compare'
 import type { OpenPlacement } from './documents/compare'
 import { lastChapter } from './documents/editor-prefs'
+import { writingLink, writingPath, writingTargets } from './documents/resume'
+import type { WritingTarget } from './documents/resume'
+import './documents/resume.css'
 import { showNotice } from './undo'
 
 const changes = libraryChanges
@@ -29,15 +34,17 @@ function typeBadge(library: LibraryId) {
 }
 
 function createWork(root: HTMLElement, id: LibraryId) {
-  const metadata = workMetadataFields()
+  const metadata = workMetadataFields(undefined, true)
   formDialog(root, {
     title: t(id === 'original' ? 'shelf.newNovel' : 'work.newContinuation'),
-    action: t('shelf.createNovel'), fields: [nameField(t('shelf.workTitle')), ...metadata.fields],
+    action: t('shelf.createNovel'), description: t('work.nameOnly'), keepActionsVisible: true,
+    fields: [nameField(t('shelf.workTitle')), ...metadata.fields],
   }, async (data) => {
     void navigator.storage?.persist?.().catch(() => {})
     const { book, edition } = await createNovel(id, String(data.get('name')), metadata.read())
     changes.dispatchEvent(new Event('update'))
-    location.hash = bookPath(id, book.id, id === 'original' ? edition.id : undefined)
+    if (id === 'original') openNewDraft(edition)
+    else location.hash = bookPath(id, book.id)
   })
 }
 
@@ -48,6 +55,25 @@ function createButton(root: HTMLElement, signal: AbortSignal) {
     if (library) createWork(root, library)
   }
   return create
+}
+
+function entryPath(book: Book, target?: WritingTarget) {
+  return target && book.library === 'original' ? writingPath(target) : bookPath(book.library, book.id)
+}
+
+function addWritingLinks(row: HTMLElement, book: Book, target?: WritingTarget) {
+  if (!target) return
+  const actions = element('div', 'writing-links')
+  const resume = writingLink(target)
+  resume.setAttribute('aria-description', book.title)
+  actions.append(resume)
+  if (book.library === 'original' && book.format !== 'draft') {
+    const source = link(bookPath(book.library, book.id), t('reader.viewOriginalFile'), 'view-original')
+    source.setAttribute('aria-description', book.title)
+    source.title = book.originalName
+    actions.append(source)
+  }
+  row.append(actions)
 }
 
 export function renderHome(root: HTMLElement, signal: AbortSignal) {
@@ -74,7 +100,22 @@ export function renderHome(root: HTMLElement, signal: AbortSignal) {
   styles.append(...styleButtons)
   head.append(heading, styles)
   const content = element('div', 'recent-content')
-  recent.append(head, content)
+  // Keep this input mounted across the native chooser's blur/focus cycle.
+  const first = element('div', 'first-work')
+  const actions = element('div', 'first-actions')
+  const { choose, input, progress } = bookImport(() => chooseWorkType(t('writing.importType'), signal),
+    t('writing.import'), () => {
+      if (!signal.aborted) writingFilter.set('all')
+      changes.dispatchEvent(new Event('update'))
+    })
+  choose.className = 'button button-quiet'
+  choose.querySelector('svg')?.replaceWith(icon('file'))
+  actions.append(createButton(root, signal), choose, input, link('#/settings/backup', t('writing.firstBackup'), 'first-recover'))
+  const spines = element('div', 'first-books')
+  spines.setAttribute('aria-hidden', 'true')
+  spines.append(element('span'), element('span'), element('span'))
+  first.append(element('p', 'intro-copy', t('writing.empty')), actions, spines)
+  recent.append(head, content, progress)
   home.append(recent)
   root.append(home)
   const covers: string[] = []
@@ -86,18 +127,32 @@ export function renderHome(root: HTMLElement, signal: AbortSignal) {
   showStyle()
 
   let request = 0
+  let previous: string | undefined
   async function refresh(switched = false) {
     const turn = ++request
     try {
-      const books = (await Promise.all(libraryIds.map(listBooks))).flat().filter((book) => !book.workId)
+      const refs = await recentBooks()
+      if (signal.aborted || turn !== request) return
+      const state = refs.length ? 'active' : await homeShelfState()
+      const targets = await writingTargets(refs.map(({ book }) => book))
       if (signal.aborted || turn !== request) return
       const covered = recentStyle.get() === 'cover'
+      // Leave focused links and their scroll position in place. Re-read
+      // user images: a new cover can have the same byte length as the old.
+      const signature = covered && refs.some(({ book }) => coverOf(book)) ? undefined
+        : JSON.stringify([state, covered, new Intl.DateTimeFormat().resolvedOptions().timeZone, refs.map(({ book, ref }) => {
+          const target = targets.get(book)
+          return [ref.library, ref.bookId, ref.openedAt, book.title, book.format, book.format !== 'draft' && book.originalName,
+            target?.edition.id, target?.edition.name, target?.chapter]
+        })])
+      if (signature && previous === signature) return
+      const active = document.activeElement
+      const focused = active instanceof HTMLAnchorElement && content.contains(active) ? active : undefined
       const used: string[] = []
       const list = element('ul', covered ? 'recent-list recent-covers' : 'recent-list')
-      for (const ref of recentWorks().slice(0, 8)) {
-        const book = books.find((item) => item.id === ref.bookId && item.library === ref.library)
-        if (!book) continue
-        const entry = link(bookPath(book.library, book.id), '', 'recent-link')
+      for (const { book, ref } of refs) {
+        const target = targets.get(book)
+        const entry = link(entryPath(book, target), '', 'recent-link')
         if (covered) {
           entry.setAttribute('aria-label', book.title)
           entry.title = book.title
@@ -114,21 +169,40 @@ export function renderHome(root: HTMLElement, signal: AbortSignal) {
         }
         const row = element('li')
         row.append(entry)
+        addWritingLinks(row, book, target)
         list.append(row)
       }
       releaseCovers()
       covers.push(...used)
       styles.hidden = !list.childElementCount
+      const empty = state === 'empty'
+      if (empty && home.firstElementChild !== recent) home.prepend(recent)
+      if (!empty && home.lastElementChild !== recent) home.append(recent)
+      home.toggleAttribute('data-empty', empty)
+      heading.textContent = t(empty ? 'writing.first' : 'writing.recent')
       if (list.childElementCount) content.replaceChildren(switched ? stagger(list) : list)
-      else if (books.length) content.replaceChildren(element('p', 'intro-copy', t('writing.noRecent')), link('#/writing', t('navigation.writing'), 'button button-quiet'))
-      else content.replaceChildren(element('p', 'intro-copy', t('writing.empty')), createButton(root, signal))
+      else if (!empty) {
+        const archived = state === 'archived'
+        const shelf = link(archived ? '#/archive' : '#/writing', t(archived ? 'archive.title' : 'navigation.writing'), 'button button-quiet')
+        if (!archived) shelf.onclick = () => writingFilter.set('all')
+        content.replaceChildren(element('p', 'intro-copy', t(archived ? 'writing.onlyArchives' : 'writing.noRecent')), shelf)
+      } else if (content.firstElementChild !== first) content.replaceChildren(first)
+      previous = signature
+      if (focused && !focused.isConnected) {
+        const same = [...content.querySelectorAll('a')].find(link => link.href === focused.href && link.className === focused.className)
+        same?.focus({ preventScroll: true })
+      }
     } catch (error) {
-      if (!signal.aborted && turn === request) content.replaceChildren(notice(storageError(error), true))
+      if (signal.aborted || turn !== request) return
+      previous = undefined
+      content.replaceChildren(notice(storageError(error), true))
     }
   }
   changes.addEventListener('update', () => { void refresh() }, { signal })
   window.addEventListener('focus', () => { void refresh() }, { signal })
-  window.addEventListener('storage', () => { showStyle(); void refresh() }, { signal })
+  window.addEventListener('storage', ({ key }) => {
+    if (key === null || key === 'new-world:recent-works' || key === 'new-world:recent-style') { showStyle(); void refresh() }
+  }, { signal })
   void refresh()
 }
 
@@ -249,10 +323,10 @@ function bookCover(book: Book, covers: string[]) {
   return cover
 }
 
-function bookCard(root: HTMLElement, book: Book, covers: string[], report: (message: string) => void) {
+function bookCard(root: HTMLElement, book: Book, covers: string[], report: (message: string) => void, target?: WritingTarget) {
   const row = element('li', 'book-card mode-' + book.library)
   const open = element('a', 'book-link')
-  open.href = bookPath(book.library, book.id)
+  open.href = entryPath(book, target)
   open.setAttribute('aria-label', t('shelf.view', [book.title]))
   open.title = book.title
   const image = coverOf(book)
@@ -274,7 +348,7 @@ function bookCard(root: HTMLElement, book: Book, covers: string[], report: (mess
     } catch (error) { report(storageError(error)) }
   }
   const actions = (): MenuItem[] => [
-    { label: t('shelf.openWork'), icon: 'book', action: () => { location.hash = bookPath(book.library, book.id) } },
+    { label: t('shelf.openWork'), icon: 'book', action: () => { location.hash = open.hash } },
     ...(lastEdition() ? [
       { label: t('compare.openRight'), icon: 'splitRight' as const, action: () => { void beside('right') } },
       { label: t('compare.openBelow'), icon: 'splitDown' as const, action: () => { void beside('bottom') } },
@@ -319,9 +393,13 @@ function bookCard(root: HTMLElement, book: Book, covers: string[], report: (mess
     const point = event.button === -1 || (!event.clientX && !event.clientY)
       ? (() => { const box = more.getBoundingClientRect(); return { x: box.left, y: box.bottom } })()
       : { x: event.clientX, y: event.clientY }
-    openMenu(actions(), point, menuLabel, more)
+    // A context menu opened on the cover returns there. The separate menu
+    // button still owns aria-expanded and follows the cover in tab order.
+    const source = event.target instanceof Element ? event.target.closest<HTMLElement>('a, button') : null
+    openMenu(actions(), point, menuLabel, more, source && source.tabIndex >= 0 ? source : open)
   })
   row.append(open, meta, typeBadge(book.library), details)
+  addWritingLinks(row, book, target)
   return row
 }
 
@@ -377,6 +455,7 @@ export function renderShelf(root: HTMLElement, signal: AbortSignal) {
   signal.addEventListener('abort', releaseCovers)
   const report = (message: string) => { content.prepend(notice(message, true)) }
   let works: Book[] = []
+  let targets = new Map<Book, WritingTarget>()
   function paint() {
     const filter = writingFilter.get()
     for (const toggle of filters.querySelectorAll<HTMLElement>('[data-filter]')) {
@@ -403,7 +482,7 @@ export function renderShelf(root: HTMLElement, signal: AbortSignal) {
     if (books.length) {
       const list = element('ul', 'book-list book-grid')
       list.setAttribute('aria-label', t('shelf.allWorks'))
-      list.append(...books.map((book) => bookCard(root, book, covers, report)))
+      list.append(...books.map((book) => bookCard(root, book, covers, report, targets.get(book))))
       content.replaceChildren(arriving ? stagger(list) : list)
     } else {
       const empty = element('div', 'empty-shelf')
@@ -415,9 +494,12 @@ export function renderShelf(root: HTMLElement, signal: AbortSignal) {
   async function refresh() {
     const current = ++requestNumber
     try {
-      const books = await Promise.all(libraryIds.map(listShelf))
+      const books = (await Promise.all(libraryIds.map(listShelf))).flat()
       if (signal.aborted || current !== requestNumber) return
-      works = books.flat()
+      const next = await writingTargets(books)
+      if (signal.aborted || current !== requestNumber) return
+      works = books
+      targets = next
       paint()
     } catch (error) {
       if (!signal.aborted && current === requestNumber) {

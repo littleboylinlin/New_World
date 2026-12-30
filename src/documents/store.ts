@@ -1,3 +1,4 @@
+import { editionWordCounts, noteSingleEdit } from './count-cache'
 import { t } from '../i18n'
 import { ConfirmStateConflictError, computeChapterDeleteFingerprint, computeEditionDeleteFingerprint, hashDocumentContent } from '../confirm-state'
 import { announced, committed, maxTitleLength, openDatabase, resultOf, trashEntry, writing } from '../library'
@@ -5,6 +6,7 @@ import type { Book, ChapterRevision, LibraryId, TrashEntry, WrittenBook } from '
 import { emptyChapter, maxChapters, wordCount } from './model'
 import type { ChapterInput, ChapterRecord, DocumentContent, Edition, EditionBundle, EditionKey } from './model'
 import { validateWorkMetadata } from '../work-metadata'
+import { firstChapterTitle } from '../work-language'
 import type { WorkMetadata } from '../work-metadata'
 import { recordWriting } from '../writing-stats'
 import { announceStoryChange } from '../story-settings/changes'
@@ -29,6 +31,7 @@ function updateRecord<T, R>(tx: IDBTransaction, request: IDBRequest<T>, write: (
 }
 
 type EditionOptions = Pick<Edition, 'source'> & Partial<Pick<Edition, 'notes' | 'copiedFrom' | 'originalId'>>
+  & { sourceDigest?: string } // Transaction guard only. Never stored on an edition.
 
 function assembleEdition(book: Book, name: string, inputs: ChapterInput[], options: EditionOptions) {
   if (!inputs.length || inputs.length > maxChapters) throw new Error(t('store.aManuscriptMustHaveBetween1AndChapters', [maxChapters]))
@@ -57,7 +60,7 @@ export async function createNovel(library: LibraryId, name: string, metadata?: W
   if (!globalThis.crypto?.randomUUID) throw new Error(t('store.openNewWorldOverHttpsOrOnLocalhost'))
   if (metadata !== undefined) validateWorkMetadata(metadata)
   const book: WrittenBook = { library, id: crypto.randomUUID(), title: checkedTitle(name), format: 'draft', importedAt: Date.now(), ...(metadata !== undefined ? { metadata: structuredClone(metadata) } : {}) }
-  const { edition, records } = assembleEdition(book, t('store.manuscript'), [emptyChapter()], { source: 'blank' })
+  const { edition, records } = assembleEdition(book, t('store.manuscript'), [emptyChapter(firstChapterTitle(metadata))], { source: 'blank' })
   const db = await openDatabase()
   const tx = db.transaction(['books', 'editions', 'chapters'], 'readwrite', { durability: 'strict' })
   tx.objectStore('books').add(book)
@@ -71,9 +74,14 @@ export async function createEdition(book: Book, inputs: ChapterInput[], options:
   const db = await openDatabase()
   const tx = db.transaction(['books', 'editions', 'chapters'], 'readwrite', { durability: 'strict' })
   const exists = tx.objectStore('books').get([book.library, book.id])
+  const original = options.sourceDigest && options.originalId && options.originalId !== book.id
+    ? tx.objectStore('books').get([book.library, options.originalId]) : exists
   const existing = tx.objectStore('editions').index('byBook').getAll([book.library, book.id])
   const created = await updateRecord(tx, existing, (editions: Edition[]) => {
     if (!exists.result) throw new Error(t('store.thisWorkHasBeenRemovedFromTheLibrary'))
+    if (exists.result.workId) throw new Error(t('continuation.createOnProject'))
+    if (options.sourceDigest !== undefined && (original.result?.digest !== options.sourceDigest
+      || (original.result.workId ?? original.result.id) !== book.id)) throw new Error(t('import.sourceChanged'))
     if (name === undefined) {
       const names = new Set(editions.map((edition) => edition.name))
       for (let i = 2; names.has(draft.edition.name); i++) draft.edition.name = t('store.manuscript193', [i])
@@ -86,10 +94,17 @@ export async function createEdition(book: Book, inputs: ChapterInput[], options:
 }
 
 export async function listEditions(library: LibraryId, bookId: string): Promise<Edition[]> {
+  return (await listEditionGroups(library, [bookId]))[0]
+}
+
+/** Fetch only edition directories, in one read transaction for all sources. */
+export async function listEditionGroups(library: LibraryId, bookIds: string[]): Promise<Edition[][]> {
   const db = await openDatabase()
   const index = db.transaction('editions').objectStore('editions').index('byBook')
-  const editions: Edition[] = await resultOf(index.getAll([library, bookId]))
-  return editions.sort((left, right) => left.createdAt - right.createdAt)
+  return Promise.all(bookIds.map(async bookId => {
+    const editions: Edition[] = await resultOf(index.getAll([library, bookId]))
+    return editions.sort((left, right) => left.createdAt - right.createdAt)
+  }))
 }
 
 export async function readChapter(edition: EditionKey, id: string): Promise<ChapterRecord> {
@@ -123,6 +138,26 @@ export async function saveChapter(edition: EditionKey, chapter: ChapterRecord, c
   return outcome.saved
 }
 
+// Two restored branches can have the same chapter ID and revision. Compare the entire
+// JSON tree (including marks and image attributes) without serializing embedded images.
+export function sameContent(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((value, index) => sameContent(value, b[index]))
+  if (Array.isArray(b)) return false
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key)
+    && sameContent((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]))
+}
+
+/** A revision number alone does not identify the contents after a backup restore.
+ * Annotation changes are independent of manuscript text. */
+export function sameChapterText(saved: ChapterRecord, stored?: ChapterRecord) {
+  return !!stored && saved.library === stored.library && saved.bookId === stored.bookId
+    && saved.editionId === stored.editionId && saved.id === stored.id
+    && saved.revision === stored.revision && sameContent(saved.content, stored.content)
+}
+
 async function writeChapter(edition: EditionKey, chapter: ChapterRecord, content: DocumentContent, snapshot?: WritingSnapshot) {
   const db = await openDatabase()
   const stores = snapshot ? ['chapters', 'writingDays', 'editions', 'revisions', 'revisionBlobs'] : ['chapters', 'writingDays']
@@ -131,10 +166,14 @@ async function writeChapter(edition: EditionKey, chapter: ChapterRecord, content
   let kept = false
   const saved = await updateRecord(tx, chapters.get(chapterKey(edition, chapter.id)), (stored: ChapterRecord | undefined) => {
     if (!stored) throw new Error(t('store.thisChapterHasBeenRemovedTheCurrentText'))
-    if (stored.revision !== chapter.revision) throw new Error(t('store.thisChapterWasUpdatedInAnotherPageSave'))
+    if (!sameChapterText(chapter, stored)) {
+      throw new Error(t('store.thisChapterWasUpdatedInAnotherPageSave'))
+    }
     const next = { ...stored, content, revision: stored.revision + 1 }
     chapters.put(next)
-    const delta = wordCount(content) - wordCount(stored.content)
+    const words = wordCount(content)
+    noteSingleEdit(tx, next, words)
+    const delta = words - wordCount(stored.content)
     if (delta > 0) recordWriting(tx.objectStore('writingDays'), delta)
     // Only when the stored text is still the one the snapshot was prepared from.
     if (snapshot && hashDocumentContent(stored.content) === snapshot.payload.blob.hash) {
@@ -203,6 +242,35 @@ export async function readBundle(key: EditionKey): Promise<EditionBundle> {
   }) }
 }
 
+/** An export is bound to the titles and order the author actually selected.
+ * Ignore unrelated edits, but never read a catalog and its text in different
+ * transactions or fall back to a removed chapter. */
+export async function readExportChapters(expected: Edition, ids: Set<string>) {
+  const db = await openDatabase()
+  const tx = db.transaction(['books', 'editions', 'chapters'])
+  const store = tx.objectStore('chapters')
+  const selected = expected.chapters.filter(info => ids.has(info.id))
+  const records: Promise<(ChapterRecord | undefined)[]> = selected.length === expected.chapters.length
+    ? resultOf(store.index('byEdition').getAll(editionKey(expected)))
+    : Promise.all(selected.map(({ id }) => resultOf(store.get(chapterKey(expected, id)))))
+  const [work, edition, values] = await Promise.all([
+    resultOf(tx.objectStore('books').getKey([expected.library, expected.bookId])),
+    resultOf<Edition | undefined>(tx.objectStore('editions').get(editionKey(expected))),
+    records, committed(tx),
+  ])
+  if (!work) throw new Error(t('store.thisWorkHasBeenRemovedFromTheLibrary'))
+  if (!edition) throw new Error(t('store.thisEditableVersionHasBeenRemoved'))
+  const order = edition.chapters.filter(info => ids.has(info.id))
+  const byId = new Map(values.filter((r): r is ChapterRecord => !!r).map(record => [record.id, record]))
+  if (order.length !== ids.size || selected.length !== ids.size || selected.some(info => !byId.has(info.id))) {
+    throw new Error(t('export.aSelectedChapterHasBeenRemovedChooseChapters'))
+  }
+  if (edition.name !== expected.name || order.some(({ id, title }, i) => id !== selected[i].id || title !== selected[i].title)) {
+    throw new Error(t('export.sourceChanged'))
+  }
+  return order.map(({ id, title }) => ({ id, title, content: byId.get(id)!.content }))
+}
+
 export async function readChapterRecords(key: EditionKey): Promise<ChapterRecord[]> {
   const db = await openDatabase()
   return resultOf(db.transaction('chapters').objectStore('chapters').index('byEdition').getAll(editionKey(key)))
@@ -212,15 +280,16 @@ type ChapterChange = { type: 'add'; title: string } | { type: 'rename'; id: stri
   | { type: 'move'; id: string; offset: -1 | 1 } | { type: 'reorder'; order: string[] } | { type: 'delete'; id: string; expectedFingerprint?: string }
 
 export async function chapterWordCounts(key: EditionKey) {
-  const db = await openDatabase()
-  const index = db.transaction('chapters').objectStore('chapters').index('byEdition')
-  const chapters: ChapterRecord[] = await resultOf(index.getAll(editionKey(key)))
-  return new Map(chapters.map((chapter) => [chapter.id, wordCount(chapter.content)]))
+  return editionWordCounts(await openDatabase(), key)
 }
 
 export async function changeChapters(edition: Edition, change: ChapterChange) {
   const db = await openDatabase()
-  const tx = db.transaction(['editions', 'chapters', 'trash'], 'readwrite', { durability: 'strict' })
+  const reset = change.type === 'delete' && edition.chapters.length === 1
+  const stores = ['editions', 'chapters', 'trash']
+  if (reset) stores.push('books')
+  const tx = db.transaction(stores, 'readwrite', { durability: 'strict' })
+  const work = reset ? tx.objectStore('books').get([edition.library, edition.bookId]) : undefined
   const editions = tx.objectStore('editions')
   const records = tx.objectStore('chapters')
   // A deleted chapter is read before the directory so its text can move to the trash.
@@ -297,7 +366,7 @@ export async function changeChapters(edition: Edition, change: ChapterChange) {
         tx.objectStore('trash').add(trashed)
         chapters.splice(index, 1)
         records.delete(chapterKey(stored, change.id))
-        selected = chapters.length ? chapters[Math.min(index, chapters.length - 1)].id : append(t('editor.firstChapter'))
+        selected = chapters.length ? chapters[Math.min(index, chapters.length - 1)].id : append(firstChapterTitle(work?.result?.metadata) ?? t('editor.firstChapter'))
       }
     }
     const next = { ...stored, chapters, revision: stored.revision + 1 }

@@ -546,6 +546,9 @@ export async function executeAiDispatch(request: AiDispatchRequest): Promise<AiE
       case 'editions.create': {
         const loaded = await loadWorkInScope(client, params.library, params.bookId)
         if (!loaded.ok) return loaded.error
+        if (loaded.isAttachedSource) {
+          return fail(400, 'invalid_parent_work', 'Use the parent work ID when creating a continuation edition.')
+        }
         if (!canCreateInsideWork(client, loaded.book.id)) {
           return fail(403, 'forbidden_scope', 'Cannot create editions outside authorized work scope.')
         }

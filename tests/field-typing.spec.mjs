@@ -62,6 +62,7 @@ test('接入点：新建作品时的作品名和作品信息、重命名框、�
   await startWork(page)
   const form = page.getByRole('dialog')
   await expectFieldTyping(page, form.getByLabel('作品名', { exact: true }))
+  await form.locator('.work-optional summary').click()
   await expectFieldTyping(page, form.getByLabel('作者', { exact: true }))
   await expectFieldTyping(page, form.getByLabel('作品简介', { exact: true }))
   await form.getByLabel('作品名', { exact: true }).fill('雾港')

@@ -62,6 +62,8 @@ export function priorityToolbar(row: HTMLElement, onChange?: () => void) {
   observer.observe(row)
 
   return {
+    /** Also watch a fixed part of the bar whose size changes with the text scale. */
+    observeSize(node: HTMLElement) { observer.observe(node) },
     add(item: ToolbarItem) {
       items.push(item)
       schedule()

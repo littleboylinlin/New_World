@@ -1,3 +1,4 @@
+import { sha256 } from '../file-check'
 import { getSchema } from '@tiptap/core'
 import { documentExtensions, checkDocument } from '../documents/schema'
 import { imageInfo } from '../documents/markup'
@@ -24,10 +25,7 @@ const num = (v: unknown) => Number.isSafeInteger(v) && Number(v) >= 0
 const title = (v: unknown) => str(v) && !!v.trim() && v.length <= maxTitleLength
 const lib = (v: unknown) => v === 'original' || v === 'reference'
 export const sha256Pattern = /^[a-f0-9]{64}$/
-export async function sha256(blob: Blob) {
-  const hash = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer())
-  return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('')
-}
+export { sha256 }
 
 /** Structural fields are closed; inert optional metadata has its own bounded extension envelope. */
 function fields(v: object, required: string, optional = '') {

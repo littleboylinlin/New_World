@@ -72,7 +72,7 @@ async function inline(content: JSONContent[], code = false) {
   return runs
 }
 
-export async function wordExport(title: string, chapters: ChapterInput[], preset: ExportPreset, information?: ExportWorkInfo) {
+export async function wordExport(title: string, chapters: ChapterInput[], preset: ExportPreset, information?: ExportWorkInfo, language?: string, anonymous = false) {
   const numbering: { reference: string; levels: ILevelsOptions[] }[] = []
   const children: (Paragraph | Table)[] = []
   const spacing = {
@@ -84,7 +84,7 @@ export async function wordExport(title: string, chapters: ChapterInput[], preset
   const styles: IStylesOptions = {
     default: {
       document: {
-        run: { font: bodyFont, size: preset.fontPt * 2, color: '000000', language: { eastAsia: 'zh-CN' } },
+        run: { font: bodyFont, size: preset.fontPt * 2, color: '000000', language: { value: language, eastAsia: language?.startsWith('zh') ? language : 'zh-CN' } },
         paragraph: { spacing },
       },
     },
@@ -173,7 +173,10 @@ export async function wordExport(title: string, chapters: ChapterInput[], preset
     },
   }
   const document = new Document({
-    title, ...(information?.author ? { creator: information.author } : {}), styles, numbering: { config: numbering },
+    title, styles, numbering: { config: numbering },
+    // docx supplies a default creator and lastModifiedBy unless explicitly empty.
+    creator: anonymous ? '' : information?.author,
+    lastModifiedBy: anonymous ? '' : undefined,
     sections: introduction.length
       ? [{ properties, children: introduction }, { properties: { ...properties, type: SectionType.NEXT_PAGE }, children }]
       : [{ properties, children }],

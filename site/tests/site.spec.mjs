@@ -248,11 +248,11 @@ test.describe('notice page', () => {
     const response = await page.goto('/notice')
     expect(response.status()).toBe(200)
     await expect(page.locator('h1')).toHaveText('网络提示', { useInnerText: true })
-    await expect(page.locator('p')).toContainText('切换网络节点', { useInnerText: true })
+    await expect(page.locator('.notice-intro')).toContainText('切换网络节点', { useInnerText: true })
     expect(requests).toEqual(['/notice'])
 
     await page.getByRole('button', { name: 'English' }).click()
-    await expect(page.locator('p')).toContainText('switch to another network node', { useInnerText: true })
+    await expect(page.locator('.notice-intro')).toContainText('switch to another network node', { useInnerText: true })
   })
 })
 
@@ -366,3 +366,114 @@ test.describe('download routes', () => {
     expect(missing.status()).toBe(404)
   })
 })
+
+test.describe('website and writing app language handoff', () => {
+  for (const [device, userAgent, hints, width] of [
+    ['desktop', AGENTS.windows, { platform: 'Windows' }, 1280],
+    ['phone', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148', null, 390],
+  ]) {
+    for (const [locale, other] of [['en-US', 'zh'], ['zh-CN', 'en']]) {
+      test(device + ' ' + locale + ' passes only an explicit choice to the app', async ({ browser }) => {
+        const context = await browser.newContext({ locale, userAgent, viewport: { width, height: 800 } })
+        try {
+          await context.addInitScript((value) => {
+            Object.defineProperty(Navigator.prototype, 'userAgentData', { get: () => value, configurable: true })
+          }, hints)
+          const page = await context.newPage()
+          await page.goto('/')
+          const online = page.locator('[data-online]')
+          await expect(online).toHaveAttribute('href', '/app/')
+          await expect(page.locator('#downloads a').first()).toHaveAttribute(device === 'phone' ? 'data-online' : 'data-download', device === 'phone' ? '' : 'windows-x64')
+          if (device === 'phone') {
+            await expect(online).toHaveClass(/btn-primary/)
+            await expect(downloads(page)).toHaveAttribute('href', latest.releaseUrl)
+          }
+          await page.locator('[data-lang-toggle]').click()
+          await expect(online).toHaveAttribute('href', '/app/?lang=' + other)
+          expect(await page.evaluate(() => localStorage.getItem('new-world:language'))).toBeNull()
+          await page.reload()
+          await expect(online).toHaveAttribute('href', '/app/?lang=' + other)
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+        } finally {
+          await context.close()
+        }
+      })
+    }
+  }
+
+  test('a manual language still reaches the app when localStorage is unavailable', async ({ page }) => {
+    await page.addInitScript(() => {
+      Storage.prototype.setItem = () => { throw new DOMException('Blocked', 'SecurityError') }
+    })
+    await page.goto('/?lang=en')
+    await expect(page.locator('[data-online]')).toHaveAttribute('href', '/app/?lang=en')
+    await page.locator('[data-lang-toggle]').click()
+    await expect(page.locator('[data-online]')).toHaveAttribute('href', '/app/?lang=zh')
+  })
+})
+
+test.describe('installation guide and regional fallback', () => {
+  for (const route of ['/', '/notice']) {
+    test(route + ' shows actual release assets, hashes, both sources and the separate migration path', async ({ page }) => {
+      await page.setViewportSize({ width: 375, height: 720 })
+      await page.goto(route)
+      if (route === '/') {
+        await page.locator('[data-open-guide]').click()
+        await expect(page.locator('#how details')).toHaveJSProperty('open', true)
+      }
+      const guide = page.locator('.install-guide')
+      await expect(guide).toBeVisible()
+      if (route === '/') await expect(page.locator('body')).toContainText('网页版需联网加载编辑器', { useInnerText: true })
+      await expect(guide.locator('[data-bridge]:visible')).toHaveAttribute('href', 'https://github.com/littleboylinlin/New_World/releases/tag/v0.32.1')
+      await expect(guide.locator('[data-install]:visible')).toHaveAttribute('href', 'https://github.com/littleboylinlin/New_World/releases/tag/v0.33.0')
+      await expect(guide).toContainText('完成最终导出', { useInnerText: true })
+      await expect(guide).toContainText('请停止安装', { useInnerText: true })
+      // The default fixture models Electron fallback when Tauri metadata is unavailable.
+      await expect(guide.locator('[data-checksum]')).toHaveAttribute('href', 'https://github.com/littleboylinlin/New_World/releases/download/' + latest.tag + '/SHA256SUMS.txt')
+      await expect(guide.locator('[data-installer]')).toHaveCount(3)
+      for (const [platform, file] of Object.entries(latest.assets)) {
+        if (platform.startsWith('lang-')) continue
+        const entry = guide.locator('[data-installer="' + platform + '"]')
+        await expect(entry).toContainText(file.name)
+        await expect(entry).toContainText(file.size + ' B')
+        await expect(entry).toContainText(file.sha256)
+        const path = '/download/' + (platform === 'windows-x64' ? 'windows' : platform)
+        await expect(entry.locator('.platform-link')).toHaveAttribute('href', path)
+        await expect(entry.getByRole('link', { name: '国内镜像' })).toHaveAttribute('href', path + '?from=mirror')
+        await expect(entry.getByRole('link', { name: 'GitHub' })).toHaveAttribute('href', path + '?from=github')
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      await page.locator('[data-lang-toggle]').click()
+      if (route === '/') await expect(page.locator('body')).toContainText('The web editor needs a connection', { useInnerText: true })
+      await expect(guide).toContainText('fully quit Electron first', { useInnerText: true })
+      await expect(guide).toContainText('Keep system protections enabled', { useInnerText: true })
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    })
+  }
+})
+
+// APP_DIST opts into testing the built web app and the website on the same origin.
+if (process.env.APP_DIST) {
+  for (const [browserLocale, chosen, second] of [['en-US', 'zh-CN', 'en'], ['zh-CN', 'en', 'zh']]) {
+    test('the bundled app picks ' + chosen + ' once and then keeps its own preference', async ({ browser }) => {
+      const context = await browser.newContext({ locale: browserLocale })
+      try {
+        // Keep the integrated app local even if it checks for releases.
+        await context.route(/^https:\/\//, route => route.abort())
+        const page = await context.newPage()
+        for (const query of [chosen.split('-')[0], second]) {
+          await page.goto('/')
+          await page.locator('[data-lang-toggle]').click()
+          await expect(page.locator('[data-online]')).toHaveAttribute('href', '/app/?lang=' + query)
+          await page.locator('[data-online]').click()
+          await expect(page).toHaveURL(new RegExp('/app/\\?lang=' + query))
+          await expect.poll(() => page.evaluate(() => localStorage.getItem('new-world:language'))).toBe(chosen)
+          await expect(page.locator('html')).toHaveAttribute('lang', chosen)
+          await expect(page.locator('#main')).not.toBeEmpty()
+        }
+      } finally {
+        await context.close()
+      }
+    })
+  }
+}

@@ -22,5 +22,9 @@ export function parseLanguagePack(bytes, manifest, locale) {
 }
 
 export function formatMessage(messages, key, values = []) {
-  return (messages[key] ?? key).replace(/\{(\d+)\}/g, (match, index) => String(values[Number(index)] ?? match))
+  // An optional .one sibling opts a message into first-count agreement.
+  // Formatters may supply the count as a number or a localized display string.
+  const one = values[0] === 1 || values[0] === '1'
+  const template = one ? messages[key + '.one'] ?? messages[key] : messages[key]
+  return (template ?? key).replace(/\{(\d+)\}/g, (match, index) => String(values[Number(index)] ?? match))
 }

@@ -1,51 +1,63 @@
 import { t } from '../i18n'
-import { bookPath, button, element, link } from '../ui'
+import { bookPath, button, element } from '../ui'
 import { listBooks, readBook, storageError } from '../library'
-import type { Book } from '../library'
 import { listEditions, readChapter } from '../documents/store'
 import type { Edition } from '../documents/model'
-import { hashDocumentContent } from '../confirm-state'
 import { showNotice } from '../undo'
 import { choices } from './forms'
 import type { TaskWorkLink, Task } from './model'
 
 const key = (name: string) => t('tasks.' + name)
 export const workTaskPath = (library: string, id: string) => `#/notes/tasks/work/${library}/${id}`
-let pending: { link: TaskWorkLink; at: number } | undefined
-export function takeTaskJump(edition: Edition) {
-  const request = pending
-  if (!request || Date.now() - request.at > 60000) {
-    pending = undefined
-    return
-  }
-  if (
-    request.link.library !== edition.library ||
-    request.link.bookId !== edition.bookId ||
-    request.link.editionId !== edition.id
-  )
-    return
-  pending = undefined
-  return request.link
+type TaskEditor = { edition: Edition; show: (link: TaskWorkLink) => Promise<void> }
+let active: TaskEditor | undefined
+let pending: { target: string; position: TaskWorkLink['position'] } | undefined
+let request = 0
+
+/** A same-edition link must go through the mounted editor's save and selection guards. */
+export function bindTaskEditor(edition: Edition, signal: AbortSignal, show: TaskEditor['show']) {
+  if (signal.aborted) return
+  const editor = { edition, show }
+  active = editor
+  signal.addEventListener('abort', () => { if (active === editor) active = undefined }, { once: true })
 }
-/** Opens the linked work, at the linked chapter and passage when the task points at one. */
-export function openTaskLink(value: TaskWorkLink) {
-  return (async () => {
-      if (value.unconfirmed) throw new Error(key('unconfirmedLink'))
-      const stored = await readBook(value.library, value.bookId)
-      if (!stored || stored.book.workId) throw new Error(key('missingWork'))
-      if (value.editionId) {
-        const editions = await listEditions(value.library, value.bookId),
-          edition = editions.find((e) => e.id === value.editionId)
-        if (!edition) throw new Error(key('missingTarget'))
-        if (value.chapterId) {
-          const chapter = await readChapter(edition, value.chapterId)
-          if (value.position && hashDocumentContent(chapter.content) !== value.position.contentHash)
-            showNotice(key('stalePosition'))
-        }
+
+/** Consume on the first navigation, even if its leave guard later refuses it.
+ * Only the chapter ID is in the route. Never put a task's quoted text in history. */
+export function takeTaskPosition(target: string) {
+  request++
+  const jump = pending
+  pending = undefined
+  return jump?.target === target ? jump.position : undefined
+}
+
+export async function openTaskLink(value: TaskWorkLink) {
+  const turn = ++request
+  const from = location.hash
+  const { library, bookId, editionId, chapterId } = value
+  try {
+    if (value.unconfirmed) throw new Error(key('unconfirmedLink'))
+    const stored = await readBook(library, bookId)
+    if (!stored || stored.book.workId) throw new Error(key('missingWork'))
+    if (editionId) {
+      const edition = (await listEditions(library, bookId)).find(e => e.id === editionId)
+      if (!edition || (chapterId && !edition.chapters.some(chapter => chapter.id === chapterId))) {
+        throw new Error(key('missingTarget'))
       }
-      pending = { link: structuredClone(value), at: Date.now() }
-      location.hash = bookPath(value.library, value.bookId, value.editionId)
-    })().catch((e) => showNotice(storageError(e)))
+      if (chapterId) await readChapter(edition, chapterId)
+    }
+    if (turn !== request || from !== location.hash) return
+    if (chapterId && active && active.edition.library === library && active.edition.bookId === bookId && active.edition.id === editionId) {
+      return await active.show(value)
+    }
+    const path = bookPath(library, bookId, editionId)
+    const target = editionId && chapterId ? path + '/chapter/' + chapterId : path
+    if (target === from) return
+    pending = value.position && chapterId && editionId ? { target, position: structuredClone(value.position) } : undefined
+    location.hash = target
+  } catch (cause) {
+    if (turn === request && from === location.hash) showNotice(storageError(cause))
+  }
 }
 export function taskLinkButton(value: TaskWorkLink) {
   const open = button(t('tasks.openWork', [value.title]), 'button button-quiet button-small')
@@ -191,28 +203,4 @@ export async function taskLinkFields(initial: Task['link']) {
       }
     },
   }
-}
-export async function createLinkedTask(value: TaskWorkLink, patch: Partial<Task> = {}, onCreated?: (task: Task) => void) {
-  const { readTasks } = await import('./store'),
-    { taskDialog } = await import('./view')
-  await taskDialog(await readTasks(), undefined, { ...patch, link: value }, onCreated)
-}
-export function workTaskControls(book: Book) {
-  const controls = element('div', 'task-actions'),
-    add = button(key('addLinked'), 'button button-quiet button-small')
-  add.onclick = () =>
-    void createLinkedTask({
-      library: book.library,
-      bookId: book.workId ?? book.id,
-      title: book.title,
-    }).catch((e) => showNotice(storageError(e)))
-  controls.append(
-    add,
-    link(
-      workTaskPath(book.library, book.workId ?? book.id),
-      key('workTasks'),
-      'button button-quiet button-small',
-    ),
-  )
-  return controls
 }

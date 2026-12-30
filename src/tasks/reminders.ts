@@ -3,7 +3,7 @@ import { button, element } from '../ui'
 import { showNotice } from '../undo'
 import { storageError } from '../library'
 import { scheduleInstant } from './model'
-import { changeTasks, readTasks, saveTaskSetting, taskChanges } from './store'
+import { changeTasks, readTaskSchedule, saveTaskSetting, taskChanges } from './store'
 
 let mounted = false,
   running = false
@@ -15,8 +15,8 @@ export async function checkReminders(now = Date.now()) {
     return
   running = true
   try {
-    const data = await readTasks()
-    if (data.taskSettings.find((s) => s.id === enabled)?.value !== 'true') return
+    const data = await readTaskSchedule()
+    if (!data.remindersEnabled) return
     if (native && await native.permission() !== 'granted') return
     let shown = 0
     for (const task of data.tasks) {

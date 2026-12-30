@@ -32,9 +32,13 @@
   -webkit-user-select: none;
   -webkit-touch-callout: none;
   background-color: var(--surface);
+}
+.story-grid {
+  position: absolute;
+  pointer-events: none;
   background-image: radial-gradient(var(--surface-line-strong) 1px, transparent 1.2px);
 }
-.story-no-grid .story-canvas { background-image: none; }
+.story-no-grid .story-grid { display: none; }
 .story-world { position: absolute; inset: 0 auto auto 0; width: 1px; height: 1px; transform-origin: 0 0; }
 .story-group-layer, .story-node-layer, .story-edge-layer { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 .story-group-layer { z-index: 0; }

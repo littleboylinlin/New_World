@@ -1,8 +1,7 @@
 import { linkedText } from './documents/web-keep'
 import { canBrowse } from './documents/web-pane'
 import { lastEdition, requestOpen } from './documents/compare'
-import { readTasks } from './tasks/store'
-import { taskDialog } from './tasks/view'
+import { newTaskDialog } from './tasks/dialog'
 import { locale, t } from './i18n'
 import { captureForm } from './idea-capture'
 import { deleteIdea, listIdeaRevisionCounts, listIdeaRevisions, listIdeas, restoreIdeaRevision, saveIdea, setIdeaUsed } from './ideas'
@@ -235,7 +234,7 @@ export function ideaActions(idea: Idea, books: Book[], report: (message: string)
     { label: t('tasks.fromIdea'), icon: 'plus', action: run(async () => {
       const source = books.find((book) => book.id === idea.bookId && book.library === idea.library)
       const work = source?.workId ? books.find((book) => book.id === source.workId && book.library === source.library) : source
-      await taskDialog(await readTasks(), undefined, {
+      await newTaskDialog({
         title: idea.text.split('\n')[0].slice(0, 500) || t('tasks.fromIdea'),
         notes: idea.text,
         ...(work ? { link: { library: work.library, bookId: work.id, title: work.title } } : {}),

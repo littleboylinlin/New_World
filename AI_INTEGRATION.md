@@ -2,18 +2,20 @@
 
 > **Interface Version**: `v1`  
 > **Transport**: Localhost-only HTTP/1.1 JSON API (`http://127.0.0.1:47831/v1` by default)  
-> **Runtime Mode**: 100% offline inside the New World Windows/macOS desktop app (disabled by default)
+> **Runtime Mode** Local desktop bridge on Windows and macOS, disabled by default
 
 ---
 
 ## 1. Architecture & Core Principles
 
-New World runs locally on Windows and macOS using Electron (`desktop/main.cjs`) and Chromium IndexedDB (`new-world-library`). The AI bridge exposes a versioned local HTTP API without any cloud server, remote database, telemetry, or external network port:
+The Tauri 2 desktop app runs its local HTTP bridge in [Rust](src-tauri/src/local_api/mod.rs). The [Electron transition release](desktop/main.cjs) uses the same v1 protocol. Both access the local `new-world-library` IndexedDB database through the app, in separate storage environments. [Finish the Electron export](README.en.md#migrating-from-electron) before switching to Tauri. Changes made later in the old app will not automatically transfer.
+
+The v1 bridge listens on this computer only. It does not synchronize your library. A connected client or a [separately configured model provider](docs/ai-provider.md) can send content to external services. Review the client and limit its access to the works you intend to share.
 
 - **Disabled by Default**: The HTTP server does not listen at all until you enable **AI 接入与权限 (AI Access & Permissions)** in New World Settings.
 - **Strictly Loopback**: Binds exclusively to `127.0.0.1`, validates loopback peer addresses, verifies `Host` headers (`127.0.0.1` / `localhost` / `[::1]`) against DNS rebinding, and rejects browser cross-origin (`Origin` / `Sec-Fetch-Site`) requests.
 - **Business-Layer Execution**: Every AI operation executes through New World's existing storage and domain logic (`library.ts`, `documents/store.ts`, `documents/revisions.ts`, `ideas.ts`, `schema.ts`, `text-preview.ts`), preserving backup compatibility, editor dirty-state locks, Trash recovery, pre-edit revision snapshots, and schema sanitization. Untrusted plugin code is never loaded inside the main process.
-- **Per-Client Isolation**: Each configured AI receives its own unique ID and Bearer token (`nw_ai_...`). New World stores only a SHA-256 hash (`tokenHash`) and compares tokens in constant time (`crypto.timingSafeEqual`). Client-supplied identity headers are ignored; identity is bound strictly to the verified token.
+- **Per-Client Isolation**: Each configured AI receives its own unique ID and Bearer token (`nw_ai_...`). For verification, New World stores a SHA-256 digest (`tokenHash`) and compares digests in constant time. Both [Tauri](src-tauri/src/local_api/store.rs) and [Electron](desktop/ai-store.cjs) also retain a short display prefix. Client-supplied identity headers are ignored; identity is bound strictly to the verified token.
 - **Recovery & History Isolation**: Trash (`/v1/trash*`), revision history (`/v1/revisions*`, `/v1/history*`), and backup endpoints (`/v1/backups*`) are unconditionally off-limits to AI (`403 recovery_data_forbidden`). Restoration and permanent deletion happen strictly through the New World UI.
 - **Audit Logging**: Requests, denials, confirmation requests, user approvals/rejections, and execution/recovery-snapshot outcomes are logged locally to `NewWorld-ai-audit.jsonl`.
 
@@ -305,7 +307,7 @@ You are connected to the local New World desktop novel manager via its local HTT
 
 Follow these operating rules strictly:
 1. Start by calling `GET /v1/capabilities` to inspect your granted permissions (`create`, `read`, `update`, `delete`) and authorized scope (`none`, `selected`, `all`, and `workIds`).
-2. Operate strictly through the `/v1` HTTP API endpoints. Never inspect or modify New World's IndexedDB, Electron userData files, configuration files (`NewWorld-ai.json`), or backup archives on disk.
+2. Operate strictly through the `/v1` HTTP API endpoints. Never inspect or modify New World's IndexedDB, Tauri or Electron profile data, configuration files (`NewWorld-ai.json`), or backup archives on disk.
 3. Respect New World's data model: `original` holds original novels, `reference` holds continuation writing projects (`WrittenBook`) and their attached source files (`sources`), each work contains `editions`, and each edition contains ordered `chapters`.
 4. Read existing chapters before editing so you preserve tone, continuity, and user formatting (`markdown`, `text`, `html`, or `tiptap`).
 5. Never clear chapters, empty books, omit chapters during reorders, or overwrite unsaved user edits (`409 chapter_dirty_in_editor`). Make incremental, non-destructive edits unless the user explicitly requested a major rewrite or deletion.

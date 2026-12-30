@@ -59,12 +59,16 @@
         </h1>
         <p class="lede enter" style="--i:3"><span data-l="zh">本地小说管理器与写作工作台</span><span data-l="en" lang="en">A local novel manager and writing workbench</span></p>
 
+        <p class="install-hint enter" style="--i:4">
+          {{INSTALL_HINT}}
+          <a href="#how" data-open-guide><span data-l="zh">安装、迁移与校验</span><span data-l="en" lang="en">Install, migrate &amp; verify</span></a>
+        </p>
         <div id="downloads" class="actions enter" style="--i:4">
           <div class="downloads">
             <a class="btn btn-primary" href="{{RELEASE_URL}}" data-download="fallback">
               <span class="btn-face">
                 <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>
-                <span data-l="zh">下载</span><span data-l="en" lang="en">Download</span>
+                {{FALLBACK_LABEL}}
               </span>
             </a>
           </div>
@@ -73,7 +77,7 @@
           </a>
         </div>
         <p class="release-meta enter" style="--i:5">
-          <span class="version" data-version>v{{VERSION}}</span>
+          <span>{{CHANNEL}}</span> <span class="version" data-version>v{{VERSION}}</span>
           <a href="{{RELEASE_URL}}" data-other><span data-l="zh">其他平台</span><span data-l="en" lang="en">Other platforms</span></a>
           <span aria-hidden="true">·</span>
           <a href="{{RELEASES_URL}}" data-all><span data-l="zh">全部版本</span><span data-l="en" lang="en">All releases</span></a>
@@ -103,7 +107,7 @@
             <div class="panel-copy">
               <span class="panel-no" aria-hidden="true">01</span>
               <h3><span data-l="zh">本地优先</span><span data-l="en" lang="en">Local first</span></h3>
-              <p><span data-l="zh">作品存在你的电脑里，不上云，断网也能写。</span><span data-l="en" lang="en">Your books stay on your computer — no cloud, and writing works offline.</span></p>
+              <p><span data-l="zh">书稿保存在本机。桌面版可离线写作，网页版需联网加载编辑器。</span><span data-l="en" lang="en">Your books stay on this device. Write offline on desktop. The web editor needs a connection to load.</span></p>
             </div>
             <div class="panel-art art-local" aria-hidden="true">
               <div class="art-screen pop" style="--d: 0">
@@ -172,18 +176,10 @@
     <section id="how" class="shell first-run" data-reveal>
       <details class="tips">
         <summary>
-          <span><span data-l="zh">首次打开提示</span><span data-l="en" lang="en">Opening it for the first time</span></span>
+          <span><span data-l="zh">安装、迁移与校验</span><span data-l="en" lang="en">Install, migrate &amp; verify</span></span>
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" d="m6 9 6 6 6-6"/></svg>
         </summary>
-        <div class="tips-body">
-          <p><span data-l="zh">安装包暂未签名，系统第一次可能会拦一下。</span><span data-l="en" lang="en">The installers are not signed yet, so your system may stop the first launch.</span></p>
-          <dl>
-            <dt>macOS</dt>
-            <dd><span data-l="zh">在应用上右键选「打开」，或到「系统设置 → 隐私与安全性」里点「仍要打开」。</span><span data-l="en" lang="en">Right-click the app and choose Open, or allow it under System Settings → Privacy &amp; Security.</span></dd>
-            <dt>Windows</dt>
-            <dd><span data-l="zh">在 SmartScreen 提示里点「更多信息 → 仍要运行」。</span><span data-l="en" lang="en">In the SmartScreen prompt, choose More info → Run anyway.</span></dd>
-          </dl>
-        </div>
+        <div class="tips-body">{{INSTALL_GUIDE}}</div>
       </details>
     </section>
   </main>

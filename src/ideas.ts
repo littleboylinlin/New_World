@@ -3,7 +3,7 @@
 import { t } from './i18n'
 import { computeIdeaDeleteFingerprint, ConfirmStateConflictError, synchronousContentHash } from './confirm-state'
 import { committed, libraryChanges, openDatabase, resultOf, trashEntry, writing } from './library'
-import type { IdeaRevision, LibraryId, RevisionSource, TrashEntry } from './library'
+import type { Book, IdeaRevision, LibraryId, RevisionSource, TrashEntry } from './library'
 
 export interface Idea {
   id: string
@@ -312,4 +312,17 @@ export function recentWorks(): (WorkRef & { openedAt?: number })[] {
   } catch {
     return []
   }
+}
+
+/** The home and tray lists have eight slots. Avoid cloning and sorting every
+ * work, reading annotation and cover just to display those slots. */
+export async function recentBooks() {
+  const refs = recentWorks().slice(0, 8)
+  if (!refs.length) return []
+  const db = await openDatabase()
+  const tx = db.transaction('books')
+  const store = tx.objectStore('books')
+  const result = refs.map(({ library, bookId }) => resultOf<Book | undefined>(store.get([library, bookId])))
+  const [books] = await Promise.all([Promise.all(result), committed(tx)])
+  return books.flatMap((book, i) => book && !book.workId ? [{ book, ref: refs[i] }] : [])
 }

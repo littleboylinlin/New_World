@@ -23,6 +23,7 @@ export function caretFollower(paint: (point: CaretPoint) => void) {
   let position: CaretPoint | undefined
   let target: CaretPoint | undefined
   let floor = 0
+  let deadline = 0
   let frame = 0
   let last = 0
 
@@ -39,7 +40,10 @@ export function caretFollower(paint: (point: CaretPoint) => void) {
     last = now
     const dx = target.x - position.x, dy = target.y - position.y
     const distance = Math.hypot(dx, dy)
-    const next = Math.max(0, Math.min(distance * Math.exp(-elapsed / caretDamping.timeConstant), distance - floor * elapsed))
+    // A frame timestamp can precede the actual callback by a long task. A late
+    // frame should paint the insertion point, not start another animation.
+    const next = performance.now() >= deadline ? 0
+      : Math.max(0, Math.min(distance * Math.exp(-elapsed / caretDamping.timeConstant), distance - floor * elapsed))
     if (next < precision) position = { ...target }
     else position = { x: target.x - dx * next / distance, y: target.y - dy * next / distance }
     paint(position)
@@ -54,7 +58,9 @@ export function caretFollower(paint: (point: CaretPoint) => void) {
     /** characterWidth bounds how far a glide may trail behind its target; since marks when the edit occurred. */
     move(point: CaretPoint, kind: CaretMove, characterWidth = 0, since?: number) {
       target = { ...point }
-      if (!position || kind === 'snap' || reducedMotion.matches) {
+      const measured = performance.now()
+      deadline = (since ?? measured) + caretDamping.settle
+      if (!position || kind === 'snap' || reducedMotion.matches || measured >= deadline) {
         settle()
         position = { ...point }
         paint(position)
@@ -73,9 +79,18 @@ export function caretFollower(paint: (point: CaretPoint) => void) {
         paint(position)
         return
       }
-      const now = Number(document.timeline.currentTime ?? performance.now())
-      const waited = since !== undefined ? Math.min(Math.max(performance.now() - since, 0), caretDamping.settle / 2) : 0
-      floor = distance / Math.max(caretDamping.settle - waited, 40)
+      const now = Number(document.timeline.currentTime ?? measured)
+      // When layout has already cost a frame, advance on this paint. Waiting
+      // for another rAF leaves the caret at the previous glyph through a stall.
+      // Keep the first step small and give it no second time budget.
+      const age = measured - (since ?? measured)
+      if (age >= 1000 / 60) {
+        const left = Math.exp(-Math.min(age, 50) / caretDamping.timeConstant)
+        position = { x: point.x + (position.x - point.x) * left, y: point.y + (position.y - point.y) * left }
+        distance *= left
+        last = now
+      }
+      floor = distance / Math.max(deadline - measured, 40)
       paint(position)
       if (!frame) {
         // Count from this frame's start, like the timestamps requestAnimationFrame passes.

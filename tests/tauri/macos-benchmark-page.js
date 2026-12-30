@@ -1,4 +1,4 @@
-async function measureDesktop(report, printPdf) {
+async function measureDesktop(report, printPdf, measureReader) {
   function until(predicate) {
     const limit = performance.now() + 20_000
     return new Promise((resolve, reject) => {
@@ -24,26 +24,12 @@ async function measureDesktop(report, printPdf) {
     work.click()
     const source = await until(() => document.querySelector('a[aria-label="查看原文 旧库手稿"]'))
     const linkReady = performance.now()
-    const manuscript = () => document.querySelector('.reading-text')?.textContent
-    let decoded
-    const observer = new MutationObserver(() => {
-      if (decoded === undefined && manuscript()?.length === 300_007) decoded = performance.now()
-    })
-    observer.observe(document.querySelector('#main'), { childList: true, subtree: true })
-    try {
-      source.click()
-      await until(() => {
-        const text = manuscript()
-        return text?.length === 300_007 && text.startsWith('跨引擎的正文') && text.endsWith('尾')
-      })
-      const ready = performance.now()
-      await printPdf()
-      await report({ stage: 'measured', shelfMs, manuscriptMs: ready - start,
-        overviewMs: linkReady - start, decodedMs: (decoded ?? ready) - linkReady, frameMs: ready - (decoded ?? ready),
-        pdfMs: performance.now() - ready })
-    } finally {
-      observer.disconnect()
-    }
+    const timing = await measureReader(source)
+    const printStart = performance.now()
+    await printPdf()
+    const overviewMs = linkReady - start
+    await report({ stage: 'measured', shelfMs, manuscriptMs: overviewMs + timing.readerMs,
+      overviewMs, ...timing, pdfMs: performance.now() - printStart })
     window.newWorldDesktop.closeWindow()
   } catch (error) {
     await report({ stage: 'failed', error: String(error) })

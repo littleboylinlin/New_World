@@ -3,7 +3,7 @@ import { chapterAction, openChapterList } from './editor-helpers.mjs'
 import { startWork } from './navigation-helpers.mjs'
 
 export const action = (page, name) => page.getByRole('button', { name, exact: true })
-export const storyEntry = (page) => action(page, '设定')
+export const storyEntry = (page, count = 0) => action(page, count ? '设定 ' + count : '设定')
 export const canvas = (page) => page.getByRole('region', { name: '故事画布' })
 export const cardPanel = (page) => page.locator('.story-inspector-form')
 export const props = (page) => page.getByRole('region', { name: '属性' })
@@ -33,8 +33,8 @@ export async function newStoryWork(page, name) {
   await expect(page.getByRole('textbox', { name: '章节正文', exact: true })).toBeVisible()
 }
 
-export async function openStoryWindow(page, app) {
-  const entry = storyEntry(page)
+export async function openStoryWindow(page, app, count = 0) {
+  const entry = storyEntry(page, count)
   const menu = !(await entry.isVisible())
   if (menu) await page.locator('.more-toggle').click()
   const opened = app ? app.waitForEvent('window') : page.context().waitForEvent('page')
@@ -173,8 +173,8 @@ export async function boardState(page) {
   })
 }
 
-/** Replaces the stored board (scene and view) and reloads the window. */
-export async function seedBoard(page, scene, view = { x: 0, y: 0, zoom: 1 }) {
+/** Store a fixture without opening the canvas or triggering its migration. */
+export async function writeBoard(page, scene, view = { x: 0, y: 0, zoom: 1 }) {
   await page.evaluate(async ({ scene, view }) => {
     const key = location.hash.split('?')[0].split('/').slice(-2)
     const db = await new Promise((resolve, reject) => { const q = indexedDB.open('new-world-library'); q.onsuccess = () => resolve(q.result); q.onerror = () => reject(q.error) })
@@ -183,6 +183,11 @@ export async function seedBoard(page, scene, view = { x: 0, y: 0, zoom: 1 }) {
     await new Promise((resolve) => { tx.oncomplete = resolve })
     db.close()
   }, { scene, view })
+}
+
+/** Replaces the stored board (scene and view) and reloads the window. */
+export async function seedBoard(page, scene, view = { x: 0, y: 0, zoom: 1 }) {
+  await writeBoard(page, scene, view)
   await page.reload()
   await expect(canvas(page)).toBeVisible()
   await expect(tool(page, '卡片')).toBeEnabled()

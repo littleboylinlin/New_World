@@ -1,6 +1,6 @@
-import { BlobWriter, TextReader, Uint8ArrayReader, ZipWriter } from '@zip.js/zip.js'
 import type { JSONContent } from '@tiptap/core'
 import type { ChapterInput } from './model'
+import { hasChapterHeading } from './chapter-heading.mjs'
 import type { ExportWorkInfo } from './work-export'
 
 const maxRasterBytes = 4 * 1024 * 1024
@@ -151,28 +151,43 @@ async function prepareCoverAsset(cover: Blob): Promise<EmbeddedAsset | undefined
 
 function collectPlainText(node: JSONContent | undefined): string {
   if (!node) return ''
-  if (node.text) return node.text
+  if (node.type === 'text') return node.text ?? ''
   if (!node.content?.length) return ''
   return node.content.map(collectPlainText).join(' ')
 }
 
-function resolveEpubLanguage(title: string, chapters: ChapterInput[], explicit?: string, fallback?: string): string {
+export function resolveDocumentLanguage(title: string, chapters: ChapterInput[], explicit?: string, fallback?: string): string {
   const trimmed = explicit?.trim()
   if (trimmed) return trimmed
-  const body = chapters.map((chapter) => collectPlainText(chapter.content)).join(' ').trim()
-  const sample = body ? `${title} ${body}` : [title, ...chapters.map((chapter) => chapter.title)].join(' ')
-  const cjkCount = sample.match(/[\u3400-\u9fff\uf900-\ufaff]/g)?.length ?? 0
-  const latinWords = sample.match(/[A-Za-z]+/g)?.length ?? 0
-  if (cjkCount > 0 && cjkCount >= latinWords) return 'zh-CN'
-  if (latinWords > 0 && cjkCount === 0) return 'en'
+  // Sample the manuscript before its title. Avoid materializing the entire book
+  // and an array entry for every character just to choose a language tag.
+  let remaining = 32_768
+  let cjk = 0
+  let latin = 0
+  function count(value: string) {
+    const part = value.slice(0, remaining)
+    remaining -= part.length
+    cjk += part.match(/[\u3400-\u9fff\uf900-\ufaff]/g)?.length ?? 0
+    latin += part.match(/[A-Za-z]+/g)?.length ?? 0
+  }
+  function visit(node: JSONContent) {
+    if (node.type === 'text') return count(node.text ?? '')
+    for (const child of node.content ?? []) {
+      if (!remaining) break
+      visit(child)
+    }
+  }
+  for (const chapter of chapters) {
+    if (!remaining) break
+    visit(chapter.content)
+  }
+  if (!cjk && !latin) {
+    count(title)
+    for (const chapter of chapters) count(chapter.title)
+  }
+  if (cjk || latin) return cjk >= latin ? 'zh-CN' : 'en'
   const fallbackTrimmed = fallback?.trim()
   return fallbackTrimmed || 'en'
-}
-
-function hasChapterHeading(chapter: ChapterInput): boolean {
-  const first = chapter.content.content?.[0]
-  const heading = first?.content?.map((node) => node.text ?? '').join('').replace(/\s+/g, ' ').trim()
-  return first?.type === 'heading' && heading === chapter.title
 }
 
 function wrapXhtmlDocument(title: string, language: string, stylesheetHref: string, bodyHtml: string, bodyClass?: string): string {
@@ -194,10 +209,11 @@ function wrapXhtmlDocument(title: string, language: string, stylesheetHref: stri
 }
 
 export async function epubExport(options: EpubExportOptions): Promise<Blob> {
+  const { BlobWriter, TextReader, Uint8ArrayReader, ZipWriter } = await import('@zip.js/zip.js')
   const title = stripXmlControls(options.title).trim() || 'Untitled'
   const author = options.author ? stripXmlControls(options.author).trim() : ''
   const description = options.description ? stripXmlControls(options.description).trim() : ''
-  const language = resolveEpubLanguage(title, options.chapters, options.language, options.fallbackLanguage)
+  const language = resolveDocumentLanguage(title, options.chapters, options.language, options.fallbackLanguage)
   const identifier = stripXmlControls(options.identifier?.trim() || `urn:uuid:${crypto.randomUUID()}`)
   const modified = (options.modified ?? new Date()).toISOString().replace(/\.\d{3}Z$/, 'Z')
 
@@ -418,7 +434,7 @@ export async function epubExport(options: EpubExportOptions): Promise<Blob> {
   ].join('\n'))
   const ncxXml = [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">',
+    `<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1" xml:lang="${escapeXml(language)}">`,
     '  <head>',
     `    <meta name="dtb:uid" content="${escapeXml(identifier)}"/>`,
     '    <meta name="dtb:depth" content="1"/>',

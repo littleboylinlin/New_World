@@ -13,6 +13,7 @@ import { verifyPdf } from './pdf.mjs'
 const command = promisify(execFile)
 const samplePrefix = 'New World benchmark '
 const probe = await readFile(new URL('./macos-benchmark-page.js', import.meta.url), 'utf8')
+const reader = (await readFile(new URL('./reader-timings.mjs', import.meta.url), 'utf8')).replace(/^export /, '')
 const print = (await readFile(new URL('./print-probe.js', import.meta.url), 'utf8')).replace(/^export /, '')
 
 async function instrumentBaseline(baseline) {
@@ -24,7 +25,7 @@ async function instrumentBaseline(baseline) {
   const openWindow = '  mainWindow = new BrowserWindow({'
   const pdf = '  const { canceled, filePath } = await dialog.showSaveDialog(window, {\n    title: t(\'main.savePdf\')'
   if (![profile, window, pdf, whenReady, openWindow].every((hook) => source.includes(hook))) throw new Error('The v0.32.0 benchmark hooks could not be attached')
-  const script = `(${probe})(value => console.log(${JSON.stringify(samplePrefix)} + JSON.stringify(value)), (${print}))`
+  const script = `(${probe})(value => console.log(${JSON.stringify(samplePrefix)} + JSON.stringify(value)), (${print}), (${reader}))`
   source = `function benchmarkPhase(phase) {
   if (process.env.NEW_WORLD_MACOS_BENCHMARK) console.log(${JSON.stringify(samplePrefix)} + JSON.stringify({ stage: 'native', phase }))
 }
@@ -143,8 +144,8 @@ async function sample(executable, root, engine) {
       if (!Object.hasOwn(startupPhasesMs, phase)) throw new Error(`${engine} did not report ${phase}`)
     }
     await verifyPdf(root)
-    const { shelfMs, manuscriptMs, overviewMs, decodedMs, frameMs, pdfMs } = measured
-    return { ...homepage, startupPhasesMs, shelfMs, manuscriptMs, overviewMs, decodedMs, frameMs, pdfMs, idle: await idle }
+    const { stage, ...metrics } = measured
+    return { ...homepage, startupPhasesMs, ...metrics, idle: await idle }
   } finally {
     clearTimeout(timeout)
     log.close()

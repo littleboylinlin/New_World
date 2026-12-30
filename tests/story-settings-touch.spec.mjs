@@ -1,8 +1,9 @@
+import { writeFile } from 'node:fs/promises'
 import { devices } from '@playwright/test'
 import { test, expect } from './app-test.mjs'
 import {
   action, arrow, boardState, canvas, card, edgeGeometry, edgeMiddle, expectOnOutline, inlineField, intersects, liveView, midpoint, newStoryWork,
-  openStoryWindow, props, seedBoard, status, storyCard, toPage, tool, toolbar,
+  openMenu, openStoryWindow, props, seedBoard, status, storyCard, toPage, tool, toolbar,
 } from './story-settings-helpers.mjs'
 
 // WebKit runs as an iPhone, Chromium as an Android phone.
@@ -168,6 +169,32 @@ test('手机工具岛一排放在底部，双击空白建卡、双击卡片改�
 
 function innerHeight(page) { return page.viewportSize().height }
 
+async function expectGridAligned(story) {
+  const { x, y, zoom } = await liveView(story)
+  const result = await canvas(story).evaluate((surface) => {
+    const grid = surface.querySelector('.story-grid')
+    if (!grid) return null
+    const visible = surface.getBoundingClientRect()
+    const layer = grid.getBoundingClientRect()
+    return {
+      covers: layer.left <= visible.left && layer.top <= visible.top && layer.right >= visible.right && layer.bottom >= visible.bottom,
+      width: layer.width - visible.width, height: layer.height - visible.height,
+      dx: layer.x - visible.x, dy: layer.y - visible.y, cell: parseFloat(getComputedStyle(grid).backgroundSize),
+    }
+  })
+  expect(result).not.toBeNull()
+  const cell = zoom * 24
+  expect(result.covers).toBe(true)
+  expect(result.cell).toBeCloseTo(cell, 2)
+  // The grid is bounded by the viewport plus one extra tile on either side.
+  expect(result.width).toBeLessThanOrEqual(2 * cell + .1)
+  expect(result.height).toBeLessThanOrEqual(2 * cell + .1)
+  for (const offset of [result.dx - x, result.dy - y]) {
+    expect(Math.abs(offset - Math.round(offset / cell) * cell)).toBeLessThan(.1)
+  }
+}
+
+
 test('手机手势：单指在空白处框选或平移，双指缩放，单指拖动卡片，互不干扰 @webkit', async ({ page, browserName }) => {
   const a = card('a', '主角', 60, 140)
   const b = card('b', '向导', 60, 420)
@@ -189,6 +216,7 @@ test('手机手势：单指在空白处框选或平移，双指缩放，单指�
   await expect.poll(async () => { const { x, y } = (await boardState(story)).view; return { x: x - before.x, y: y - before.y } }).toEqual({ x: 30, y: 40 })
   expect((await boardState(story)).scene).toEqual(initial.scene)
   await expect(storyCard(story, '主角')).toHaveAttribute('aria-pressed', 'true')
+  await expectGridAligned(story)
 
   // One finger on a card moves the card, not the board.
   await tool(story, '选择').tap()
@@ -208,6 +236,7 @@ test('手机手势：单指在空白处框选或平移，双指缩放，单指�
   await expect.poll(async () => (await boardState(story)).view.zoom).toBeGreaterThan(1.3)
   expect((await boardState(story)).scene).toEqual(moved.scene)
   await expect(canvas(story).locator('.story-marquee')).toBeHidden()
+  await expectGridAligned(story)
 
   // A second finger that joins a marquee cancels it, so pinching never leaves a stray selection.
   await canvas(story).press('Escape')
@@ -219,9 +248,16 @@ test('手机手势：单指在空白处框选或平移，双指缩放，单指�
   await finger.end()
   await expect(story.locator('.story-node[aria-pressed="true"]')).toHaveCount(0)
   expect((await boardState(story)).scene).toEqual(moved.scene)
+  await expectGridAligned(story)
+  await openMenu(story, '设置')
+  const grid = story.getByRole('checkbox', { name: '显示网格点' })
+  await grid.uncheck()
+  await expect(canvas(story).locator('.story-grid')).toBeHidden()
+  await grid.check()
+  await expectGridAligned(story)
 })
 
-test('手机箭头：从卡片拖到另一张卡时高亮并建立关系，拖端点改连，重复关系提示，拖到边缘自动滚动 @webkit', async ({ page, browserName }) => {
+test('手机箭头：从卡片拖到另一张卡时高亮并建立关系，拖端点改连，重复关系提示，拖到边缘自动滚动 @webkit', async ({ page, browserName }, info) => {
   const a = card('a', '守灯人', 40, 120)
   const b = card('b', '船长', 120, 420)
   const c = card('c', '雾港', 140, 700)
@@ -282,7 +318,12 @@ test('手机箭头：从卡片拖到另一张卡时高亮并建立关系，拖�
   await story.waitForTimeout(1500)
   await finger.end()
   await links(story).toHaveLength(3)
-  expect(await story.evaluate(() => Math.max(...window.storyFrames))).toBeLessThan(250)
+  const frames = await story.evaluate(() => window.storyFrames)
+  const trace = info.outputPath('story-scroll-frames.json')
+  await writeFile(trace, JSON.stringify(frames))
+  await info.attach('story-scroll-frames', { path: trace, contentType: 'application/json' })
+  expect(frames.length).toBeGreaterThan(1)
+  expect(Math.max(...frames)).toBeLessThan(250)
 })
 
 test('手机缩放到 50% 时线宽、箭头、关系名够大，线的可点区域更宽 @webkit', async ({ page }) => {
@@ -385,4 +426,38 @@ test('手机点一下左上角浮出新卡默认关联，可以改成不关联�
   await panel.getByRole('button', { name: /新卡默认关联/ }).tap()
   await panel.getByText('全书', { exact: true }).tap()
   await expect(panel).toContainText('新卡默认关联：全书')
+})
+
+test('手机拖出新箭头时保留原连线与文字遮罩，移动吸附目标后仅高亮当前对象 @webkit', async ({ page, browserName }) => {
+  const a = card('a', '守灯人', 30, 95)
+  const b = card('b', '船长', 30, 500)
+  const { story } = await startBoard(page, { nodes: [a, b], edges: [arrow('old', 'a', 'b', { name: '同船' })] })
+  const finger = await touchPath(story, browserName)
+  await tool(story, '箭头').tap()
+  const edge = story.locator('[data-edge-id="old"]')
+  const preview = story.locator('.story-edge-draft .story-line')
+  await finger.start(await toPage(story, { x: 300, y: 380 }))
+  await finger.move(await toPage(story, { x: 300, y: 305 }))
+  await expect(preview).toBeAttached()
+  const initial = await preview.getAttribute('d')
+  const unchanged = await story.evaluateHandle(() => [
+    document.querySelector('[data-edge-id="old"]'),
+    document.querySelector('#story-mask-old'),
+    document.querySelector('.story-edge-draft .story-line'),
+  ])
+  await finger.move(await edgeMiddle(story, 'old'))
+  await expect(edge).toHaveClass(/story-bind-target/)
+  await expect(preview).not.toHaveAttribute('d', initial)
+  await finger.move(await middle(story, b))
+  await expect(storyCard(story, '船长')).toHaveClass(/story-bind-target/)
+  await expect(edge).not.toHaveClass(/story-bind-target/)
+  await expect(story.locator('.story-bind-target')).toHaveCount(1)
+  expect(await unchanged.evaluate(nodes => nodes.map(node => node?.isConnected))).toEqual([true, true, true])
+  await finger.end()
+  await expect(preview).toHaveCount(0)
+  await expect(story.locator('.story-bind-target')).toHaveCount(0)
+  await links(story).toEqual([
+    expect.objectContaining({ id: 'old', name: '同船' }),
+    expect.objectContaining({ to: { nodeId: 'b' } }),
+  ])
 })

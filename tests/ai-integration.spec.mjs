@@ -482,6 +482,39 @@ test('CRUD 权限组合、小说分组/章节/重命名/排序、续写库关系
   }
 })
 
+test('本地接入只向父作品添加续写，附加原件不能直接拥有新版本', async ({ page }) => {
+  const harness = await mountAiHarness(page)
+  try {
+    harness.store.setEnabled(true)
+    await harness.bridge.sync()
+    const { token } = harness.store.createClient({
+      name: 'ContinuationWriter', enabled: true,
+      permissions: { create: true, read: true }, scope: { mode: 'all', workIds: [] },
+    })
+    await gotoReady(page)
+    const created = await harness.api('POST', '/works', token, {
+      library: 'reference', title: 'Harbor', sourceName: 'Daybreak.txt', sourceText: 'The tide turned.',
+    })
+    expect(created.status).toBe(201)
+    const work = created.json.data.work
+    const source = work.sources[0].id
+    expect(source).not.toBe(work.id)
+    const child = '/works/reference/' + source + '/editions'
+    const parent = '/works/reference/' + work.id + '/editions'
+    const input = { name: 'Dusk', chapters: [{ title: 'Evening', content: 'A ship arrived.', format: 'text' }] }
+    const rejected = await harness.api('POST', child, token, input)
+    expect(rejected.status).toBe(400)
+    expect(rejected.json.error.code).toBe('invalid_parent_work')
+    expect((await harness.api('GET', child, token)).json.data.editions).toEqual([])
+    const saved = await harness.api('POST', parent, token, input)
+    expect(saved.status).toBe(201)
+    expect(saved.json.data.edition.bookId).toBe(work.id)
+    expect((await harness.api('GET', parent, token)).json.data.editions).toHaveLength(2)
+  } finally {
+    await harness.cleanup()
+  }
+})
+
 test('删除强制人工二次确认（防 API 自确认、单次性、取消/超时/篡改保护）', async ({ page }) => {
   const harness = await mountAiHarness(page, { confirmTimeoutMs: 1200 })
   try {

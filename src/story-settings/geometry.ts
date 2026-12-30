@@ -119,6 +119,24 @@ export function bendThrough(from: Point, to: Point, point: Point) {
 // Glued arrow ends keep this much air from the outline (after Excalidraw's BASE_BINDING_GAP).
 export const bindingGap = 5
 
+/** Resolve one arrow with the same anchors and outline gaps as the full scene.
+ * A new draft may refer to existing paths but no saved path depends on it. */
+export function storyEdgePath(edge: StoryEdge, nodeRect: (id: string) => Rect | undefined, edgeOf: (id: string) => EdgePath | undefined) {
+  function anchor(end: StoryEndpoint): Point | undefined {
+    if (isNodeEnd(end)) { const box = nodeRect(end.nodeId); return box && center(box) }
+    if (isEdgeEnd(end)) { const path = edgeOf(end.edgeId); return path && curveAt(path, end.at) }
+    return end
+  }
+  const a = anchor(edge.from), b = anchor(edge.to)
+  if (!a || !b) return
+  const rough = bentPath(a, b, edge.bend)
+  const glue = (end: StoryEndpoint, point: Point) => {
+    const box = isNodeEnd(end) ? nodeRect(end.nodeId) : undefined
+    return box ? borderPoint(box, rough.control, bindingGap) : point
+  }
+  return bentPath(glue(edge.from, a), glue(edge.to, b), edge.bend)
+}
+
 /**
  * Resolves every arrow to a curve. Ends glued to a node sit on its outline, facing the other end, so
  * they follow the node when it moves or resizes. Ends glued to another arrow wait for that arrow.
@@ -128,30 +146,16 @@ export function storyEdgePaths(scene: StoryScene, rect: (node: StoryNode) => Rec
   const edges = new Map(scene.edges.map((edge) => [edge.id, edge]))
   const resolved = new Map<string, EdgePath | undefined>()
   const pending = new Set<string>()
-  function anchor(end: StoryEndpoint): Point | undefined {
-    if (isNodeEnd(end)) { const box = nodes.get(end.nodeId); return box && center(box) }
-    if (isEdgeEnd(end)) { const path = edgeOf(end.edgeId); return path && curveAt(path, end.at) }
-    return end
-  }
+  const nodeRect = (id: string) => nodes.get(id)
   function edgeOf(id: string): EdgePath | undefined {
     if (resolved.has(id)) return resolved.get(id)
     const edge = edges.get(id)
     if (!edge || pending.has(id)) return
     pending.add(id)
-    const path = resolve(edge)
+    const path = storyEdgePath(edge, nodeRect, edgeOf)
     pending.delete(id)
     resolved.set(id, path)
     return path
-  }
-  function resolve(edge: StoryEdge) {
-    const a = anchor(edge.from), b = anchor(edge.to)
-    if (!a || !b) return
-    const rough = bentPath(a, b, edge.bend)
-    const glue = (end: StoryEndpoint, point: Point) => {
-      const box = isNodeEnd(end) ? nodes.get(end.nodeId) : undefined
-      return box ? borderPoint(box, rough.control, bindingGap) : point
-    }
-    return bentPath(glue(edge.from, a), glue(edge.to, b), edge.bend)
   }
   for (const edge of scene.edges) edgeOf(edge.id)
   return resolved

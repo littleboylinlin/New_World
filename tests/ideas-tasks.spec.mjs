@@ -1,6 +1,7 @@
 import { expect, test } from './app-test.mjs'
 import { chapterText } from './writing-motion-helpers.mjs'
-import { editorAction, openSidePanel } from './editor-helpers.mjs'
+import { seedBrief } from './brief-fixture.mjs'
+import { editorAction, openChapterList, openSidePanel } from './editor-helpers.mjs'
 import { paragraph, seedChapters } from './split-helpers.mjs'
 
 // The editor's 灵感与待办 tab: the work's ideas and its tasks, switched at the top, with the tasks
@@ -138,4 +139,69 @@ test('切换两半时左右滑入；减少动态效果时直接切换', async ({
   await parts(page).getByRole('tab', { name: /^灵感/ }).click()
   await expect(page.getByRole('region', { name: '这部作品的灵感' })).toBeVisible()
   expect(await page.locator('.ideas-panel').locator('xpath=..').evaluate((node) => getComputedStyle(node).transitionDuration)).toMatch(/^0s/)
+})
+
+async function openLinkedPage(page) {
+  await page.goto('/')
+  await expect(page.locator('.heat-cell.today')).toBeAttached()
+  const data = await page.evaluate(seedBrief)
+  await page.goto('/' + data.middle)
+  await expect(chapterText(page)).toHaveText(data.current)
+  await openSidePanel(page, '待办')
+  return { data, link: tasksPanel(page).locator('.task-row').filter({ hasText: data.task }).getByRole('button', { name: /打开关联/ }) }
+}
+
+test('同版本侧栏待办立即核对并跳到原句，不残留到下一次打开 @webkit @firefox', async ({ page }) => {
+  const { data, link } = await openLinkedPage(page)
+  const path = new URL(page.url()).hash
+  await link.click()
+  await expect(chapterText(page)).toHaveText(data.firstLine)
+  await expect.poll(() => page.evaluate(() => getSelection().toString())).toBe(data.firstLine.slice(0, 5))
+  await openChapterList(page)
+  await page.getByRole('button', { name: data.chapters[1].title, exact: true }).click()
+  await expect(chapterText(page)).toHaveText(data.current)
+  await page.goto('/#/writing')
+  await expect(chapterText(page)).toHaveCount(0)
+  await page.goto('/' + path)
+  await expect(chapterText(page)).toHaveText(data.current)
+  await expect(page.locator('.chapter-jump[aria-current]')).toHaveText(data.chapters[1].title)
+})
+
+test('同版本待办不绕开保存失败，重试可继续跳转且新正文保留', async ({ page }) => {
+  const { data, link } = await openLinkedPage(page)
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === 'chapters') throw new DOMException('fixture', 'QuotaExceededError')
+      return put.apply(this, args)
+    }
+    window.releaseSave = () => { IDBObjectStore.prototype.put = put }
+  })
+  await chapterText(page).fill('尚未保存的新句')
+  await link.click()
+  await expect(page.locator('.save-status')).toHaveText('未保存 · 失败')
+  await expect(chapterText(page)).toHaveText('尚未保存的新句')
+  await page.evaluate(() => window.releaseSave())
+  await link.click()
+  await expect(chapterText(page)).toHaveText(data.firstLine)
+  await page.goto('/' + data.middle)
+  await expect(chapterText(page)).toHaveText('尚未保存的新句')
+})
+
+test('跨版本待办只在本次导航选中原句，地址栏不写入引文 @webkit', async ({ page }) => {
+  const { data } = await openLinkedPage(page)
+  await page.goto('/' + data.copied)
+  await expect(chapterText(page)).toHaveText(data.current)
+  await openSidePanel(page, '待办')
+  const link = tasksPanel(page).locator('.task-row').filter({ hasText: data.task }).getByRole('button', { name: /打开关联/ })
+  await link.click()
+  await expect.poll(() => new URL(page.url()).hash).toBe(data.middle.split('/chapter/')[0])
+  await expect(chapterText(page)).toHaveText(data.firstLine)
+  await expect.poll(() => page.evaluate(() => getSelection().toString())).toBe(data.firstLine.slice(0, 5))
+  await page.keyboard.press('ArrowRight')
+  await page.goto('/' + data.copied)
+  await expect(chapterText(page)).toHaveText(data.current)
+  await page.goto('/' + data.middle.split('/chapter/')[0])
+  await expect(chapterText(page)).toHaveText(data.firstLine)
+  expect(await page.evaluate(() => getSelection().toString())).toBe('')
 })

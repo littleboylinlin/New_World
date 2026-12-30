@@ -24,7 +24,11 @@
       const canEnable = [...settings.querySelectorAll('button')].some((button) => button.textContent === '启用本地提醒' && !button.disabled)
       return { engine, reminders: { permission: reminderPermission, canEnable } }
     }
-    if (!document.querySelector('#main')?.textContent?.includes('最近项目')) return null
+    const home = document.querySelector('#main .home')
+    if (!home) return null
+    const empty = home.hasAttribute('data-empty')
+    const entry = empty ? '.first-work .first-actions button' : '.recent-list a, .recent-content > a'
+    if (home.querySelector('.recent-head h2')?.textContent !== (empty ? '开始写作' : '最近项目') || !home.querySelector(entry)) return null
     if (webSite) return { engine, webPanes: await webPanesProbe(webSite) }
     if (testProject) return { engine, project: await projectProbe() }
     if (testSpelling) return { engine, spelling: await window.__TAURI_INTERNALS__.invoke('desktop_call', { method: 'nativeSmokeSpelling', args: [] }) }
@@ -166,7 +170,7 @@
         )
         boxItem.click()
         const addForeshadow = await waitFor(
-          () => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '新增伏笔'),
+          () => [...document.querySelectorAll('.foreshadowing-page .page-heading button:enabled')].find((b) => b.textContent.trim() === '新增伏笔'),
           'add-foreshadow',
         )
         addForeshadow.click()

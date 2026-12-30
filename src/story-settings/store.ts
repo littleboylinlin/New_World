@@ -27,6 +27,7 @@ export async function readStorySettings(work: StoryWork) {
   const cards = trash.filter((entry) => entry.storyCard)
   // Boards saved by an earlier build of the canvas are brought up to date here; the window saves the result.
   const repair = board ? repairStoryScene(board.scene, { trashedCards: new Set(cards.map((entry) => entry.storyCard!.id)), untitled: t('story.untitledCard') }) : undefined
+  if (repair?.problem) throw new Error(t('story.incomplete'))
   return {
     book: book?.workId ? undefined : book, board: board ? { ...board, scene: repair!.scene } : emptyStoryBoard(work), repair,
     editions: editions.sort((a, b) => a.createdAt - b.createdAt || a.name.localeCompare(b.name)),

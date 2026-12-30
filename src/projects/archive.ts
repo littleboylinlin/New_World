@@ -14,7 +14,7 @@ export function safePath(path: string) {
     && path.split('/').every((s) => !!s && s !== '.' && s !== '..')
 }
 
-export async function packProject(data: ProjectData, root: ProjectRoot) {
+async function encodeProject(data: ProjectData, root: ProjectRoot) {
   const detached = detachedIds(data)
   validateData(data, root, detached)
   await validatePayloads(data)
@@ -56,6 +56,16 @@ export async function packProject(data: ProjectData, root: ProjectRoot) {
     format: projectFormat, schemaVersion: projectSchemaVersion, appVersion: runningVersion, createdAt: Date.now(),
     root, records: { ...recordPaths }, detached, resources,
   }
+  return { manifest, payloads }
+}
+
+/** Use the same record encoding and resource hashes for a comparison as for an export. */
+export async function projectManifest(data: ProjectData, root: ProjectRoot) {
+  return (await encodeProject(data, root)).manifest
+}
+
+export async function packProject(data: ProjectData, root: ProjectRoot) {
+  const { manifest, payloads } = await encodeProject(data, root)
   const { BlobReader, BlobWriter, ZipWriter } = await import('@zip.js/zip.js')
   const zip = new ZipWriter(new BlobWriter(projectMime), { useWebWorkers: false, level: 0 })
   await zip.add('manifest.json', new BlobReader(new Blob([JSON.stringify(manifest)])))
@@ -167,6 +177,7 @@ export async function readProject(file: Blob): Promise<ProjectContents> {
     if (manifest.schemaVersion >= 4 && Array.isArray(data.storyBoards) && Array.isArray(data.trash)
       && data.storyBoards.every((board) => board && typeof board === 'object') && data.trash.every((entry) => entry && typeof entry === 'object')) {
       const repaired = repairStoryRows(data.storyBoards, data.trash, t('story.untitledCard'))
+      ok(repaired.complete, 'story cards')
       data.storyBoards = repaired.boards
       data.trash = repaired.trash
     }

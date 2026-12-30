@@ -7,23 +7,26 @@ import { cleanMarkup, imageBudget, inertMarkup, rasterData } from './markup'
 import { maxChapters, maxEditionImageBytes, maxImageBytes } from './model'
 import type { ChapterInput, DocumentContent } from './model'
 import { checkDocument, fromMarkup } from './schema'
+import { chapterCharacters, maxTextLines, sceneBreak, sourceLines, splitLongLine, textPrefix, textSpacing } from './text-layout'
+import type { TextLayout } from './text-layout'
+import { headingRule } from './chapter-lines'
+import type { HeadingRule } from './chapter-lines'
 
 type ConvertedChapter = ChapterInput & { previewSection?: number }
 
-interface Conversion {
+export interface Conversion {
   chapters: ConvertedChapter[]
   notes: string[]
 }
 
-const chapterCharacters = 160_000
 const chapterBlocks = 1200
-const chapterLine = /^(?:第[零〇一二两三四五六七八九十百千万0-9０-９]+[章回卷节篇]|chapter\s+\d+\b).{0,70}$/i
 
 function paragraph(text: string): JSONContent {
   return { type: 'paragraph', content: text ? [{ type: 'text', text }] : [] }
 }
 
 function nodeText(node: JSONContent): string {
+  if (node.type === 'hardBreak') return '\n'
   return node.text ?? node.content?.map(nodeText).join('') ?? ''
 }
 
@@ -32,7 +35,7 @@ function meaningful(node: JSONContent): boolean {
 }
 
 function titleOf(text: string, fallback: string) {
-  return text.replace(/\s+/g, ' ').trim().slice(0, 120) || fallback
+  return textPrefix(text.replace(/\s+/g, ' ').trim(), 120).trimEnd() || fallback
 }
 
 function chunked(blocks: JSONContent[], name: string): ChapterInput[] {
@@ -57,68 +60,136 @@ function chunked(blocks: JSONContent[], name: string): ChapterInput[] {
   return chapters
 }
 
-function textChapters(text: string, name = t('import.text'), detectChapters = true): ChapterInput[] {
-  const lines = text.replace(/\r\n?/g, '\n').split('\n', 250_001)
-  if (lines.length > 250_000) throw new Error(t('import.theTextHasTooManyLinesToConvert'))
+function checkedLines(text: string) {
+  const lines = sourceLines(text)
+  if (lines.length > maxTextLines) throw new Error(t('import.theTextHasTooManyLinesToConvert'))
+  return lines
+}
+
+function textChapters(lines: string[], name: string, starts?: ReadonlySet<number>, layout: TextLayout = 'lines'): ChapterInput[] {
   const result: ChapterInput[] = []
   let title = name
   let blocks: JSONContent[] = []
-  for (const line of lines) {
+  const separators = layout === 'paragraphs' ? textSpacing(lines).separators : undefined
+  let wrapped: { content: JSONContent[]; length: number } | undefined
+  for (const [index, line] of lines.entries()) {
     const trimmed = line.trim()
-    if (detectChapters && chapterLine.test(trimmed)) {
-      if (blocks.some(meaningful)) result.push(...chunked(blocks, title))
+    if (starts?.has(index)) {
+      if (blocks.some(meaningful)) {
+        result.push(...chunked(blocks, title))
+        blocks = []
+      }
       title = titleOf(trimmed, name)
-      blocks = [{ type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: line }] }]
+      blocks.push({ type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: line }] })
+      wrapped = undefined
       continue
     }
-    let start = 0
-    while (line.length - start > chapterCharacters) {
-      let end = start + chapterCharacters
-      const last = line.charCodeAt(end - 1)
-      if (last >= 0xd800 && last <= 0xdbff) end--
-      blocks.push(paragraph(line.slice(start, end)))
-      start = end
+    if (separators && trimmed && !sceneBreak(trimmed) && line.length <= chapterCharacters) {
+      if (wrapped && wrapped.length + line.length < chapterCharacters && wrapped.content.length < chapterBlocks) {
+        wrapped.content.push({ type: 'hardBreak' }, { type: 'text', text: line })
+        wrapped.length += line.length + 1
+      } else {
+        wrapped = { content: [{ type: 'text', text: line }], length: line.length }
+        blocks.push({ type: 'paragraph', content: wrapped.content })
+      }
+      continue
     }
-    blocks.push(paragraph(line.slice(start)))
+    wrapped = undefined
+    if (separators?.has(index)) continue
+    if (line.length <= chapterCharacters) blocks.push(paragraph(line))
+    else for (const part of splitLongLine(line)) blocks.push(paragraph(part))
   }
   result.push(...chunked(blocks, title))
   return result
 }
 
-function structuredChapters(content: DocumentContent, name = t('import.text'), detectChapters = true) {
+function mainHeadingLevel(blocks: JSONContent[], lines?: string[]) {
+  // In Markdown an empty '#' is a heading block, but cannot provide a title
+  // or be selected in the outline. Do not let it hide real level-two titles.
+  return blocks.some((block, index) => block.type === 'heading' && block.attrs?.level === 1 && (!lines || lines[index].trim())) ? 1 : 2
+}
+
+function structuredChapters(content: DocumentContent, name = t('import.text'), starts?: ReadonlySet<number>) {
   const blocks = content.content ?? []
   const result: ChapterInput[] = []
-  const level = blocks.some((block) => block.type === 'heading' && block.attrs?.level === 1) ? 1 : 2
+  const level = mainHeadingLevel(blocks)
   let chapter: JSONContent[] = []
   let title = name
-  for (const block of blocks) {
-    if (detectChapters && block.type === 'heading' && block.attrs?.level === level) {
-      if (chapter.some(meaningful)) result.push(...chunked(chapter, title))
-      chapter = []
+  for (const [index, block] of blocks.entries()) {
+    const start = starts ? starts.has(index) : block.type === 'heading' && block.attrs?.level === level
+    if (start) {
+      // Keep a leading scene break or whitespace with the first chapter.
+      if (chapter.some(meaningful)) {
+        result.push(...chunked(chapter, title))
+        chapter = []
+      }
       title = titleOf(nodeText(block), name)
     }
-    chapter.push(block)
+    chapter.push(start && block.type === 'paragraph' ? { ...block, type: 'heading', attrs: { level: 1 } } : block)
   }
   result.push(...chunked(chapter, title))
   return result
 }
 
-function htmlChapters(markup: string, notes: string[]) {
+function htmlDocument(markup: string, notes: string[]) {
   const budget = imageBudget()
   const doc = fromMarkup(cleanMarkup(inertMarkup(markup), budget))
   if (budget.omitted) notes.push(t('import.remoteExternalOrOversizedImageSWereNot', [budget.omitted]))
-  return structuredChapters(doc)
+  return doc
 }
 
-async function convertText(format: 'txt' | 'md' | 'html', blob: Blob, encoding?: TextEncoding): Promise<Conversion> {
+async function decodedSource(blob: Blob, signal: AbortSignal, encoding?: TextEncoding) {
+  signal.throwIfAborted()
   if (blob.size > maxTextPreviewSize) throw new Error(t('import.theTextExceedsThe16MibConversionLimit'))
-  const { text } = decodeText(new Uint8Array(await blob.arrayBuffer()), encoding)
-  if (format === 'txt') return { chapters: textChapters(text), notes: [] }
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  signal.throwIfAborted()
+  return decodeText(bytes, encoding)
+}
+
+export type ImportSource = Awaited<ReturnType<typeof prepareImportSource>>
+
+/** Preview and one-click import share the same decoded source, splitting rules,
+ * sanitization and validation. Markdown positions refer to top-level blocks. */
+export async function prepareImportSource(format: 'txt' | 'md', blob: Blob, signal: AbortSignal, encoding?: TextEncoding) {
+  const decoded = await decodedSource(blob, signal, encoding)
   const notes: string[] = []
-  if (format === 'html') return { chapters: htmlChapters(text, notes), notes }
-  const { default: MarkdownIt } = await import('markdown-it')
-  const markup = new MarkdownIt({ html: true }).render(text)
-  return { chapters: htmlChapters(markup, notes), notes }
+  let doc: DocumentContent | undefined
+  if (format === 'md') {
+    const { default: MarkdownIt } = await import('markdown-it')
+    signal.throwIfAborted()
+    doc = htmlDocument(new MarkdownIt({ html: true }).render(decoded.text), notes)
+  }
+  const blocks = doc?.content
+  const lines = doc ? (blocks ?? []).map(nodeText) : checkedLines(decoded.text)
+  const level = mainHeadingLevel(blocks ?? [], lines)
+  const automatic = new Map<number, HeadingRule | 'markdown'>()
+  let longLines = 0
+  for (const [index, line] of lines.entries()) {
+    if (line.length > chapterCharacters) longLines++
+    const block = blocks?.[index]
+    if (block) {
+      if (block.type === 'heading' && block.attrs?.level === level && line.trim()) automatic.set(index, 'markdown')
+    } else {
+      const rule = headingRule(line.trim())
+      if (rule) automatic.set(index, rule)
+    }
+  }
+
+  function selectable(index: number) {
+    const block = blocks?.[index]
+    if (block && block.type !== 'paragraph' && block.type !== 'heading') return false
+    const title = lines[index]?.trim()
+    return Boolean(title && (title.length <= 120 || block?.type === 'heading'))
+  }
+
+  function convert(starts: ReadonlySet<number> = new Set(automatic.keys()), layout?: TextLayout): Conversion {
+    signal.throwIfAborted()
+    if (starts.size > maxChapters) throw new Error(t('import.theConvertedDocumentExceedsChapters', [maxChapters]))
+    const chapters = doc ? structuredChapters(doc, undefined, starts) : textChapters(lines, t('import.text'), starts, layout)
+    return checkedConversion({ chapters, notes }, signal)
+  }
+  return { format, encoding: decoded.encoding, lines, automatic, longLines, selectable, convert,
+    isHeading: (index: number) => blocks?.[index]?.type === 'heading' }
 }
 
 async function convertEpub(blob: Blob, signal: AbortSignal): Promise<Conversion> {
@@ -152,7 +223,7 @@ async function convertEpub(blob: Blob, signal: AbortSignal): Promise<Conversion>
     }
     const doc = fromMarkup(cleanMarkup(template, budget))
     const chapterTitle = titleOf(firstHeading, t('import.section', [index + 1]))
-    chapters.push(...structuredChapters(doc, chapterTitle, false).map((chapter) => ({ ...chapter, previewSection: index })))
+    chapters.push(...structuredChapters(doc, chapterTitle, new Set()).map((chapter) => ({ ...chapter, previewSection: index })))
   }
   if (budget.omitted) notes.push(t('import.externalProtectedOrOversizedImageSWereNot', [budget.omitted]))
   return { chapters, notes }
@@ -171,7 +242,7 @@ async function convertPdf(blob: Blob, signal: AbortSignal): Promise<Conversion> 
       const text = await pdf.readText(index)
       length += text.length
       if (length > maxTextPreviewSize) throw new Error(t('import.theExtractedPdfTextExceedsTheConversionLimit'))
-      if (text.trim()) chapters.push(...textChapters(text, t('import.page', [index + 1]), false)
+      if (text.trim()) chapters.push(...textChapters(checkedLines(text), t('import.page', [index + 1]))
         .map((chapter) => ({ ...chapter, previewSection: index })))
       else skipped++
     }
@@ -184,12 +255,17 @@ async function convertPdf(blob: Blob, signal: AbortSignal): Promise<Conversion> 
   }
 }
 
-export async function convertFile(format: Format, blob: Blob, signal: AbortSignal, encoding?: TextEncoding) {
+export async function convertFile(format: Format, blob: Blob, signal: AbortSignal, encoding?: TextEncoding, layout?: TextLayout) {
   let converted: Conversion
   switch (format) {
-    case 'txt': case 'md': case 'html':
-      converted = await convertText(format, blob, encoding)
+    case 'txt': case 'md':
+      return (await prepareImportSource(format, blob, signal, encoding)).convert(undefined, layout)
+    case 'html': {
+      const notes: string[] = []
+      const { text } = await decodedSource(blob, signal, encoding)
+      converted = { chapters: structuredChapters(htmlDocument(text, notes)), notes }
       break
+    }
     case 'rtf': {
       const { readRtf } = await import('./rtf')
       converted = { chapters: structuredChapters(await readRtf(blob)), notes: [t('import.convertsTextAndBasicInlineStylesReferTo')] }
@@ -198,13 +274,17 @@ export async function convertFile(format: Format, blob: Blob, signal: AbortSigna
     case 'docx': case 'odt': {
       const { docxMarkup, odtMarkup } = await import('./office-import')
       const { markup, notes } = await (format === 'docx' ? docxMarkup : odtMarkup)(blob, signal)
-      converted = { chapters: htmlChapters(markup, notes), notes }
+      converted = { chapters: structuredChapters(htmlDocument(markup, notes)), notes }
       break
     }
     case 'epub': converted = await convertEpub(blob, signal); break
     case 'pdf': converted = await convertPdf(blob, signal); break
     default: throw new Error(t('import.thisFormatCanOnlyBeStoredAsAn'))
   }
+  return checkedConversion(converted, signal)
+}
+
+function checkedConversion(converted: Conversion, signal: AbortSignal) {
   signal.throwIfAborted()
   if (!converted.chapters.some((chapter) => meaningful(chapter.content))) throw new Error(t('import.noConvertibleTextOrImagesWereFound'))
   if (converted.chapters.length > maxChapters) throw new Error(t('import.theConvertedDocumentExceedsChapters', [maxChapters]))

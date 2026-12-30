@@ -55,3 +55,14 @@ export function validateWorkMetadata(value: unknown): asserts value is WorkMetad
   }
   if (new TextEncoder().encode(JSON.stringify(metadata)).byteLength > metadataLimits.bytes) fail('metadata (UTF-8 size)')
 }
+
+/** The extension was previously opaque. A conflicting older value stays in
+ * the project untouched and is never interpreted as a list or overwritten. */
+export function readSpellingExceptions(metadata?: WorkMetadata): string[] | undefined {
+  const words = metadata?.spellingExceptions
+  if (words === undefined) return []
+  if (!Array.isArray(words) || words.length > metadataLimits.array) return undefined
+  const valid = (word: MetadataValue): word is string => typeof word === 'string' && word.length <= metadataLimits.tag
+    && /^[\p{L}\p{N}\p{M}_]+(?:['’‐‑-][\p{L}\p{N}\p{M}_]+)*$/u.test(word)
+  return words.every(valid) ? words : undefined
+}

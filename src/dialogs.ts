@@ -9,6 +9,7 @@ interface DialogOptions {
   action: string
   description?: string
   danger?: boolean
+  keepActionsVisible?: boolean
   fields?: HTMLElement[]
 }
 
@@ -34,6 +35,28 @@ export function formDialog(root: HTMLElement, options: DialogOptions, submit: (d
   dialog.append(form)
   root.append(dialog)
 
+  if (options.keepActionsVisible) {
+    dialog.classList.add('pinned-actions')
+    // On mobile the software keyboard can shrink the visual viewport alone.
+    const viewport = window.visualViewport
+    if (viewport) {
+      const pin = () => {
+        const top = Math.max(0, viewport.offsetTop)
+        const bottom = Math.max(0, window.innerHeight - top - viewport.height)
+        dialog.style.setProperty('--visible-top', top + 'px')
+        dialog.style.setProperty('--hidden-bottom', bottom + 'px')
+        dialog.style.setProperty('--visible-height', viewport.height + 'px')
+      }
+      pin()
+      viewport.addEventListener('resize', pin)
+      viewport.addEventListener('scroll', pin)
+      dialog.addEventListener('close', () => {
+        viewport.removeEventListener('resize', pin)
+        viewport.removeEventListener('scroll', pin)
+      }, { once: true })
+    }
+  }
+
   dialog.addEventListener('close', () => dialog.remove(), { once: true })
   dialog.addEventListener('cancel', (event) => { if (confirm.disabled) event.preventDefault() })
   cancel.addEventListener('click', () => dialog.close())
@@ -49,10 +72,12 @@ export function formDialog(root: HTMLElement, options: DialogOptions, submit: (d
       error.textContent = storageError(cause)
       error.hidden = false
       confirm.disabled = cancel.disabled = false
+      if (options.keepActionsVisible) error.scrollIntoView({ block: 'nearest' })
     }
   })
   dialog.showModal()
   if (options.danger) cancel.focus()
+  return dialog
 }
 
 export function nameField(label: string, value = '') {

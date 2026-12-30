@@ -476,8 +476,13 @@ ipcMain.handle('new-world:spelling-remove', async (event, language) => {
 // password (encrypted with the system keychain) and writes the files into the chosen folder.
 const maxBackupBytes = 2 * 1024 * 1024 * 1024
 
+function checkedBackupSettings() {
+  try { return backups.readConfig(appData, { requireValid: true }) }
+  catch { throw new Error(t('backup.settingsUnreadable')) }
+}
+
 function backupState() {
-  const config = backups.readConfig(appData)
+  const config = checkedBackupSettings()
   const documents = app.getPath('documents')
   const folder = backups.folderOf(config, documents)
   const excess = (kind) => {
@@ -486,6 +491,7 @@ function backupState() {
   }
   return {
     frequency: config.frequency, folder, defaultFolder: backups.defaultFolder(documents),
+    writeToken: backups.writeToken(folder, config),
     custom: Boolean(config.folder), encrypt: config.encrypt, lastAutomatic: config.lastAutomatic,
     retention: config.retention,
     excess: Object.fromEntries(backups.managedKinds.map((kind) => [kind, excess(kind)])),
@@ -495,7 +501,7 @@ function backupState() {
 }
 
 function updateBackups(change) {
-  backups.writeConfig(appData, { ...backups.readConfig(appData), ...change })
+  backups.writeConfig(appData, { ...checkedBackupSettings(), ...change })
   return backupState()
 }
 
@@ -517,7 +523,7 @@ ipcMain.handle('new-world:backup-set-frequency', (event, frequency) => {
 ipcMain.handle('new-world:backup-retention-plan', (event, kind, limit) => {
   backupRequest(event)
   if (!backups.validRetention(kind, limit)) throw new Error(t('main.invalidSettingsRequest'))
-  const folder = backups.folderOf(backups.readConfig(appData), app.getPath('documents'))
+  const folder = backups.folderOf(checkedBackupSettings(), app.getPath('documents'))
   const { files, token } = backups.retentionPlan(folder, kind, limit)
   return { files, token }
 })
@@ -525,7 +531,7 @@ ipcMain.handle('new-world:backup-retention-plan', (event, kind, limit) => {
 ipcMain.handle('new-world:backup-retention-apply', (event, kind, limit, token) => {
   backupRequest(event)
   if (!backups.validRetention(kind, limit) || typeof token !== 'string') throw new Error(t('main.invalidSettingsRequest'))
-  const config = backups.readConfig(appData)
+  const config = checkedBackupSettings()
   const folder = backups.folderOf(config, app.getPath('documents'))
   if (!backups.pruneConfirmed(folder, kind, limit, token)) throw new Error(t('backup.retentionChanged'))
   return updateBackups({ retention: { ...config.retention, [kind]: limit } })
@@ -555,20 +561,27 @@ ipcMain.handle('new-world:backup-set-encryption', (event, password) => {
 
 ipcMain.handle('new-world:backup-password', (event) => {
   backupRequest(event)
-  const config = backups.readConfig(appData)
+  const config = checkedBackupSettings()
   if (!config.encrypt || !config.password) return null
   return safeStorage.decryptString(Buffer.from(config.password, 'base64'))
 })
 
-ipcMain.handle('new-world:backup-save', (event, name, bytes) => {
+ipcMain.handle('new-world:backup-save', (event, name, bytes, checked, writeToken, rotate) => {
   backupRequest(event)
   if (typeof name !== 'string' || !(bytes instanceof Uint8Array) || bytes.length > maxBackupBytes) throw new Error(t('main.invalidSettingsRequest'))
-  const config = backups.readConfig(appData)
+  const config = checkedBackupSettings()
   const folder = backups.folderOf(config, app.getPath('documents'))
-  const path = backups.saveBackup(folder, name, bytes, config.retention)
-  if (backups.backupKind(name) === 'auto-backup') {
-    backups.writeConfig(appData, { ...config, lastAutomatic: Date.now() })
-  }
+  if (checked === true && writeToken !== backups.writeToken(folder, config)) throw new Error(t('backup.destinationChanged'))
+  const path = backups.saveBackup(folder, name, bytes, config.retention, (oldest, digest) => {
+    // An empty before-restore ZIP is a real, verified write but must never
+    // authorize pruning or serve as the retained evidence of a good copy.
+    if (checked !== true || rotate === false) return false
+    if (backups.backupKind(name) === 'auto-backup') {
+      backups.writeConfig(appData, { ...config, lastAutomatic: Date.now() })
+    }
+    try { return backups.recordCheckedBackup(appData, folder, name, oldest, digest) }
+    catch { return false } // Losing the journal must only disable automatic deletion.
+  })
   return { path, state: backupState() }
 })
 
@@ -580,7 +593,9 @@ ipcMain.handle('new-world:backup-open', async (event) => {
   })
   const path = picked.filePaths[0]
   if (picked.canceled || !path) return null
-  if ((await stat(path)).size > maxBackupBytes) throw new Error(t('backup.tooLarge'))
+  const input = await stat(path)
+  backups.protectRestoreSource(input)
+  if (input.size > maxBackupBytes) throw new Error(t('backup.tooLarge'))
   return { name: basename(path), bytes: await readFile(path) }
 })
 
@@ -627,8 +642,19 @@ ipcMain.handle('new-world:project-save', async (event, name, bytes) => {
     filters: [{ name: 'New_World', extensions: ['newworld'] }],
   })
   if (picked.canceled || !picked.filePath) return false
-  await projectFiles.saveProjectFile(picked.filePath, bytes)
-  return true
+  try {
+    return await projectFiles.saveProjectFile(picked.filePath, bytes, undefined, async (path) => {
+      const { response } = await dialog.showMessageBox(storyWindow ?? mainWindow, {
+        type: 'warning', message: t('webFolder.replaceTitle'),
+        detail: path + '\n\n' + t('project.replaceNativeHelp'),
+        buttons: [t('common.cancel'), t('webFolder.replaceAction')], defaultId: 0, cancelId: 0,
+      })
+      return response === 1
+    })
+  } catch (error) {
+    if (error.code === 'PROJECT_CHANGED') throw new Error(t('webFolder.destinationChanged'))
+    throw error
+  }
 })
 
 function windowBackground() {
@@ -726,7 +752,7 @@ function trayMenu() {
   return Menu.buildFromTemplate(capture.trayTemplate({
     t, shortcut: registered ? shortcut : 'off', recent: recentWorks, capture: openCapture, command,
     showFolder: () => {
-      const folder = backupState().folder
+      const folder = backups.folderOf(backups.readConfig(appData), app.getPath('documents'))
       try { mkdirSync(folder, { recursive: true }) } catch { /* shell reports a missing folder */ }
       void shell.openPath(folder)
     },

@@ -1,4 +1,5 @@
-import { announced, committed, openDatabase, resultOf, writing } from '../library'
+import { checkFileStorage } from '../file-import-storage'
+import { announced, committed, openDatabase, resultOf, sourceDraftCounts, writing } from '../library'
 import type { RevisionBlobRecord } from '../library'
 import { synchronousContentHash } from '../confirm-state'
 import { packProject } from './archive'
@@ -22,6 +23,7 @@ export async function collectProject(root: ProjectRoot): Promise<ProjectData> {
   const requestedIdeas = new Set<string>()
   const requestedBlobs = new Set<string>()
   const ownedBookIds = new Set([root.id])
+  const legacyDrafts: IDBRequest<number>[] = []
   // Queue dependent reads inside IDB callbacks, keeping the snapshot transaction active on Safari.
   const historyForIdea = (id: string) => {
     if (requestedIdeas.has(id)) return
@@ -53,6 +55,13 @@ export async function collectProject(root: ProjectRoot): Promise<ProjectData> {
       const ownsIdea = (idea: { library?: string; bookId?: string }) => idea.library === root.library && !!idea.bookId && ownedBookIds.has(idea.bookId)
       cursor('ideas', (idea: ProjectData['ideas'][number]) => { if (ownsIdea(idea)) { data.ideas.push(idea); historyForIdea(idea.id) } })
       for (const bookId of ownedBookIds) {
+        // Project schemas 1–5 cannot encode source-owned manuscript rows.
+        // Refuse a partial export, including drafts still recoverable in Trash.
+        if (bookId !== root.id) {
+          legacyDrafts.push(...sourceDraftCounts(tx, root.library, bookId))
+          const trash = tx.objectStore('trash').index('byWorkKind')
+          for (const kind of ['edition', 'chapter']) legacyDrafts.push(trash.count([root.library, bookId, kind]))
+        }
         const history = tx.objectStore('ideaRevisions').index('byBook').getAll([root.library, bookId])
         history.onsuccess = () => { for (const row of history.result) ideaHistory.set(row.id, row) }
       }
@@ -77,6 +86,7 @@ export async function collectProject(root: ProjectRoot): Promise<ProjectData> {
   const foreshadowing = tx.objectStore('foreshadowing').index('byBook').getAll([root.library, root.id])
   foreshadowing.onsuccess = () => { data.foreshadowing = foreshadowing.result }
   await committed(tx)
+  if (legacyDrafts.some(draft => draft.result)) throw new Error(t('continuation.legacyExport'))
   // Task ownership is explicit and uniform throughout each subtree. Never pull a personal parent.
   data.tasks=data.tasks.filter(t=>t.link&&!t.link.unconfirmed&&t.link.library===root.library&&t.link.bookId===root.id)
   const taskIds=new Set(data.tasks.map(t=>t.id)),projects=new Set(data.tasks.flatMap(t=>t.projectId?[t.projectId]:[]))
@@ -88,6 +98,7 @@ export async function collectProject(root: ProjectRoot): Promise<ProjectData> {
   ok(data.books.some((b) => b.id === root.id && !b.workId), 'work not found')
   // A canvas left by an earlier build of the story canvas is exported in the current format.
   const repaired = repairStoryRows(data.storyBoards, data.trash, t('story.untitledCard'))
+  if (!repaired.complete) throw new Error(t('story.incomplete'))
   data.storyBoards = repaired.boards
   data.trash = repaired.trash
   return data
@@ -163,6 +174,7 @@ export async function importProject(contents: ProjectContents, mode: 'preserve' 
   if (!isReadableProjectSchema(prepared.manifest.schemaVersion)) throw new ProjectError('version')
   validateData(prepared.data, prepared.manifest.root, prepared.manifest.detached, prepared.manifest.schemaVersion)
   await validatePayloads(prepared.data)
+  if (prepared.manifest.resources.some(resource => resource.kind === 'blob')) await checkFileStorage()
   const db = await openDatabase()
   const tx = db.transaction([...projectStores], 'readwrite', { durability: 'strict' })
   const blobRequests = prepared.data.revisionBlobs.map((blob) => tx.objectStore('revisionBlobs').get(blob.hash))

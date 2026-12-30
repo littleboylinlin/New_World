@@ -1,4 +1,8 @@
 import { locale, t } from '../i18n'
+import { decodeText, textEncodings } from '../formats'
+import type { TextEncoding } from '../formats'
+import { maxTextPreviewSize } from '../text-preview'
+import { chapterCharacters, restoreTxtLines } from './text-layout'
 import { downloadFile, element } from '../ui'
 import { applyExportStyle, exportStyles, printPageStyle } from './export-style'
 import type { ExportPreset } from './export-style'
@@ -8,7 +12,8 @@ import { toMarkup } from './schema'
 import paperCSS from './export-paper.css?raw'
 import './export-paper.css'
 import { workInfoSection, workInfoText } from './work-export'
-import type { ExportWorkInfo, WorkExportSource } from './work-export'
+import type { ExportCopy, ExportWorkInfo } from './work-export'
+import { verifyAnonymousArchive } from './anonymous-copy'
 
 export const outputFormats = {
   txt: 'TXT',
@@ -46,12 +51,39 @@ function article(chapters: ChapterInput[], preset?: ExportPreset, information?: 
   return paper
 }
 
-async function textExport(format: TextFormat, chapters: ChapterInput[], information?: ExportWorkInfo) {
+/** A body-only TXT uses the current selection, including unsaved edits. Read
+ * an original only for a possible split inside a line of a complete draft. */
+export async function txtBody(chapters: ChapterInput[], original?: () => Promise<Blob | undefined>) {
+  const parts = chapters.map(chapter => chapterText(chapter.content))
+  const body = parts.join('\n')
+  // A split always starts a new chapter. The preceding block can be one
+  // code unit short when a surrogate pair straddles the import limit.
+  const possibleSplit = (part: string, index: number) =>
+    index < parts.length - 1 && part.length - (part.lastIndexOf('\n') + 1) >= chapterCharacters - 1
+  if (!original || !parts.some(possibleSplit)) return body
+  const blob = await original()
+  if (!blob || blob.size > maxTextPreviewSize) return body
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  // The import encoding may have been selected manually. Accept a reading
+  // only if it reproduces all current text and every conversion boundary.
+  for (const encoding of Object.keys(textEncodings) as TextEncoding[]) {
+    let text: string
+    try { text = decodeText(bytes, encoding).text } catch { continue }
+    if (text === body) return body
+    const joined = restoreTxtLines(body, text)
+    if (joined !== body) return joined
+  }
+  return body
+}
+
+async function textExport(format: TextFormat, chapters: ChapterInput[], information?: ExportWorkInfo, bodyOnly?: string) {
   if (format === 'txt') {
-    const body = chapters.map((chapter) => {
-      const heading = hasChapterHeading(chapter) ? '' : chapter.title + '\n\n'
-      return heading + chapterText(chapter.content, '\n\n')
-    }).join('\n\n')
+    const body = bodyOnly ?? chapters.map((chapter) => {
+      // One stored block becomes one line. Blank blocks alone add blank lines.
+      const text = chapterText(chapter.content)
+      const first = text.trimStart().split('\n', 1)[0].replace(/\s+/g, ' ').trim()
+      return first === chapter.title || hasChapterHeading(chapter) ? text : chapter.title + '\n' + text
+    }).join('\n')
     const introduction = workInfoText(information)
     return introduction ? introduction + '\n\n' + body : body
   }
@@ -65,17 +97,21 @@ async function textExport(format: TextFormat, chapters: ChapterInput[], informat
   return convert.turndown(article(chapters, undefined, information)) + '\n'
 }
 
-export async function renderExportPreview(format: OutputFormat, preset: ExportPreset, chapter: ChapterInput, information?: ExportWorkInfo) {
+export async function renderExportPreview(format: OutputFormat, preset: ExportPreset, chapter: ChapterInput, information?: ExportWorkInfo, bodyOnly = false) {
   const sample = { ...chapter, content: { ...chapter.content, content: chapter.content.content?.slice(0, 8) } }
-  if (isTextFormat(format)) return element('pre', 'export-plain', await textExport(format, [sample], information))
+  if (isTextFormat(format)) {
+    const plain = format === 'txt' && (bodyOnly || hasChapterHeading(chapter)) ? chapterText(sample.content) : undefined
+    return element('pre', 'export-plain', await textExport(format, [sample], information, plain))
+  }
   return article([sample], preset, information)
 }
 
 let finishPrint: (() => void) | undefined
 
-async function printEdition(title: string, chapters: ChapterInput[], preset: ExportPreset, information?: ExportWorkInfo) {
+async function printEdition(title: string, chapters: ChapterInput[], preset: ExportPreset, information?: ExportWorkInfo, language?: string) {
   finishPrint?.()
   const printable = element('main', 'print-edition')
+  if (language) printable.lang = language
   printable.append(article(chapters, preset, information))
   const pageStyle = element('style', '', printPageStyle(preset))
   pageStyle.media = 'print'
@@ -112,34 +148,38 @@ async function printEdition(title: string, chapters: ChapterInput[], preset: Exp
   }
 }
 
+export function exportFilename(title: string) {
+  return title.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 130).trim() || t('export.newWorldManuscript')
+}
+
+export async function exportLanguage({ embedded, chapters }: ExportCopy, format: OutputFormat) {
+  if (embedded.language || isTextFormat(format)) return embedded.language
+  return (await import('./epub-export')).resolveDocumentLanguage(embedded.title, chapters, undefined, locale)
+}
+
 export async function exportEdition(
   format: OutputFormat,
-  title: string,
-  chapters: ChapterInput[],
+  copy: ExportCopy,
   preset: ExportPreset = exportStyles.standard,
-  information?: ExportWorkInfo,
-  work?: WorkExportSource,
 ) {
-  const filename = title.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 130).trim() || t('export.newWorldManuscript')
+  const { anonymous, title, chapters, embedded, information } = copy
+  const filename = exportFilename(title)
+  const language = await exportLanguage(copy, format)
   if (format === 'pdf') {
-    await printEdition(filename, chapters, preset, information)
+    if (anonymous) throw new Error(t('export.anonymousPdf'))
+    await printEdition(filename, chapters, preset, information, language)
     return
   }
   let output: Blob
   if (format === 'docx') {
     const { wordExport } = await import('./docx-export')
-    output = await wordExport(title, chapters, preset, information)
+    output = await wordExport(title, chapters, preset, information, language, anonymous)
   } else if (format === 'epub') {
     const { epubExport } = await import('./epub-export')
-    const explicitLanguage = typeof work?.metadata?.language === 'string' ? work.metadata.language : undefined
     output = await epubExport({
-      title: work?.title || title,
-      author: information?.author ?? work?.metadata?.author,
-      description: information?.synopsis ?? work?.metadata?.synopsis,
-      language: explicitLanguage,
-      fallbackLanguage: locale,
+      ...embedded,
+      language,
       chapters,
-      cover: work?.cover instanceof Blob && work.cover.size ? work.cover : undefined,
       information,
       labels: {
         toc: t('export.epubToc'),
@@ -151,16 +191,20 @@ export async function exportEdition(
     })
   } else if (isTextFormat(format)) {
     const type = format === 'txt' ? 'text/plain;charset=utf-8' : 'text/markdown;charset=utf-8'
-    output = new Blob([await textExport(format, chapters, information)], { type })
+    output = new Blob([await textExport(format, chapters, information, copy.txtBody)], { type })
   } else {
     const titleNode = element('title', '', title)
     const style = paperCSS + '\n' + printPageStyle(preset)
     const html = article(chapters, preset, information).outerHTML
     output = new Blob([
-      `<!doctype html>\n<html lang="${locale}" class="export-document"><head><meta charset="utf-8">`,
+      `<!doctype html>\n<html lang="${language}" class="export-document"><head><meta charset="utf-8">`,
       '<meta name="viewport" content="width=device-width,initial-scale=1">',
       titleNode.outerHTML, '<style>', style, '</style></head><body>', html, '</body></html>',
     ], { type: 'text/html;charset=utf-8' })
+  }
+  if (anonymous && (format === 'docx' || format === 'epub')) {
+    const verified = await verifyAnonymousArchive(format, output, language).catch(() => false)
+    if (!verified) throw new Error(t('export.anonymousFailed'))
   }
   downloadFile(output, filename + '.' + format)
 }

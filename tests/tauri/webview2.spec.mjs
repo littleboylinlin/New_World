@@ -107,7 +107,8 @@ test('WebView2 保留桌面光标、输入法、打字机模式和长章节输�
     await settings(profile)
     app = await start(profile)
     const page = await app.firstWindow()
-    await expect(page.locator('#main')).toContainText('最近项目')
+    await expect(page.locator('#main .home[data-empty] .recent-head h2')).toHaveText('开始写作')
+    await expect(page.locator('.first-work .first-actions button').first()).toBeVisible()
     await writingMotionFlow(page)
     const result = await measureTyping(page)
     console.info('WebView2 typing performance:', JSON.stringify(result))
@@ -135,10 +136,14 @@ test('书稿对话走原生网络且重开保留，共用原有桌面 Playwright
   const profile = await mkdtemp(join(tmpdir(), 'new-world-webview2-'))
   try {
     await settings(profile)
+    let launches = 0
     await desktopBookChatFlow(async () => {
       const app = await start(profile)
       try {
-        await expect((await app.firstWindow()).locator('#main')).toContainText('最近项目')
+        const page = await app.firstWindow()
+        const populated = launches++ > 0
+        await expect(page.locator('.recent-head h2')).toHaveText(populated ? '最近项目' : '开始写作')
+        await expect(page.locator(populated ? '.recent-list a' : '.first-actions button').first()).toBeVisible()
         return app
       } catch (error) {
         await app.close()
@@ -219,7 +224,8 @@ test('WebView2 使用 Rust 本地 v1 服务和原有确认界面', async () => {
     await seedLocalApi(root, port)
     app = await start(root)
     const page = await app.firstWindow()
-    await expect(page.locator('#main')).toContainText('最近项目')
+    await expect(page.locator('#main .home[data-empty] .recent-head h2')).toHaveText('开始写作')
+    await expect(page.locator('.first-work .first-actions button').first()).toBeVisible()
     await verifyLocalApi(page.evaluate.bind(page), (selector) => page.locator(selector).click(), root, port)
   } finally {
     try { await app?.close() } finally { await rm(root, { recursive: true, force: true, maxRetries: 5 }) }
@@ -330,7 +336,8 @@ test('Windows 速记启动参数打开现有应用的原生小窗', async () => 
     await settings(root)
     app = await start(root)
     const page = await app.firstWindow()
-    await expect(page.locator('#main')).toContainText('最近项目')
+    await expect(page.locator('#main .home[data-empty] .recent-head h2')).toHaveText('开始写作')
+    await expect(page.locator('.first-work .first-actions button').first()).toBeVisible()
     const launch = spawn(tauriBinary, ['--quick-note'], {
       env: { ...process.env, NEW_WORLD_TAURI_TEST_APP_DATA: root },
       stdio: ['ignore', 'inherit', 'inherit'],
@@ -396,7 +403,8 @@ test('WebView2 保留旧词典、正文拼写检查和原生更正菜单', async
     await writeFile(personal, `${oldWord}checksum_v1 = ${createHash('md5').update(oldWord).digest('hex')}`)
     app = await start(root)
     const page = await app.firstWindow()
-    await expect(page.locator('#main')).toContainText('最近项目')
+    await expect(page.locator('#main .home[data-empty] .recent-head h2')).toHaveText('开始写作')
+    await expect(page.locator('.first-work .first-actions button').first()).toBeVisible()
     await page.getByRole('link', { name: '设置', exact: true }).click()
     await page.locator('.settings-nav-item[data-category="appearance"]').click()
     const list = page.getByRole('list', { name: '拼写词典' })
@@ -461,7 +469,8 @@ test('WebView2 从选区原生菜单保存灵感', async () => {
     await settings(root)
     app = await start(root)
     const page = await app.firstWindow()
-    await expect(page.locator('#main')).toContainText('最近项目')
+    await expect(page.locator('#main .home[data-empty] .recent-head h2')).toHaveText('开始写作')
+    await expect(page.locator('.first-work .first-actions button').first()).toBeVisible()
     await page.locator('#writing-link').click()
     await page.locator('[data-filter="original"]').click()
     await startWork(page)
@@ -494,7 +503,8 @@ test('WebView2 网页块在原有分屏内无痕浏览和截屏', async () => {
     site = await startSite({ secure: true })
     app = await start(root)
     const page = await app.firstWindow()
-    await expect(page.locator('#main')).toContainText('最近项目')
+    await expect(page.locator('#main .home[data-empty] .recent-head h2')).toHaveText('开始写作')
+    await expect(page.locator('.first-work .first-actions button').first()).toBeVisible()
     await page.evaluate(() => { location.hash = '#/writing' })
     await expect(page.locator('.shelf-content')).toBeVisible()
     await startWork(page)
@@ -584,7 +594,8 @@ test('WebView2 支持中文输入组合、批注、伏笔、非 PDF 导出与重
     await settings(root)
     app = await start(root)
     let page = await app.firstWindow()
-    await expect(page.locator('#main')).toContainText('最近项目')
+    await expect(page.locator('#main .home[data-empty] .recent-head h2')).toHaveText('开始写作')
+    await expect(page.locator('.first-work .first-actions button').first()).toBeVisible()
     await page.locator('#writing-link').click()
     await page.locator('[data-filter="original"]').click()
     await startWork(page)
@@ -686,7 +697,8 @@ test('WebView2 保留主题、离线语言切换、F11 全屏、后台关闭、�
     await settings(root)
     app = await start(root)
     let page = await app.firstWindow()
-    await expect(page.locator('#main')).toContainText('最近项目')
+    await expect(page.locator('#main .home[data-empty] .recent-head h2')).toHaveText('开始写作')
+    await expect(page.locator('.first-work .first-actions button').first()).toBeVisible()
 
     // Theme + Capture shortcut + Window maximize & F11 fullscreen
     await page.evaluate(() => window.newWorldDesktop.setWindowTheme('dark'))

@@ -11,6 +11,7 @@ const DOWNLOADS = {
 async function detectPlatform() {
   const ua = navigator.userAgent
   const hints = navigator.userAgentData
+  if (hints?.mobile || /Android|iPhone|iPad|iPod|Mobile/i.test(ua)) return { os: 'other', arch: null }
   let os = 'other'
   if (hints?.platform === 'Windows' || (!hints?.platform && /Windows NT/.test(ua))) os = 'windows'
   else if (hints?.platform === 'macOS' || (!hints?.platform && /Macintosh|Mac OS X/.test(ua))) os = 'mac'
@@ -42,7 +43,7 @@ function downloadButton(key, tone) {
   link.title = `${asset.name}\nSHA-256: ${asset.sha256}`
   link.innerHTML = `<span class="btn-face">
     <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>
-    <span data-l="zh">下载</span><span data-l="en" lang="en">Download</span>
+    <span data-l="zh">${data.channel === 'Tauri' ? '下载' : '过渡版'}</span><span data-l="en" lang="en">${data.channel === 'Tauri' ? 'Download' : 'Electron'}</span>
     <small><span data-l="zh">${label.zh}</span><span data-l="en" lang="en">${label.en}</span></small>
   </span>`
   const sources = document.createElement('p')
@@ -59,7 +60,16 @@ async function setUpDownloads() {
   else if (os === 'mac') keys = arch ? [`macos-${arch}`] : ['macos-arm64', 'macos-x64']
   // A release may not include every platform; then the button keeps pointing to the release page.
   keys = keys.filter((key) => data.latest.assets[key])
-  if (!keys.length) return
+  if (!keys.length) {
+    // Keep the release page within reach. On mobile, the web app is the
+    // first useful action and must also come first in keyboard order.
+    const actions = document.querySelector('#downloads')
+    const online = actions.querySelector('[data-online]')
+    actions.prepend(online)
+    online.classList.replace('btn-secondary', 'btn-primary')
+    actions.querySelector('[data-download]').classList.replace('btn-primary', 'btn-secondary')
+    return
+  }
   const tones = ['btn-primary', 'btn-primary btn-blue']
   document.querySelector('.downloads').replaceChildren(...keys.map((key, index) => downloadButton(key, tones[index])))
 }
@@ -260,6 +270,17 @@ function stackPanels() {
   update()
 }
 
+function updateOnlineLink() {
+  const choice = document.documentElement.dataset.preferredLanguage
+  const query = choice === 'zh' || choice === 'en' ? '?lang=' + choice : ''
+  document.querySelector('[data-online]').href = data.webAppUrl + query
+}
+
+document.querySelector('[data-open-guide]').addEventListener('click', () => {
+  document.querySelector('#how details').open = true
+})
+document.addEventListener('site:lang', updateOnlineLink)
+updateOnlineLink()
 setUpDownloads()
 writingDemo()
 revealOnScroll()

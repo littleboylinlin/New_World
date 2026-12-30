@@ -1,0 +1,30 @@
+<div class="install-guide">
+  <ol class="install-paths">
+    <li>
+      <strong><span data-l="zh">首次安装</span><span data-l="en" lang="en">New install</span></strong>
+      <span data-l="zh">从 <a data-install href="{{INSTALL_URL}}">Tauri 发行页</a>选择 Windows x64 或与芯片匹配的 Mac 安装包，对照同页 <code>TAURI-SHA256SUMS.txt</code>。macOS 13 及以上，先把应用移入「应用程序」。</span>
+      <span data-l="en" lang="en">Choose Windows x64 or the matching Mac chip on the <a data-install href="{{INSTALL_URL}}">Tauri release page</a>. Check it against <code>TAURI-SHA256SUMS.txt</code> there. On macOS 13 or later, drag New World into Applications before opening it.</span>
+    </li>
+    <li>
+      <strong><span data-l="zh">已有 Electron 书库</span><span data-l="en" lang="en">Existing Electron library</span></strong>
+      <span data-l="zh">先保留独立备份。打开 <a data-bridge href="{{BRIDGE_URL}}">Electron {{BRIDGE_TAG}}</a>，保存正文，在「设置 → 更新与关于」点击「下载并安装新版」完成最终导出。手动安装时也要先完全退出过渡版。首次打开 Tauri 后核对最近的章节和原文件，再继续写作。</span>
+      <span data-l="en" lang="en">Keep a separate backup. Save your writing in <a data-bridge href="{{BRIDGE_URL}}">Electron {{BRIDGE_TAG}}</a>. Choose “Download and install the new version” in Settings → Updates &amp; about to finish exporting. For manual installation, fully quit Electron first. Check your latest chapter and source files in Tauri before writing again.</span>
+    </li>
+    <li>
+      <strong><span data-l="zh">网页版</span><span data-l="en" lang="en">Web version</span></strong>
+      <span data-l="zh">书库只保存在当前浏览器中。清除浏览器数据前，在「设置 → 备份与恢复」生成全库 ZIP 并确认文件已保存。单个 .newworld 工程只含一部作品。</span>
+      <span data-l="en" lang="en">Your library stays in this browser. Before clearing site data, create a full library ZIP in Settings → Backup &amp; restore and check that you have the file. A .newworld project covers one work.</span>
+    </li>
+  </ol>
+  <h3>{{CHANNEL}} v{{VERSION}} · <span data-l="zh">安装包校验</span><span data-l="en" lang="en">Installer checks</span></h3>
+  <p>
+    <span data-l="zh">下载后使用 Windows PowerShell 的 <code>Get-FileHash -Algorithm SHA256 -LiteralPath "文件路径"</code> 或 Mac 终端的 <code>shasum -a 256 "文件路径"</code>，与同版校验单逐位比对。</span>
+    <span data-l="en" lang="en">In PowerShell, run <code>Get-FileHash -Algorithm SHA256 -LiteralPath "file path"</code>. In Terminal on Mac, run <code>shasum -a 256 "file path"</code>. Compare the entire result with the checksum file for this release.</span>
+    <a data-checksum href="{{CHECKSUM_URL}}">{{CHECKSUM_FILE}}</a>
+  </p>
+  <p>
+    <span data-l="zh">系统可能提示未知发布者或应用未经公证。校验和只能核对文件内容。来源无法确认、平台不符或摘要不一致时，请停止安装，保留系统保护设置。</span>
+    <span data-l="en" lang="en">Your system may warn about an unknown publisher or missing notarization. A checksum verifies file contents only. Stop if you cannot confirm the source, platform or checksum. Keep system protections enabled.</span>
+  </p>
+  <ul class="installer-list" id="platform-files">{{INSTALLER_ROWS}}</ul>
+</div>

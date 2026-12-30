@@ -4,7 +4,7 @@ import { storageError } from '../library'
 import type { ChapterRevision } from '../library'
 import { button, element } from '../ui'
 import { showNotice } from '../undo'
-import type { Edition } from './model'
+import type { ChapterRecord, Edition } from './model'
 import {
   defaultPruneKeepCount,
   getHistoryStorageStats,
@@ -15,12 +15,12 @@ import {
 } from './revisions'
 
 export interface RevisionsDialogOptions {
-  root: HTMLElement
+  signal: AbortSignal
   edition: Edition
   chapterId: string
   chapterTitle: string
   onBeforeRestore: () => Promise<boolean>
-  onRestored: () => Promise<void>
+  onRestored: (result: { edition: Edition; chapter: ChapterRecord }) => boolean
 }
 
 function formatRevisionTime(timestamp: number): string {
@@ -46,7 +46,7 @@ function revisionSourceLabel(rev: ChapterRevision): string {
 }
 
 export async function showRevisionsDialog(options: RevisionsDialogOptions): Promise<void> {
-  const { edition, chapterId, chapterTitle, onBeforeRestore, onRestored } = options
+  const { signal, edition, chapterId, chapterTitle, onBeforeRestore, onRestored } = options
   const dialog = element('dialog', 'manage-dialog revision-dialog') as HTMLDialogElement
   const titleId = `revision-dialog-title-${crypto.randomUUID()}`
   dialog.setAttribute('aria-labelledby', titleId)
@@ -103,13 +103,18 @@ export async function showRevisionsDialog(options: RevisionsDialogOptions): Prom
   const close = () => {
     if (dialog.open) dialog.close()
   }
-  dialog.addEventListener('close', () => dialog.remove(), { once: true })
+  let busy = false
+  signal.addEventListener('abort', close, { once: true })
+  dialog.addEventListener('close', () => {
+    signal.removeEventListener('abort', close)
+    dialog.remove()
+  }, { once: true })
+  dialog.addEventListener('cancel', event => { if (busy) event.preventDefault() })
   closeIcon.addEventListener('click', close)
   cancelBtn.addEventListener('click', close)
 
   let revisions: ChapterRevision[] = []
   let selectedId: string | null = null
-  let busy = false
   let previewTurn = 0
   const textCache = new Map<string, string>()
 
@@ -139,7 +144,7 @@ export async function showRevisionsDialog(options: RevisionsDialogOptions): Prom
     for (const btn of list.querySelectorAll('button.revision-item')) {
       btn.setAttribute('aria-pressed', String(btn.getAttribute('data-rev-id') === rev.id))
     }
-    previewMeta.textContent = `${formatRevisionTime(rev.createdAt)} · ${revisionSourceLabel(rev)} · ${t('revisions.words', [rev.words.toLocaleString()])} · ${rev.chapterTitle}`
+    previewMeta.textContent = `${formatRevisionTime(rev.createdAt)} · ${revisionSourceLabel(rev)} · ${t(rev.words === 1 ? 'revisions.word' : 'revisions.words', [rev.words.toLocaleString()])} · ${rev.chapterTitle}`
     restoreBtn.disabled = busy
     const turn = ++previewTurn
     const cached = textCache.get(rev.id) ?? rev.plainText
@@ -183,7 +188,7 @@ export async function showRevisionsDialog(options: RevisionsDialogOptions): Prom
         element('span', 'revision-item-time', formatRevisionTime(rev.createdAt)),
         element('span', 'settings-badge', revisionSourceLabel(rev)),
       )
-      const subRow = element('span', 'revision-item-meta', `${t('revisions.words', [rev.words.toLocaleString()])} · ${rev.chapterTitle}`)
+      const subRow = element('span', 'revision-item-meta', `${t(rev.words === 1 ? 'revisions.word' : 'revisions.words', [rev.words.toLocaleString()])} · ${rev.chapterTitle}`)
       itemBtn.append(topRow, subRow)
       itemBtn.addEventListener('click', () => { void selectRevision(rev) })
       li.append(itemBtn)
@@ -236,27 +241,31 @@ export async function showRevisionsDialog(options: RevisionsDialogOptions): Prom
     const targetId = selectedId
     busy = true
     errBox.hidden = true
+    list.inert = true
     restoreBtn.disabled = true
-    cancelBtn.disabled = true
+    closeIcon.disabled = cancelBtn.disabled = true
     pruneBtn.disabled = true
     restoreLabel.textContent = t('revisions.restoring')
     void (async () => {
       try {
         const flushed = await onBeforeRestore()
+        if (signal.aborted || !dialog.open) return
         if (!flushed) {
           throw new Error(t('editor.resolveUnsavedChangesFirst'))
         }
-        await restoreChapterRevision(edition, chapterId, targetId)
-        await onRestored()
+        const restored = await restoreChapterRevision(edition, chapterId, targetId)
+        if (signal.aborted) return
+        const displayed = onRestored(restored)
         close()
-        showNotice(t('revisions.restored'))
+        if (displayed) showNotice(t('revisions.restored'))
       } catch (cause) {
         errBox.textContent = storageError(cause)
         errBox.hidden = false
         busy = false
         restoreLabel.textContent = t('revisions.restoreThis')
         restoreBtn.disabled = !selectedId
-        cancelBtn.disabled = false
+        list.inert = false
+        closeIcon.disabled = cancelBtn.disabled = false
         pruneBtn.disabled = revisions.length <= 1
       }
     })()

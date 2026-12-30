@@ -1,5 +1,6 @@
 // Seed the real Electron origin in its original Chromium profile using the version 1 schema.
 const { app, BrowserWindow, protocol, safeStorage } = require('electron')
+const { createHash } = require('node:crypto')
 const { mkdirSync, readFileSync, writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 
@@ -49,6 +50,10 @@ void app.whenReady().then(async () => {
     }
   })(${collectMigration})`)
   const paragraph = '窗外落了一夜的雨。清晨，街角的铺子卷起竹帘，热气沿着屋檐散开。\n\n远处有人敲了两下门，又静下来，仿佛在等屋内的脚步声。\n\n'
+  const manuscript = process.env.NEW_WORLD_TEST_MANUSCRIPT === 'paragraphs'
+    ? paragraph.repeat(Math.ceil(300_000 / paragraph.length)).slice(0, 300_000) : 'x'.repeat(300_000)
+  const text = '跨引擎的正文' + manuscript + '尾'
+  const digest = createHash('sha256').update(text).digest('hex')
   await window.webContents.executeJavaScript(`new Promise((resolve, reject) => {
     localStorage.setItem('new-world:appearance', JSON.stringify({ theme: 'beige' }))
     localStorage.setItem('new-world:preference-migration-test', 'from Electron')
@@ -59,11 +64,8 @@ void app.whenReady().then(async () => {
       const books = db.createObjectStore('books', { keyPath: ['library', 'id'] })
       books.createIndex('byLibrary', 'library')
       books.createIndex('byLibraryDigest', ['library', 'digest'], { unique: true })
-      const paragraph = ${JSON.stringify(paragraph)}
-      const manuscript = ${process.env.NEW_WORLD_TEST_MANUSCRIPT === 'paragraphs'}
-        ? paragraph.repeat(Math.ceil(300_000 / paragraph.length)).slice(0, 300_000) : 'x'.repeat(300_000)
-      const blob = new File(['跨引擎的正文', manuscript, '尾'], '手稿.txt', { type: 'text/plain', lastModified: 1769297000000 })
-      books.add({ library: 'reference', id, digest: 'legacy-test', title: '旧库手稿', importedAt: 1769297000000,
+      const blob = new File([${JSON.stringify(text)}], '手稿.txt', { type: 'text/plain', lastModified: 1769297000000 })
+      books.add({ library: 'reference', id, digest: ${JSON.stringify(digest)}, title: '旧库手稿', importedAt: 1769297000000,
         format: 'txt', size: blob.size, originalName: blob.name })
       db.createObjectStore('files', { keyPath: ['library', 'id'] }).add({ library: 'reference', id, blob })
     }
