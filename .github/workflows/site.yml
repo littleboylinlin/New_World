@@ -29,12 +29,23 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: site/package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            site/package-lock.json
+      - name: Build the app for the same-origin language handoff tests
+        working-directory: .
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: |
+          npm ci
+          npm run build
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm test
         env:
           CI: 'true'
+          APP_DIST: ${{ github.workspace }}/dist
+          WRANGLER_SEND_METRICS: 'false'
 
   # A version of the full site, web app included, at a Version URL for review. Production is untouched.
   preview:

@@ -227,16 +227,37 @@ jobs:
         run: |
           bundle_config="$RUNNER_TEMP/transition-bundle.json"
           echo '{"productName":"New World","identifier":"com.littleboylinlin.newworld"}' > "$bundle_config"
-          npm run build:tauri -- --debug --no-bundle --features native-smoke --config "$bundle_config"
-          for attempt in 1 2 3; do
-            if npx tauri bundle --debug --bundles dmg --features native-smoke --config "$bundle_config" 2>&1 | tee "$RUNNER_TEMP/dmg-build.log"; then
-              exit 0
-            fi
-            if [[ "$attempt" == 3 ]] || ! grep -Eq 'hdiutil: .*Resource busy' "$RUNNER_TEMP/dmg-build.log"; then
-              exit 1
-            fi
-            sleep 8
-          done
+          build_dmg() {
+            npm run build:tauri -- --debug --no-bundle --features native-smoke --config "$bundle_config"
+            for attempt in 1 2 3; do
+              if npx tauri bundle --debug --bundles dmg --features native-smoke --config "$bundle_config" 2>&1 | tee "$RUNNER_TEMP/dmg-build.log"; then
+                return 0
+              fi
+              if [[ "$attempt" == 3 ]] || ! grep -Eq 'hdiutil: .*Resource busy' "$RUNNER_TEMP/dmg-build.log"; then
+                return 1
+              fi
+              sleep 8
+            done
+          }
+
+          # Electron checks both the transition tag and the version inside the DMG.
+          # Build its first hop from the original sources, then test the current DMG separately.
+          first=8ba1b87b1693457e47bf3e0bd0e5b7026f72a179
+          bridge="$RUNNER_TEMP/first-tauri"
+          git fetch --depth=1 origin "$first"
+          git worktree add --detach "$bridge" "$first"
+          tag=$(node --input-type=module -e "import { firstTauriTag } from './desktop/release.mjs'; console.log(firstTauriTag)")
+          (
+            cd "$bridge"
+            test "$(node scripts/tauri-release.mjs version)" = "$tag"
+            ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci
+            export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/src-tauri/target"
+            build_dmg
+            dmg=("$CARGO_TARGET_DIR"/debug/bundle/dmg/*.dmg)
+            test "${#dmg[@]}" -eq 1
+            mv "${dmg[0]}" "$RUNNER_TEMP/first-tauri.dmg"
+          )
+          build_dmg
       - name: Build the Electron transition DMG
         run: npm run build:macos
       - name: Mount DMG and test in WKWebView
@@ -254,8 +275,10 @@ jobs:
           hdiutil detach "$mountpoint"
           trap - EXIT
           codesign --verify --deep --strict "$RUNNER_TEMP/New World.app"
+          installed=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$RUNNER_TEMP/New World.app/Contents/Info.plist")
+          test "v$installed" = "$(node scripts/tauri-release.mjs version)"
           export NEW_WORLD_TAURI_BINARY="$RUNNER_TEMP/New World.app/Contents/MacOS/new-world"
-          export NEW_WORLD_TAURI_TRANSITION_DMG="$PWD/${installers[0]}"
+          export NEW_WORLD_TAURI_TRANSITION_DMG="$RUNNER_TEMP/first-tauri.dmg"
           export NEW_WORLD_ELECTRON_TRANSITION_DMG="$PWD/${bridge[0]}"
           echo "DMG: $(stat -f %z "${installers[0]}") bytes" >> "$GITHUB_STEP_SUMMARY"
           npm run test:tauri

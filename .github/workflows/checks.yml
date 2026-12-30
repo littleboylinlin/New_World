@@ -15,10 +15,13 @@ permissions:
   contents: read
 
 jobs:
-  browser-tests:
+  chromium-shards:
     runs-on: ubuntu-latest
-    # The suite takes about 8 minutes; leave room for a test that is run a second time.
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -26,24 +29,38 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       - run: npx playwright install --with-deps chromium
-      - run: npm test
+      - run: npm run build
+      - if: matrix.shard == 1
+        run: npm run test:unit
+      - run: npx playwright test --project=chromium --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: browser-checks
+          name: browser-checks-${{ matrix.shard }}
           path: |
             test-results/**/home-*.png
             test-results/**/editor-*.png
             test-results/**/export-*
             test-results/**/attachments/*typing-performance*
+            test-results/**/attachments/*caret-*.json
+            test-results/**/attachments/*story-scroll-*.json
           retention-days: 7
 
-  # Key cases again in WebKit, Safari's engine, including iPhone sizes. The Playwright image
-  # already holds WebKit and its system libraries, which are slow to fetch with apt.
-  webkit-tests:
+  # The pinned Playwright image contains WebKit and Firefox with their dependencies.
+  engine-shards:
+    name: ${{ matrix.engine }} checks (${{ matrix.shard }}/${{ matrix.total }})
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { engine: webkit, shard: 1, total: 2 }
+          - { engine: webkit, shard: 2, total: 2 }
+          - { engine: firefox, shard: 1, total: 1 }
     container: mcr.microsoft.com/playwright:v1.65.0-noble
     steps:
       - uses: actions/checkout@v6
@@ -54,7 +71,39 @@ jobs:
       - run: npm ci
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-      - run: npm run test:webkit
+      - run: npm run test:${{ matrix.engine }} -- --shard=${{ matrix.shard }}/${{ matrix.total }}
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: ${{ matrix.engine }}-checks-${{ matrix.shard }}
+          path: |
+            test-results/**/attachments/*caret-*.json
+            test-results/**/attachments/*story-scroll-*.json
+            test-results/**/error-context.md
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Preserve the existing names for required checks and release prerequisites.
+  # A skipped or cancelled matrix must not report success.
+  browser-tests:
+    needs: chromium-shards
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.chromium-shards.result }}
+
+  webkit-tests:
+    needs: engine-shards
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.engine-shards.result }}
 
   # The desktop web pane in Electron: private sessions, refused permissions, blocked schemes,
   # certificate errors and the native view's placement. Every page comes from a local test site;

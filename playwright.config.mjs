@@ -17,6 +17,7 @@ export default defineConfig({
   projects: [
     { name: 'chromium', use: { browserName: 'chromium', launchOptions: { executablePath: process.env.CHROMIUM_PATH } } },
     // Key cases also run in WebKit (Safari's engine), including iPhone sizes, tagged @webkit.
+    { name: 'firefox', use: { browserName: 'firefox' }, grep: /@firefox/ },
     { name: 'webkit', use: { browserName: 'webkit' }, grep: /@webkit/ },
   ],
   webServer: {
