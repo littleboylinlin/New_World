@@ -24,6 +24,7 @@ async function create(page, library, name, metadata) {
   await page.goto(`/#/${library}`)
   await startWork(page, library)
   const form = page.getByRole('dialog')
+  await form.locator('.work-optional summary').click()
   await expect(form.getByLabel('作者', { exact: true })).toHaveValue('')
   await expect(form.getByLabel('创作状态', { exact: true })).toHaveValue('')
   await form.getByLabel('作品名', { exact: true }).fill(name)
@@ -95,10 +96,13 @@ test('Schema 1 不补默认信息，编辑保留未知字段与未改动的 CRLF
   const preview = page.getByRole('dialog', { name: '导入工程预览' }); await preview.getByRole('button', { name: '确认导入' }).click(); await expect(preview).toBeHidden()
   let snapshot = await page.evaluate(databaseSnapshot), book = snapshot.books[0]
   expect(book).not.toHaveProperty('metadata')
-  const metadata = { author: '', synopsis: '原样\r\n\r\n换行', status: 'future-status', future: { id: book.id, active: true, absent: null } }
+  const metadata = { author: '', synopsis: '原样\r\n\r\n换行', status: 'future-status', spellingExceptions: { futureList: ['Keep'] }, future: { id: book.id, active: true, absent: null } }
   await updateStoredMetadata(page, book.id, metadata)
   await page.reload(); await editWorkInformation(page)
   await expect(infoDialog(page).getByLabel('创作状态', { exact: true })).toHaveValue('future-status')
+  await infoDialog(page).locator('.work-exceptions summary').click()
+  await expect(infoDialog(page).locator('.work-exceptions')).toContainText('保留原值')
+  await expect(infoDialog(page).locator('.work-exceptions textarea')).toHaveCount(0)
   await infoDialog(page).getByLabel('作者', { exact: true }).fill('新作者')
   await infoDialog(page).getByRole('button', { name: '保存作品信息', exact: true }).click(); await expect(infoDialog(page)).toBeHidden()
   book = (await page.evaluate(databaseSnapshot)).books[0]
@@ -114,7 +118,7 @@ test('Schema 1 不补默认信息，编辑保留未知字段与未改动的 CRLF
 for (const library of ['original', 'reference']) test(`${library} 工程完整往返及副本保留未知元数据，全部原文/历史/批注数据不变`, async ({ page, browser }, info) => {
   await page.goto('/#/writing'); await expect(page.getByRole('button', { name: importName })).toBeVisible()
   const seeded = await page.evaluate(seedProject, projectFixture(library, pixel.toString('base64')))
-  const metadata = { ...values, language: 'zh-Hans', future: { id: seeded.root, bookId: seeded.first, code: '<script>window.pwned=true</script>', nested: [null, true, 5] } }
+  const metadata = { ...values, language: 'zh-Hans', spellingExceptions: ['Grey', 'Élodie', 'O’Neill'], future: { id: seeded.root, bookId: seeded.first, code: '<script>window.pwned=true</script>', nested: [null, true, 5] } }
   await updateStoredMetadata(page, seeded.root, metadata)
   if (library === 'reference') await updateStoredMetadata(page, seeded.secondOriginal, { author: '原作者', extensions: { original: true } })
   const before = await page.evaluate(databaseSnapshot)

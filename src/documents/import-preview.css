@@ -1,0 +1,32 @@
+.manage-dialog.import-outline { width: min(920px, calc(100% - 32px)); }
+.import-outline .manage-form { padding-bottom: 0; }
+.outline-info { margin-top: 6px; font-size: .86rem; line-height: 1.5; font-weight: 650; overflow-wrap: anywhere; }
+.outline-panels { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 18px; margin: 14px 0 0; padding: 0; min-width: 0; border: 0; }
+.outline-panels:empty { display: none; }
+.outline-panels h3 { font-size: 1rem; margin-bottom: 8px; }
+.outline-source, .outline-results { min-width: 0; }
+.outline-tools { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin-bottom: 8px; font-size: .88rem; }
+.outline-lines, .outline-toc { background: var(--field); border: 1px solid var(--input-border); border-radius: 10px; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
+.outline-lines { height: clamp(150px, 31svh, 310px); padding: 4px; }
+.outline-line { display: flex; align-items: flex-start; gap: 9px; padding: 7px 10px; border-radius: 6px; cursor: pointer; }
+.outline-line:has(input:checked), .outline-line:hover { background: var(--tint); }
+.outline-line input { width: 17px; height: 17px; flex: none; margin: 2px 0; accent-color: var(--accent); }
+.outline-line > span { display: grid; gap: 3px; min-width: 0; line-height: 1.4; }
+.outline-line small { color: var(--muted); font-size: .8rem; }
+.outline-readonly { cursor: default; color: var(--muted); padding-inline-start: 36px; }
+.outline-nav, .outline-edits { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.outline-nav { justify-content: space-between; font-variant-numeric: tabular-nums; font-size: .86rem; }
+.outline-toc { margin: 0; padding: 4px 12px 4px 42px; max-height: clamp(240px, 49svh, 440px); }
+.outline-toc li { padding: 10px 0; }
+.outline-toc li + li { border-top: 1px solid var(--surface-line); }
+.outline-toc p { font-size: .88rem; line-height: 1.55; margin-top: 4px; white-space: pre-wrap; }
+.outline-status:not(:empty) { margin-top: 10px; font-size: .9rem; }
+.import-outline .dialog-controls { position: sticky; bottom: 0; margin: 12px -4px 0; padding: 12px 4px 18px; border-top: 1px solid var(--surface-line); background: var(--sheet); }
+@media (max-width: 700px) {
+  .outline-panels { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .outline-lines { height: 175px; }
+  .outline-toc { max-height: 185px; }
+  .import-outline .dialog-controls { gap: 6px; padding: 10px 4px; }
+  .import-outline .dialog-controls .button { min-width: 0; padding-inline: 10px; font-size: .86rem; }
+  .outline-source .button { font-size: .82rem; padding-inline: 8px; }
+}

@@ -61,6 +61,7 @@ export function mountSplitEditor(options: SplitEditorOptions) {
   const refs = new Map<string, SidePane>()
   let layout: SplitTree = { pane: mainPane }
   let focused = mainPane
+  const versions = button(t('handoff.title'), 'button button-small button-quiet', 'compare')
   let narrow = false
   let catalog: CatalogWork[] = []
   let serial = 0
@@ -199,6 +200,7 @@ export function mountSplitEditor(options: SplitEditorOptions) {
     if (!refs.has(id) && id !== mainPane) id = mainPane
     if (id === focused) return
     focused = id
+    versions.hidden = !currentDraft()
     options.onFocusChange()
     persist()
   }
@@ -240,7 +242,12 @@ export function mountSplitEditor(options: SplitEditorOptions) {
       source, signal,
       menu: () => paneMenu(id),
       onClose: () => close(id),
-      onChange: () => { persist(); options.onReferenceChange(pane); paintDots() },
+      onChange: () => {
+        if (focused === id) versions.hidden = !currentDraft()
+        persist()
+        options.onReferenceChange(pane)
+        paintDots()
+      },
     })
     refs.set(id, pane)
     paintToggle()
@@ -256,7 +263,7 @@ export function mountSplitEditor(options: SplitEditorOptions) {
     refs.delete(id)
     layout = removePane(layout, id) ?? { pane: mainPane }
     paintToggle()
-    if (focused === id) { focused = mainPane }
+    if (focused === id) { focused = mainPane; versions.hidden = false }
     if (narrow) {
       pane.destroy()
       if (!refs.size) setDrawer(false)
@@ -412,9 +419,38 @@ export function mountSplitEditor(options: SplitEditorOptions) {
     return { library: edition.library, bookId: edition.bookId, editionId: edition.id, chapterId: options.chapterId() }
   }
 
+  // The work menu follows the focused pane. A file or web page has no draft,
+  // and a reference that is still loading must never fall back to the main book.
+  function currentDraft(): Edition | undefined {
+    if (focused === mainPane) return options.edition()
+    const pane = refs.get(focused)
+    const source = pane?.source()
+    const draft = pane?.edition()
+    if (source?.kind !== 'chapter' || !pane?.editor() || !draft) return
+    if (draft.library === source.library && draft.bookId === source.bookId && draft.id === source.editionId) return draft
+  }
+
+  let openingHandoff = false
+  async function handoff(draft: Edition, opener?: HTMLButtonElement) {
+    if (openingHandoff) return
+    openingHandoff = true
+    try {
+      const { showHandoff } = await import('./handoff-view')
+      const name = catalog.find(({ book }) => book.library === draft.library && book.id === draft.bookId)?.book.title
+      if (!signal.aborted) showHandoff(draft, signal, opener, name)
+    } catch {
+      if (!signal.aborted) showNotice(t('handoff.unavailable'))
+    } finally { openingHandoff = false }
+  }
+
   /** The work menu's "read beside": the whole library, this work first, by work → version → chapter. */
   function compareMenu(): ShellMenuItem[] {
-    return [{ label: t('compare.readBeside'), icon: 'compare', children: () => sourceMenu(catalog, here(), (source) => open(source, 'right')) }]
+    const draft = currentDraft()
+    const items: ShellMenuItem[] = [
+      { label: t('compare.readBeside'), icon: 'compare', children: () => sourceMenu(catalog, here(), (source) => open(source, 'right')) },
+    ]
+    if (draft) items.push({ label: t('handoff.title'), icon: 'copy', action: () => void handoff(draft) })
+    return items
   }
 
   // ——— The side panel's tab ———
@@ -425,7 +461,11 @@ export function mountSplitEditor(options: SplitEditorOptions) {
   filter.placeholder = t('compare.filter')
   filter.setAttribute('aria-label', t('compare.filter'))
   const list = element('div', 'compare-list')
-  panel.append(filter, list)
+  versions.onclick = () => {
+    const draft = currentDraft()
+    if (draft) void handoff(draft, versions)
+  }
+  panel.append(filter, versions, list)
   // Repainting while an input method is still composing would end the word early.
   filter.addEventListener('input', (event) => { if (!(event as InputEvent).isComposing) paintPanel() })
   filter.addEventListener('compositionend', () => paintPanel())
@@ -516,7 +556,7 @@ export function mountSplitEditor(options: SplitEditorOptions) {
         const current = edition.id === where.editionId
         const editionKey = `edition:${edition.id}`
         const editionForced = Boolean(query) && !workHit
-        const versionHead = entry(edition.name, current ? t('compare.currentVersion') : t('compare.chapterCount', [edition.chapters.length]), () => ({ work, editionId: edition.id }), 'compare-edition-entry')
+        const versionHead = entry(edition.name, current ? t('compare.currentVersion') : t(edition.chapters.length === 1 ? 'compare.oneChapter' : 'compare.chapterCount', [edition.chapters.length]), () => ({ work, editionId: edition.id }), 'compare-edition-entry')
         const version = branch(editionKey, versionHead, editionForced || (expanded[editionKey] ?? (current || readableEditions(work, where).length === 1)), editionForced, 'compare-edition')
         for (const { chapter, index } of chapters) {
           if (current && chapter.id === where.chapterId) {
@@ -573,6 +613,7 @@ export function mountSplitEditor(options: SplitEditorOptions) {
     }
   }
   evaluate()
+  versions.hidden = !currentDraft()
 
   return {
     element: split.element,

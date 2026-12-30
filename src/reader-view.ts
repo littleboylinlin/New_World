@@ -1,5 +1,7 @@
 import { rememberWork } from './ideas'
-import { createLinkedTask, workTaskControls, workTaskPath } from './tasks/links'
+import { createLinkedTask, workTaskControls } from './tasks/dialog'
+import type { TaskWorkLink } from './tasks/model'
+import { workTaskPath } from './tasks/links'
 import { t } from './i18n'
 import { revealOriginalQuote } from './ai/story-jump'
 import type { StoryJump } from './ai/story-jump'
@@ -13,9 +15,16 @@ import type { TextEncoding } from './formats'
 import { maxCoverSize, readBook, storageError } from './library'
 import type { ImportedBook, LibraryId } from './library'
 import { imageInfo } from './documents/markup'
+import { textLayoutControls } from './documents/text-layout-view'
+import { firstChapterTitle } from './work-language'
 import { emptyChapter, chapterText } from './documents/model'
+import { openNewDraft, takeDraftFocus } from './documents/new-draft-focus'
 import { createEdition, listEditions } from './documents/store'
+import { writingResolver } from './documents/editor-prefs'
+import { writingLink } from './documents/resume'
 import type { RegisterLeave } from './documents/editor-view'
+import type { Conversion } from './documents/import'
+import { loadEditor, reloadActions } from './web-load'
 import { htmlText, openText, requireText } from './text-preview'
 import { appearanceMenu } from './appearance-view'
 import { bookPath, breadcrumbs, button, downloadFile, element, fileDetails, libraries, link, nextPaint, notice, originalPath, progressNotice } from './ui'
@@ -93,7 +102,9 @@ function previewProblem(error: unknown) {
   return notice(t('reader.theOriginalFileCanStillBeDownloaded', [reason]), true)
 }
 
-function showText(host: HTMLElement, book: ImportedBook, blob: Blob, signal: AbortSignal, setEncoding: (encoding?: TextEncoding) => void, jump?: StoryJump) {
+type EncodingChange = (encoding?: TextEncoding, decodedText?: string) => void
+
+function showText(host: HTMLElement, book: ImportedBook, blob: Blob, signal: AbortSignal, setEncoding: EncodingChange, jump?: StoryJump) {
   const toolbar = element('div', 'preview-toolbar')
   const label = book.format === 'md' ? t('reader.markdownSource') : book.format === 'html' ? t('reader.htmlText') : t('reader.plainText')
   const heading = element('h2', '', label)
@@ -119,11 +130,13 @@ function showText(host: HTMLElement, book: ImportedBook, blob: Blob, signal: Abo
     const current = ++requestNumber
     const encoding = (select.value || undefined) as TextEncoding | undefined
     setEncoding(encoding)
+    auto.textContent = t('reader.autoDetect')
     content.replaceChildren(notice(t('reader.decodingText')))
     try {
       const result = await openText(blob, book.format === 'html', encoding)
       if (signal.aborted || current !== requestNumber) return
       auto.textContent = select.value ? t('reader.autoDetect') : t('reader.auto', [textEncodings[result.encoding]])
+      setEncoding(result.encoding, result.text)
       const text = readingText(result.text, book.format === 'md')
       content.replaceChildren(text)
       if (jump) revealOriginalQuote(content, text, jump)
@@ -132,7 +145,7 @@ function showText(host: HTMLElement, book: ImportedBook, blob: Blob, signal: Abo
     }
   }
   select.addEventListener('change', () => void refresh())
-  void refresh()
+  return refresh()
 }
 
 function showPaged(
@@ -182,15 +195,14 @@ function showPaged(
   void goTo(index)
 }
 
-async function showPreview(host: HTMLElement, book: ImportedBook, blob: Blob, signal: AbortSignal, setEncoding: (encoding?: TextEncoding) => void, jump?: StoryJump) {
+async function showPreview(host: HTMLElement, book: ImportedBook, blob: Blob, signal: AbortSignal, setEncoding: EncodingChange, jump?: StoryJump) {
   const format = formats[book.format]
   if (format.preview === null) {
     host.replaceChildren(notice(t('reader.onlyTheOriginalFileIsStoredDownloadIt', [format.label])))
     return
   }
   if (format.preview === 'text') {
-    showText(host, book, blob, signal, setEncoding, jump)
-    return
+    return showText(host, book, blob, signal, setEncoding, jump)
   }
 
   try {
@@ -255,8 +267,9 @@ async function showPreview(host: HTMLElement, book: ImportedBook, blob: Blob, si
 
 export async function renderReader(
   root: HTMLElement, library: LibraryId, id: string, editionId: string | undefined, signal: AbortSignal, registerLeave: RegisterLeave,
-  storyJump?: StoryJump, chapterId?: string,
+  storyJump?: StoryJump, chapterId?: string, taskPosition?: TaskWorkLink['position'],
 ) {
+  const initialFocus = takeDraftFocus(editionId, root, signal)
   const panel = element('section', `reader-page mode-${library}`)
   const content = element('div')
   content.append(notice(t('reader.loadingWork')))
@@ -284,7 +297,8 @@ export async function renderReader(
       content.replaceChildren(link(bookPath(library, workId), t('reader.backToContinuationProject')), notice(t('reader.thisSourceFileHasBeenRemoved'), true))
       return
     }
-    const selected = editionId ? editions.find((edition) => edition.id === editionId) : blob ? undefined : editions[0]
+    const target = !reference && !editionId ? writingResolver()(editions) : undefined
+    const selected = editionId ? editions.find((edition) => edition.id === editionId) : blob ? undefined : target?.edition
     const linkedOriginal = selected?.originalId && selected.originalId !== id
       ? await readBook(library, selected.originalId).catch(() => null) : stored
     if (signal.aborted) return
@@ -326,8 +340,21 @@ export async function renderReader(
         items.push({ separator: true, label: '' }, { label: libraries[library].name, icon: 'back', action: () => { location.hash = bookPath(library) } })
         return items
       }
-      const { renderEdition } = await import('./documents/editor-view')
-      await renderEdition(body, root, book, selected, signal, registerLeave, { title: book.title, menu: workMenu }, jump, chapterId)
+      const editor = await loadEditor()
+      if (signal.aborted) return
+      if (!editor) {
+        panel.classList.remove('editor-page')
+        content.className = 'reader-panel editor-load-problem'
+        content.replaceChildren(element('h1', '', book.title), notice(t('webLoad.editor'), true))
+        const target = chapterId ?? jump?.chapterId
+        const chapter = selected.chapters.find(row => row.id === target)
+        const path = chapter ? bookPath(library, id, selected.id) + '/chapter/' + chapter.id : undefined
+        const actions = reloadActions(content, signal, path)
+        actions.append(link(bookPath(library), t('webLoad.back'), 'button button-quiet'))
+        panel.replaceChildren(breadcrumbs(library, true), content)
+        return
+      }
+      await editor.renderEdition(body, root, book, selected, signal, registerLeave, { title: book.title, menu: workMenu, initialFocus, taskPosition }, jump, chapterId)
       return
     }
     const heading = element('header', 'page-heading reader-heading')
@@ -343,7 +370,7 @@ export async function renderReader(
     }
     if (linkedOriginal?.blob) {
       const original = linkedOriginal
-      const download = button(t('reader.downloadOriginalFile'), 'button button-primary', 'download')
+      const download = button(t('reader.downloadOriginalFile'), editions.length ? 'button button-quiet' : 'button button-primary', 'download')
       download.addEventListener('click', () => downloadFile(original.blob, original.book.originalName))
       heading.append(download)
     }
@@ -368,48 +395,111 @@ export async function renderReader(
       return
     }
 
+    if (!reference && editions.length) {
+      const options = element('div', 'version-resume')
+      if (target) options.append(writingLink(target))
+      else options.append(element('strong', '', t('reader.chooseManuscript')))
+      if (blob) {
+        const warning = element('p', '', t('reader.originalWarning'))
+        if (canConvert(book.format)) warning.append(t('reader.reconvertWarning'))
+        options.append(warning)
+      }
+      body.append(options)
+      if (!blob) return
+    }
     const actions = element('div', 'version-actions')
     const empty = button(t('reader.createEmptyManuscript'), 'button button-quiet button-small', 'plus')
     const message = element('div', 'version-message')
     if (!reference) actions.append(empty)
+    const layout = book.format === 'txt' ? textLayoutControls() : undefined
+    if (layout) actions.append(layout.field)
     let converting = false
     let encoding: TextEncoding | undefined
-    async function create(fromFile: boolean) {
+    const review = element('div', 'encoding-review')
+    review.hidden = true
+    review.id = 'encoding-review-' + crypto.randomUUID()
+    review.setAttribute('role', 'status')
+    const setEncoding: EncodingChange = (value, text) => {
+      encoding = value
+      layout?.refresh(text)
+      review.replaceChildren()
+      review.hidden = !text || !value || value === 'utf-8'
+      if (!text || !value || review.hidden) return
+      const index = Math.max(0, text.search(/[^\x00-\x7f]/))
+      const start = Math.max(0, index - 54)
+      const end = Math.min(text.length, index + 90)
+      const sample = (start ? '…' : '') + text.slice(start, end).trim() + (end < text.length ? '…' : '')
+      review.append(
+        element('strong', '', t('reader.checkEncoding', [textEncodings[value]])),
+        element('p', 'encoding-sample', sample),
+      )
+    }
+    async function create(fromFile: boolean, prepared?: Conversion) {
       if (converting) return
       converting = true
-      for (const control of actions.querySelectorAll('button')) control.disabled = true
+      const selected = encoding
+      const controls = body.querySelectorAll<HTMLButtonElement | HTMLSelectElement>('.version-actions button, .encoding-field select')
+      for (const control of controls) control.disabled = true
       const progress = progressNotice(fromFile ? t('reader.convertingAndPreservingTheOriginalFile') : t('reader.creatingManuscript'))
       message.replaceChildren(progress.element)
       try {
         await nextPaint()
-        const converted = fromFile && blob
-          ? await (await import('./documents/import')).convertFile(book.format, blob, signal, encoding)
-          : { chapters: [emptyChapter()], notes: [] }
+        const project = (await readBook(library, workId))?.book
+        if (!project) throw new Error(t('store.thisWorkHasBeenRemovedFromTheLibrary'))
+        signal.throwIfAborted()
+        const converted = prepared ?? (fromFile && blob
+          ? await (await import('./documents/import')).convertFile(book.format, blob, signal, selected, layout?.mode())
+          : { chapters: [emptyChapter(firstChapterTitle(project.metadata))], notes: [] })
         signal.throwIfAborted()
         if (fromFile) progress.set(t('reader.savingManuscript', [converted.chapters.length]))
-        const project = book.workId ? (await readBook(library, workId))?.book : book
-        if (!project) throw new Error(t('library.theContinuationProjectHasBeenRemoved'))
         const edition = await createEdition(project, converted.chapters, {
           source: fromFile ? 'original' : 'blank', notes: converted.notes, originalId: reference && fromFile ? id : undefined,
+          sourceDigest: fromFile && book.format !== 'draft' ? book.digest : undefined,
         })
         if (signal.aborted) return
         progress.set(t('reader.openingManuscript'))
         await nextPaint()
-        if (!signal.aborted) location.hash = bookPath(library, workId, edition.id)
+        if (signal.aborted) return
+        if (fromFile) location.hash = bookPath(library, workId, edition.id)
+        else openNewDraft(edition)
       } catch (error) {
+        if (prepared) { message.replaceChildren(); throw error }
         if (!signal.aborted) message.replaceChildren(previewProblem(error))
       } finally {
         converting = false
-        for (const control of actions.querySelectorAll('button')) control.disabled = false
+        for (const control of controls) control.disabled = false
       }
     }
     empty.addEventListener('click', () => { void create(false) })
     if (blob && canConvert(book.format)) {
-      const convert = button(reference ? t('reader.continueFromSourceText') : book.format === 'pdf' ? t('reader.extractTextAsManuscript') : t('reader.convertToManuscript'), 'button button-primary button-small')
+      const label = reference ? t('reader.continueFromSourceText') : editions.length ? t('reader.convertAgain')
+        : book.format === 'pdf' ? t('reader.extractTextAsManuscript') : t('reader.convertToManuscript')
+      const convert = button(label, editions.length ? 'button button-quiet button-small' : 'button button-primary button-small')
       convert.addEventListener('click', () => { void create(true) })
+      if (formats[book.format].preview === 'text') convert.setAttribute('aria-describedby', review.id)
       actions.prepend(convert)
+      const format = book.format
+      if (format === 'txt' || format === 'md') {
+        const opener = button(t('importOutline.title'), 'button button-quiet button-small')
+        opener.onclick = async () => {
+          opener.disabled = true
+          try {
+            const { showImportPreview } = await import('./documents/import-preview')
+            if (!signal.aborted && !converting) showImportPreview({
+              format, blob, signal, opener, encoding, layout: layout?.mode(), save: (result) => create(true, result),
+            })
+          } catch (error) {
+            if (!signal.aborted) message.replaceChildren(previewProblem(error))
+          } finally {
+            if (!converting) opener.disabled = false
+          }
+        }
+        convert.after(opener)
+      }
     }
-    body.append(actions, message)
+    body.append(actions, review)
+    if (layout) body.append(layout.hint)
+    body.append(message)
     if (!blob) return
     const preview = element('section', 'reader-panel')
     if (['txt', 'md', 'html'].includes(book.format) && blob.size > 20_000) preview.dataset.largePreview = '1'
@@ -417,8 +507,17 @@ export async function renderReader(
     preview.append(notice(t('reader.preparingFilePreview')))
     body.append(preview)
     annotateTextPreviews(preview, book, signal)
-    await showPreview(preview, book, blob, signal, (value) => { encoding = value }, jump)
+    await showPreview(preview, book, blob, signal, setEncoding, jump)
   } catch (error) {
-    if (!signal.aborted) content.replaceChildren(notice(storageError(error), true))
+    if (signal.aborted) return
+    const message = notice(storageError(error), true)
+    // Opening the editor replaces the reader's content node. Never send an
+    // error to that detached node or discard an already mounted workspace.
+    if (panel.contains(content)) content.replaceChildren(message)
+    else if (panel.querySelector('.novel-body')) panel.prepend(message)
+    else {
+      panel.classList.remove('editor-page')
+      panel.replaceChildren(breadcrumbs(library, true), message)
+    }
   }
 }

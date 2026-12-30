@@ -1,0 +1,63 @@
+.manage-dialog.handoff { width: min(964px, calc(100% - 32px)); line-height: 1.45; overflow-wrap: anywhere; }
+.handoff .manage-form { padding-bottom: 0; }
+.handoff .dialog-controls { position: sticky; bottom: 0; align-items: center; margin: 12px -4px 0; padding: 12px 4px 18px; border-top: 1px solid var(--surface-line); background: var(--sheet); }
+.handoff .dialog-controls .button:first-child:not(:only-child) { margin-inline-end: auto; }
+.handoff .dialog-help:empty { display: none; }
+.handoff summary { cursor: pointer; font-weight: 650; font-size: .9rem; }
+.handoff-how { margin: 6px 0 12px; font-size: .88rem; }
+.handoff-how p { margin-block: 6px; line-height: 1.55; }
+.handoff-versions, .handoff-pair-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto auto; align-items: end; gap: 10px; min-width: 0; border: 0; padding: 0; margin: 0; }
+.handoff :is(.field-label, .title-input) { min-width: 0; gap: 4px; }
+.handoff .title-input { font-size: .9rem; min-height: 36px; padding-block: 6px; }
+.handoff-results { margin-top: 14px; }
+.handoff-summary { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 10px 12px; border-radius: 9px; background: var(--tint); font-weight: 650; font-size: .88rem; }
+.handoff-pairing { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-block: 8px; }
+.handoff-pair { flex: 1 1 auto; min-width: 0; }
+.handoff-pair-options { padding-block: 8px; }
+.handoff-pairing:has(details[open]) { flex-direction: column; align-items: stretch; }
+.handoff-pairing:has(details[open]) > button { align-self: end; }
+.handoff-tools, .handoff-text-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: .84rem; font-variant-numeric: tabular-nums; }
+.handoff-tools .title-input { flex: 1 0 25%; width: 0; }
+.handoff-columns, .handoff-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(108px, .95fr) 202px; align-items: center; gap: 12px; padding: 10px 12px; }
+.handoff-columns { font-size: .85rem; font-weight: 650; }
+.handoff-list { margin: 0; padding: 0; list-style: none; max-height: clamp(174px, 31svh, 420px); overflow: auto; overscroll-behavior: contain; background: var(--field); border: 1px solid var(--input-border); border-radius: 10px; }
+.handoff-row { font-size: .9rem; }
+.handoff-row + .handoff-row { border-top: 1px solid var(--surface-line); }
+.handoff-row:hover, .handoff-row:focus-within { background: var(--tint); }
+.handoff-no-results { padding: 14px; }
+.handoff-cell small { display: block; margin-top: 3px; font-size: .82rem; color: var(--muted); }
+.handoff-state { font-size: .83rem; }
+.handoff-row-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 6px; }
+.handoff-text-tools { margin-top: 14px; }
+.handoff-text-tools .button:last-child { margin-inline-start: auto; }
+.handoff-panes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 14px; }
+.handoff-panes section:only-child { grid-column: 1 / -1; }
+.handoff-panes h3 { font-size: 1rem; }
+.handoff-caption, .handoff-location { margin-top: 6px; line-height: 1.5; font-size: .88rem; }
+.handoff-location { color: var(--muted); font-size: .84rem; }
+.handoff-prose { max-height: 45svh; overflow: auto; overscroll-behavior: contain; margin: 8px 0 0; padding: 12px; border-radius: 10px; border: 1px solid var(--input-border); background: var(--field); font: 1rem/1.75 var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.handoff-anchor { border-inline-start: 3px solid var(--accent); background: var(--tint); }
+.handoff-prose mark { color: var(--on-yellow); background: var(--yellow); }
+.handoff-prose em { color: var(--muted); }
+@media (max-width: 840px) {
+  .handoff-versions, .handoff-pair-options, .handoff-columns, .handoff-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .handoff-row-actions { grid-column: 1 / -1; justify-content: start; }
+  .handoff-state { grid-column: 1 / -1; }
+  .handoff-row { gap: 6px 12px; }
+  .handoff-list { max-height: 42svh; }
+}
+@media (max-width: 600px) {
+  .handoff .manage-form > h2 { margin-bottom: 10px; }
+  .handoff .dialog-help { font-size: .84rem; line-height: 1.48; }
+  .handoff-how { margin-block: 4px 8px; }
+  .handoff-columns { padding: 6px 10px; }
+  .handoff-list { max-height: none; overflow: visible; }
+  .handoff :is(button, select, input, [tabindex]) { scroll-margin-block-end: 78px; }
+  .handoff-panes { grid-template-columns: minmax(0, 1fr); }
+  .handoff-prose { max-height: 23svh; overscroll-behavior: auto; }
+  .handoff-tools .title-input { flex-basis: 44%; padding-inline: 8px; }
+  .handoff-tools span { text-align: center; }
+  .handoff-summary { font-size: .8rem; gap: 5px 12px; }
+  .handoff .dialog-controls { padding-block: 10px; }
+  .handoff .button-small { padding-inline: 8px; min-width: 0; }
+}

@@ -192,7 +192,7 @@ export function readingAnnotations(
     hideSelection(); closePopup()
     window.getSelection()?.removeAllRanges()
     const defaultInlineColor = themeInlineColor()
-    formDialog(document.body, {
+    dialog = formDialog(document.body, {
       title: t(item ? 'annotations.edit' : 'annotations.add'), action: t('annotations.save'),
       fields: fields(item, defaultInlineColor),
     }, async (form) => {
@@ -206,7 +206,6 @@ export function readingAnnotations(
       }
       await persist(item ? items.map((entry) => entry.id === item.id ? next : entry) : [...items, next], expected)
     })
-    dialog = document.body.lastElementChild as HTMLDialogElement
     dialog.classList.add('annotation-dialog')
     dialog.addEventListener('close', () => { dialog = undefined; hideSelection() }, { once: true })
   }
@@ -215,10 +214,9 @@ export function readingAnnotations(
     if (busy || dialog?.isConnected) return
     closePopup(); hideSelection()
     const expected = data.revision, items = data.items
-    formDialog(document.body, {
+    dialog = formDialog(document.body, {
       title: t('annotations.delete'), action: t('annotations.confirmDelete'), danger: true,
     }, async () => persist(items.filter((entry) => entry.id !== item.id), expected))
-    dialog = document.body.lastElementChild as HTMLDialogElement
     dialog.addEventListener('close', () => { dialog = undefined }, { once: true })
   }
 

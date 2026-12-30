@@ -13,8 +13,13 @@ export function chooseWorkType(title: string, signal: AbortSignal): Promise<Libr
   dialog.setAttribute('aria-label', title)
   for (const library of ['original', 'reference'] as const) {
     const option = button(workType(library), 'button button-primary mode-' + library, 'book')
+    const hint = element('span', 'type-hint', t(library === 'original' ? 'writing.firstOriginal' : 'writing.firstReference'))
+    hint.id = 'type-hint-' + crypto.randomUUID()
+    option.setAttribute('aria-describedby', hint.id)
     option.onclick = () => dialog.close(library)
-    types.append(option)
+    const row = element('div', 'type-choice')
+    row.append(option, hint)
+    types.append(row)
   }
   const cancel = button(t('common.cancel'), 'button button-quiet')
   cancel.onclick = () => dialog.close()

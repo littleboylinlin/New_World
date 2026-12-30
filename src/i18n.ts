@@ -89,6 +89,15 @@ function writeTauriPackCache(pack: LanguagePack) {
   } catch { /* Reading remains available when storage is full or disabled. */ }
 }
 
+// The website and /app/ share an origin. Only an explicit website choice
+// influences first launch. The app's own language always wins on later visits.
+function websiteLocale(): Locale | undefined {
+  for (const value of [new URLSearchParams(location.search).get('lang'), cached('nw-site-lang')]) {
+    if (value === 'zh') return 'zh-CN'
+    if (value === 'en') return 'en'
+  }
+}
+
 export async function initializeLanguage() {
   const desktop = window.newWorldDesktop
   if (desktop?.getLanguage) {
@@ -110,7 +119,7 @@ export async function initializeLanguage() {
     return
   }
   const saved = cached(preference)
-  const selected = isLocale(saved) ? saved : systemLocale(navigator.language)
+  const selected = isLocale(saved) ? saved : (!desktop && websiteLocale()) || systemLocale(navigator.language)
   usePack(await webPack(selected))
   if (!isLocale(saved)) {
     try { localStorage.setItem(preference, selected) } catch { /* The browser may disallow persistent storage. */ }

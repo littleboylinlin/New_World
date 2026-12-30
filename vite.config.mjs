@@ -21,6 +21,15 @@ const build = process.env.GITHUB_SHA || randomUUID()
 function versionFile() {
   return {
     name: 'version-file',
+    configureServer(server) {
+      // The offline retry probe needs the same build marker in a local dev session.
+      server.middlewares.use('/version.json', (request, response, next) => {
+        if (request.method !== 'GET') return next()
+        response.setHeader('Content-Type', 'application/json')
+        response.setHeader('Cache-Control', 'no-store')
+        response.end(JSON.stringify({ version, build }))
+      })
+    },
     generateBundle() {
       this.emitFile({ type: 'asset', fileName: 'version.json', source: `${JSON.stringify({ version, build })}\n` })
     },

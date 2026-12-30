@@ -44,7 +44,7 @@ export async function traceCaretMotion(page, action) {
   await caret(page).evaluate((node) => {
     const read = () => {
       const rect = node.getBoundingClientRect(), paper = node.parentElement.getBoundingClientRect()
-      return { x: rect.left - paper.left, y: rect.top - paper.top }
+      return { x: rect.left - paper.left, y: rect.top - paper.top, time: performance.now() }
     }
     const samples = []
     const observer = new MutationObserver(() => samples.push(read()))

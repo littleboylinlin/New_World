@@ -349,6 +349,8 @@ export class StorySceneError extends Error {
 
 export interface StoryRepair {
   scene: StoryScene
+  /** A best-effort reconstruction is a preview only. Never save over its source. */
+  problem?: StoryProblem
   /** Links dropped because an end no longer exists, or because they formed a loop. */
   removedEdges: number
   /** Objects other than cards that could not be read at all. */
@@ -356,6 +358,40 @@ export interface StoryRepair {
   /** Cards whose fields were brought back into shape; their content stays. */
   repairedCards: number
   changed: boolean
+}
+
+const upgradeCard = (card: StoryCard) => card && !Object.hasOwn(card, 'wholeBook') ? { ...card, wholeBook: false } : card
+function upgradeEndpoint(end: StoryEndpoint) {
+  if (plain(end) && keys(end, ['nodeId', 'side']) && line(end.nodeId)
+    && ['top', 'bottom', 'left', 'right'].some(side => side === end.side)) return { nodeId: end.nodeId }
+  return end
+}
+
+/** The same narrow migration runs when opening the canvas or transferring a work. */
+function upgradeStoryScene(scene: StoryScene, recycled?: ReadonlySet<string>): StoryScene {
+  if (!Array.isArray(scene?.nodes) || !Array.isArray(scene.edges)) return scene
+  const nodes = scene.nodes.map(node => node?.kind === 'card' ? upgradeCard(node) : node)
+  let edges = scene.edges.map(edge => {
+    if (!edge) return edge
+    const from = upgradeEndpoint(edge.from), to = upgradeEndpoint(edge.to)
+    if (from === edge.from && to === edge.to && Object.hasOwn(edge, 'bend')) return edge
+    return { ...edge, from, to, ...(!Object.hasOwn(edge, 'bend') ? { bend: 0 } : {}) }
+  })
+  // Only the fixed-side canvas left empty orphan arrows behind. Keep labels,
+  // references and links to cards which can still come back from the trash.
+  if (scene.edges.some(edge => edge && !Object.hasOwn(edge, 'bend')) && edges.every(isEdge)) {
+    const present = new Set(nodes.map(node => node?.id))
+    const referenced = new Set(edges.flatMap(storyEndRefs))
+    const missing = (end: StoryEndpoint) => isNodeEnd(end) && !present.has(end.nodeId) && !recycled?.has(end.nodeId)
+    edges = edges.filter((edge, i) => {
+      const old = scene.edges[i]
+      const fixedSide = !Object.hasOwn(old, 'bend') && (Object.hasOwn(old.from, 'side') || Object.hasOwn(old.to, 'side'))
+      return !fixedSide || edge.name !== '' || referenced.has(edge.id) || !(missing(edge.from) || missing(edge.to))
+    })
+  }
+  if (edges.length === scene.edges.length && edges.every((edge, i) => edge === scene.edges[i])
+    && nodes.every((node, i) => node === scene.nodes[i])) return scene
+  return { ...scene, nodes, edges }
 }
 
 const finite = (value: unknown, fallback: number, min: number, max: number) => typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback
@@ -404,12 +440,19 @@ function repairEnd(value: unknown): StoryEndpoint | undefined {
   if (typeof value.x === 'number' && typeof value.y === 'number' && validPosition(value)) return { x: value.x, y: value.y }
 }
 
-/**
- * Brings a stored scene up to the current format without losing cards. Links in the previous format
- * are converted; links whose ends are gone (not on the board and not a card in the recycle bin), or
- * that loop, are dropped. Other unreadable objects are dropped too, and counted.
- */
+/** Opening a valid canvas must not prune unresolved references. Only a
+ * damaged scene needs the best-effort reconstruction below. */
 export function repairStoryScene(value: unknown, options: { trashedCards?: ReadonlySet<string>; untitled: string }): StoryRepair {
+  const original = value as StoryScene
+  const upgraded = upgradeStoryScene(original, options.trashedCards)
+  const problem = storySceneProblem(upgraded)
+  if (!problem) {
+    return {
+      scene: upgraded, changed: upgraded !== original, removedNodes: 0,
+      repairedCards: upgraded.nodes.filter((node, i) => node !== original.nodes[i]).length,
+      removedEdges: original.edges.length - upgraded.edges.length,
+    }
+  }
   const raw = plain(value) ? value : {}
   const ids = new Set<string>()
   const claim = (id: string) => { if (ids.has(id)) return false; ids.add(id); return true }
@@ -461,7 +504,7 @@ export function repairStoryScene(value: unknown, options: { trashedCards?: Reado
     removedEdges += before - edges.length
   }
   const scene = { nodes, edges, tags }
-  return { scene, removedEdges, removedNodes, repairedCards, changed: canonical(scene) !== canonical({ nodes: raw.nodes, edges: raw.edges, tags: raw.tags }) }
+  return { scene, problem, removedEdges, removedNodes, repairedCards, changed: canonical(scene) !== canonical({ nodes: raw.nodes, edges: raw.edges, tags: raw.tags }) }
 }
 
 export function isStoryView(value: unknown): value is StoryView {
@@ -521,34 +564,49 @@ export function validStoryRows(boards: unknown, books: Book[], chapters: Chapter
   })
 }
 
-interface StoryRows<E> { boards: StoryBoard[]; trash: E[] }
-/**
- * Repairs every stored board and recycled card or work before an export, so one board left over from an
- * earlier build never blocks a backup or project file. Links to cards in the recycle bin are kept.
- */
-export function repairStoryRows<E extends { kind: string; library: string; bookId: string; storyBoard?: StoryBoard; storyCard?: StoryCard }>(
-  boards: StoryBoard[], trash: E[], untitled: string,
-): StoryRows<E> {
+type RecycledStory = StoryWork & { storyBoard?: StoryBoard; storyCard?: StoryCard }
+
+function mapStoryRows<E extends RecycledStory>(
+  boards: StoryBoard[], trash: E[],
+  scene: (value: StoryScene, recycled?: ReadonlySet<string>) => StoryScene,
+  card: (value: StoryCard) => StoryCard,
+) {
   const trashed = new Map<string, Set<string>>()
-  for (const entry of trash) if (entry.storyCard) {
-    const key = JSON.stringify([entry.library, entry.bookId])
+  for (const entry of trash) if (entry?.storyCard) {
+    const key = storyWorkKey(entry)
     trashed.set(key, (trashed.get(key) ?? new Set()).add(entry.storyCard.id))
   }
-  const fix = (board: StoryBoard): StoryBoard => {
-    if (!plain(board) || !plain(board.scene)) return board
-    const repair = repairStoryScene(board.scene, { trashedCards: trashed.get(JSON.stringify([board.library, board.bookId])), untitled })
-    return repair.changed ? { ...board, scene: repair.scene } : board
+  const board = (row: StoryBoard) => {
+    if (!row?.scene) return row
+    const updated = scene(row.scene, trashed.get(storyWorkKey(row)))
+    return updated === row.scene ? row : { ...row, scene: updated }
   }
   return {
-    boards: boards.map(fix),
-    trash: trash.map((entry) => {
-      if (entry.storyBoard) return { ...entry, storyBoard: fix(entry.storyBoard) }
-      if (entry.storyCard && !isStoryCard(entry.storyCard)) {
-        const card = entry.storyCard as unknown as Record<string, unknown>
-        return { ...entry, storyCard: repairCard(card, new Set(listOf(card.tagIds)?.filter(line) ?? []), untitled) }
-      }
-      return entry
-    }),
+    boards: boards.map(board),
+    trash: trash.map(entry => entry?.storyBoard ? { ...entry, storyBoard: board(entry.storyBoard) }
+      : entry?.storyCard ? { ...entry, storyCard: card(entry.storyCard) } : entry),
   }
 }
 
+/** Archives only translate the known previous schema and validate the result. */
+export function upgradeBackupStories<E extends RecycledStory>(boards: StoryBoard[], trash: E[]) {
+  return mapStoryRows(boards, trash, upgradeStoryScene, upgradeCard)
+}
+
+/** A damaged board can be reconstructed for inspection, but its reconstruction
+ * must not replace the stored source or become a supposedly complete project. */
+export function repairStoryRows<E extends RecycledStory>(boards: StoryBoard[], trash: E[], untitled: string) {
+  let complete = true
+  const rows = mapStoryRows(boards, trash, (scene, trashedCards) => {
+    const repair = repairStoryScene(scene, { trashedCards, untitled })
+    if (repair.problem) complete = false
+    return repair.scene
+  }, stored => {
+    const upgraded = upgradeCard(stored)
+    if (isStoryCard(upgraded)) return upgraded
+    complete = false
+    const card = stored as unknown as Record<string, unknown>
+    return repairCard(card, new Set(listOf(card.tagIds)?.filter(line) ?? []), untitled)
+  })
+  return { ...rows, complete }
+}

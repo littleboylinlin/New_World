@@ -220,6 +220,13 @@ test('今天/即将到来/以后分视图、作品完成进度饼图、搜索、
   // Right-click row opens context menu; moving to Tomorrow shifts task to Upcoming.
   await row(page, second.id).click({ button: 'right' })
   const ctxMenu = page.getByRole('menu', { name: '更多操作', exact: true })
+  const sourceButton = row(page, second.id).locator('.task-more-btn')
+  await expect(sourceButton).toHaveAttribute('aria-expanded', 'true')
+  await page.keyboard.press('Escape')
+  await expect(ctxMenu).toHaveCount(0)
+  await expect(sourceButton).toHaveAttribute('aria-expanded', 'false')
+  await expect(sourceButton).toBeFocused()
+  await page.keyboard.press('Enter')
   await ctxMenu.getByRole('menuitem', { name: '明天', exact: true }).click()
   await expect(page.getByRole('button', { name: '第二项今日', exact: true })).toHaveCount(0)
 

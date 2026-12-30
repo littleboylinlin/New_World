@@ -1,0 +1,53 @@
+.manage-dialog.chapter-map { width: min(1100px, calc(100% - 24px)); overscroll-behavior: contain; }
+.map-header, .map-nav, .map-filters { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.map-header {
+  justify-content: space-between; padding: 14px 20px; border-bottom: 1px solid var(--surface-line-strong);
+  position: sticky; z-index: 2; top: 0; background: var(--sheet);
+}
+.map-header > div { min-width: 0; flex: 1; }
+.map-header h2 { font-size: 1.2rem; font-weight: 800; overflow-wrap: anywhere; }
+.map-header p { margin: 4px 0 0; color: var(--muted); font-size: .9rem; line-height: 1.5; overflow-wrap: anywhere; }
+.map-content { padding: 16px 20px; }
+.map-content [hidden] { display: none; }
+.map-filters .title-input { width: auto; flex: 1 1 185px; max-width: 100%; font-size: .89rem; }
+.map-names { display: flex; align-items: center; gap: 7px; cursor: pointer; font-size: .87rem; line-height: 1.45; }
+.map-names input { width: 18px; height: 18px; accent-color: var(--accent); flex: none; }
+.map-nav { margin-block: 12px; gap: 8px; }
+.map-nav .title-input { flex: 1 1 160px; max-width: min(100%, 325px); margin-inline-start: auto; text-overflow: ellipsis; font-size: .88rem; }
+.map-row-nav { justify-content: center; }
+.map-arrow { display: grid; place-items: center; width: 36px; height: 36px; cursor: pointer; border: 1px solid var(--input-border); border-radius: 8px; color: var(--ink); background: var(--field); }
+.map-arrow svg { width: 18px; height: 18px; }
+.map-arrow:disabled { opacity: .45; cursor: default; }
+.map-range { font-variant-numeric: tabular-nums; text-align: center; color: var(--muted); font-size: .89rem; }
+.map-table-wrap { overflow: auto; max-height: 47dvh; border: 1px solid var(--surface-line-strong); border-radius: 12px; scroll-padding-top: 78px; }
+.map-table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: .86rem; line-height: 1.4; text-align: center; }
+.map-table :is(th,td) { padding: 6px; overflow-wrap: anywhere; border-bottom: 1px solid var(--surface-line); border-inline-end: 1px solid var(--surface-line); }
+.map-table :is(th,td):last-child { border-inline-end: none; }
+.map-table tbody tr:last-child > * { border-bottom: none; }
+.map-table th:first-child { width: min(33%, 140px); text-align: start; }
+.map-table th { padding: 8px; background: var(--surface-card); font-weight: 770; }
+.map-table thead th { position: sticky; top: 0; z-index: 1; background: var(--surface-well); }
+.map-table thead th[aria-current] { background: var(--yellow); color: var(--on-yellow); }
+.map-header p, .map-table thead th strong, .map-mark span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.map-table td { color: var(--muted); background: var(--sheet); }
+.map-table tbody th strong { display: block; }
+.map-last { color: var(--muted); background: none; border: 0; text-align: start; min-height: 30px; padding: 3px 0; font-size: .8rem; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
+.map-mark { display: grid; align-content: center; min-height: 40px; width: 100%; border: 1px solid var(--surface-line); border-radius: 7px; color: var(--ink); background: var(--tint-blue); font-size: .83rem; padding: 6px; overflow-wrap: anywhere; }
+.map-mark[data-kind="clue"] { background: var(--tint-red); }
+.map-mark span { margin-top: 3px; font-size: .81rem; }
+.map-mark:hover, .map-arrow:enabled:hover { background: var(--menu-hover); }
+.map-none { text-align: center; padding: 24px 0; line-height: 1.7; overflow-wrap: anywhere; color: var(--muted); }
+.map-none .button { margin-top: 12px; }
+.chapter-map :is(button,input,select):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+@media (max-width: 550px) {
+  .map-content, .map-header { padding: 12px; }
+  .map-header h2 { font-size: 1.05rem; }
+  .map-nav { justify-content: space-between; }
+  .map-nav .title-input { max-width: none; }
+  .map-table th:first-child { width: 40%; }
+  .map-table-wrap { max-height: none; }
+}
+@media (max-height: 450px) {
+  .map-header { position: static; }
+  .map-table-wrap { max-height: none; }
+}

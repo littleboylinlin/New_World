@@ -116,3 +116,39 @@ test.describe('中文系统', () => {
     expect(requests).toEqual(['zh-CN'])
   })
 })
+
+test.describe('官网入口语言', () => {
+  for (const [browserLocale, site, selected] of [['en-US', 'zh', 'zh-CN'], ['zh-CN', 'en', 'en']]) {
+    test.describe(browserLocale, () => {
+      test.use({ locale: browserLocale })
+      test('首次继承官网手选，后续应用偏好优先 @webkit', async ({ page }) => {
+        const requests = languageRequests(page)
+        await page.addInitScript((value) => localStorage.setItem('nw-site-lang', value), site)
+        await page.goto('/')
+        await expect.poll(() => page.evaluate(() => localStorage.getItem('new-world:language'))).toBe(selected)
+        await expect(page.locator('html')).toHaveAttribute('lang', selected)
+        expect(requests).toEqual([selected])
+        await page.goto('/?lang=' + (site === 'zh' ? 'en' : 'zh'))
+        await expect(page.locator('#main')).toBeVisible()
+        await expect(page.locator('html')).toHaveAttribute('lang', selected)
+        expect(requests).toEqual([selected])
+      })
+    })
+  }
+
+  test('官网链接在无有效站点缓存时也能指定第一次显示的语言', async ({ page }) => {
+    const requests = languageRequests(page)
+    await page.addInitScript(() => localStorage.setItem('nw-site-lang', 'unsupported'))
+    await page.goto('/?lang=zh')
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('new-world:language'))).toBe('zh-CN')
+    expect(requests).toEqual(['zh-CN'])
+  })
+
+  test('未知官网语言按系统回退，永远只取已支持的语言包', async ({ page }) => {
+    const requests = languageRequests(page)
+    await page.addInitScript(() => localStorage.setItem('nw-site-lang', 'unsupported'))
+    await page.goto('/?lang=fr')
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('new-world:language'))).toBe('en')
+    expect(requests).toEqual(['en'])
+  })
+})

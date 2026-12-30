@@ -1,5 +1,7 @@
+import { countsCommitted } from './documents/count-cache'
 import { t } from './i18n'
 import { ConfirmStateConflictError, computeSourceDeleteFingerprint, computeWorkDeleteFingerprint } from './confirm-state'
+import { checkFileStorage, storeImportedBook, waitForImport } from './file-import-storage'
 import { fileFormat, maxImportSize } from './formats'
 import type { Format } from './formats'
 import type { ChapterRecord, DocumentContent, Edition } from './documents/model'
@@ -138,73 +140,83 @@ export const libraryStores = ['books', 'files', 'editions', 'chapters', 'trash',
 let connection: Promise<IDBDatabase> | undefined
 export const maxTitleLength = 255
 
+export function openLibrary(name: string, trialProof?: string) {
+  const request = indexedDB.open(name, 15)
+  request.onupgradeneeded = (event) => {
+    const db = request.result
+    if (trialProof) {
+      // Never use an existing database for a trial, even on an identifier collision.
+      if (event.oldVersion !== 0) { request.transaction!.abort(); return }
+      db.createObjectStore(trialProof)
+    }
+    if (event.oldVersion < 1) {
+      const books = db.createObjectStore('books', { keyPath: ['library', 'id'] })
+      books.createIndex('byLibrary', 'library')
+      books.createIndex('byLibraryDigest', ['library', 'digest'], { unique: true })
+      db.createObjectStore('files', { keyPath: ['library', 'id'] })
+    }
+    if (event.oldVersion < 2) {
+      const editions = db.createObjectStore('editions', { keyPath: ['library', 'bookId', 'id'] })
+      editions.createIndex('byBook', ['library', 'bookId'])
+      editions.createIndex('byName', ['library', 'bookId', 'name'], { unique: true })
+      const chapters = db.createObjectStore('chapters', { keyPath: ['library', 'bookId', 'editionId', 'id'] })
+      chapters.createIndex('byBook', ['library', 'bookId'])
+      chapters.createIndex('byEdition', ['library', 'bookId', 'editionId'])
+    }
+    if (event.oldVersion < 3) db.createObjectStore('trash', { keyPath: 'id' })
+    // Daily writing activity is global history, so it stays out of libraryStores and survives book deletion.
+    if (event.oldVersion < 4) db.createObjectStore('writingDays', { keyPath: 'date' })
+    // Ideas noted down for later, with or without a work they belong to.
+    if (event.oldVersion < 5) db.createObjectStore('ideas', { keyPath: 'id' })
+    if (event.oldVersion < 6) {
+      // Pre-edit chapter snapshots and persistent AI cumulative-loss baselines survive restarts.
+      const revisions = db.createObjectStore('revisions', { keyPath: 'id' })
+      revisions.createIndex('byChapter', ['library', 'bookId', 'editionId', 'chapterId'])
+      revisions.createIndex('byEdition', ['library', 'bookId', 'editionId'])
+      revisions.createIndex('byBook', ['library', 'bookId'])
+      const baselines = db.createObjectStore('aiBaselines', {
+        keyPath: ['clientId', 'library', 'bookId', 'editionId', 'chapterId'],
+      })
+      baselines.createIndex('byEdition', ['library', 'bookId', 'editionId'])
+      baselines.createIndex('byBook', ['library', 'bookId'])
+    }
+    if (event.oldVersion < 7) {
+      // Content-addressed compressed payloads deduplicate chapter snapshots across edits and restores.
+      db.createObjectStore('revisionBlobs', { keyPath: 'hash' })
+      // Pre-edit snapshots for ideas ensure AI note edits are recoverable and atomic.
+      const ideaRevisions = db.createObjectStore('ideaRevisions', { keyPath: 'id' })
+      ideaRevisions.createIndex('byIdea', 'ideaId')
+      ideaRevisions.createIndex('byBook', ['library', 'bookId'])
+    }
+    if (event.oldVersion < 8) {
+      // Project copies own independent source records even when the original bytes match.
+      // importBook still checks this index inside its serialized readwrite transaction.
+      const books = request.transaction!.objectStore('books')
+      books.deleteIndex('byLibraryDigest')
+      books.createIndex('byLibraryDigest', ['library', 'digest'])
+    }
+    if (event.oldVersion < 9) {
+      for (const name of taskStores) db.createObjectStore(name, { keyPath: 'id' })
+    }
+    if (event.oldVersion < 10) request.transaction!.objectStore('trash').createIndex('byDeletedAt', 'deletedAt')
+    // Writing styles for the AI, and which style each work uses by default. Backups carry them.
+    if (event.oldVersion < 11) db.createObjectStore('writingStyles', { keyPath: 'id' })
+    if (event.oldVersion < 12) request.transaction!.objectStore('trash').createIndex('byWorkKind', ['library', 'bookId', 'kind'])
+    if (event.oldVersion < 13) db.createObjectStore('storyBoards', { keyPath: ['library', 'bookId'] })
+    if (event.oldVersion < 14) db.createObjectStore('bookChats', { keyPath: 'id' }).createIndex('byBook', ['library', 'bookId'])
+    if (event.oldVersion < 15) {
+      const foreshadowing = db.createObjectStore('foreshadowing', { keyPath: ['library', 'bookId', 'id'] })
+      foreshadowing.createIndex('byBook', ['library', 'bookId'])
+    }
+  }
+  return request
+}
+
 export function openDatabase() {
   if (connection) return connection
   const opening = new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('new-world-library', 15)
+    const request = openLibrary('new-world-library')
     let blocked = false
-    request.onupgradeneeded = (event) => {
-      const db = request.result
-      if (event.oldVersion < 1) {
-        const books = db.createObjectStore('books', { keyPath: ['library', 'id'] })
-        books.createIndex('byLibrary', 'library')
-        books.createIndex('byLibraryDigest', ['library', 'digest'], { unique: true })
-        db.createObjectStore('files', { keyPath: ['library', 'id'] })
-      }
-      if (event.oldVersion < 2) {
-        const editions = db.createObjectStore('editions', { keyPath: ['library', 'bookId', 'id'] })
-        editions.createIndex('byBook', ['library', 'bookId'])
-        editions.createIndex('byName', ['library', 'bookId', 'name'], { unique: true })
-        const chapters = db.createObjectStore('chapters', { keyPath: ['library', 'bookId', 'editionId', 'id'] })
-        chapters.createIndex('byBook', ['library', 'bookId'])
-        chapters.createIndex('byEdition', ['library', 'bookId', 'editionId'])
-      }
-      if (event.oldVersion < 3) db.createObjectStore('trash', { keyPath: 'id' })
-      // Daily writing activity is global history, so it stays out of libraryStores and survives book deletion.
-      if (event.oldVersion < 4) db.createObjectStore('writingDays', { keyPath: 'date' })
-      // Ideas noted down for later, with or without a work they belong to.
-      if (event.oldVersion < 5) db.createObjectStore('ideas', { keyPath: 'id' })
-      if (event.oldVersion < 6) {
-        // Pre-edit chapter snapshots and persistent AI cumulative-loss baselines survive restarts.
-        const revisions = db.createObjectStore('revisions', { keyPath: 'id' })
-        revisions.createIndex('byChapter', ['library', 'bookId', 'editionId', 'chapterId'])
-        revisions.createIndex('byEdition', ['library', 'bookId', 'editionId'])
-        revisions.createIndex('byBook', ['library', 'bookId'])
-        const baselines = db.createObjectStore('aiBaselines', {
-          keyPath: ['clientId', 'library', 'bookId', 'editionId', 'chapterId'],
-        })
-        baselines.createIndex('byEdition', ['library', 'bookId', 'editionId'])
-        baselines.createIndex('byBook', ['library', 'bookId'])
-      }
-      if (event.oldVersion < 7) {
-        // Content-addressed compressed payloads deduplicate chapter snapshots across edits and restores.
-        db.createObjectStore('revisionBlobs', { keyPath: 'hash' })
-        // Pre-edit snapshots for ideas ensure AI note edits are recoverable and atomic.
-        const ideaRevisions = db.createObjectStore('ideaRevisions', { keyPath: 'id' })
-        ideaRevisions.createIndex('byIdea', 'ideaId')
-        ideaRevisions.createIndex('byBook', ['library', 'bookId'])
-      }
-      if (event.oldVersion < 8) {
-        // Project copies own independent source records even when the original bytes match.
-        // importBook still checks this index inside its serialized readwrite transaction.
-        const books = request.transaction!.objectStore('books')
-        books.deleteIndex('byLibraryDigest')
-        books.createIndex('byLibraryDigest', ['library', 'digest'])
-      }
-      if (event.oldVersion < 9) {
-        for (const name of taskStores) db.createObjectStore(name, { keyPath: 'id' })
-      }
-      if (event.oldVersion < 10) request.transaction!.objectStore('trash').createIndex('byDeletedAt', 'deletedAt')
-      // Writing styles for the AI, and which style each work uses by default. Backups carry them.
-      if (event.oldVersion < 11) db.createObjectStore('writingStyles', { keyPath: 'id' })
-      if (event.oldVersion < 12) request.transaction!.objectStore('trash').createIndex('byWorkKind', ['library', 'bookId', 'kind'])
-      if (event.oldVersion < 13) db.createObjectStore('storyBoards', { keyPath: ['library', 'bookId'] })
-      if (event.oldVersion < 14) db.createObjectStore('bookChats', { keyPath: 'id' }).createIndex('byBook', ['library', 'bookId'])
-      if (event.oldVersion < 15) {
-        const foreshadowing = db.createObjectStore('foreshadowing', { keyPath: ['library', 'bookId', 'id'] })
-        foreshadowing.createIndex('byBook', ['library', 'bookId'])
-      }
-    }
     request.onsuccess = () => {
       const db = request.result
       const disconnect = () => {
@@ -238,7 +250,10 @@ export function resultOf<T>(request: IDBRequest<T>): Promise<T> {
 
 export function committed(transaction: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
-    transaction.oncomplete = () => resolve()
+    transaction.oncomplete = () => {
+      try { countsCommitted(transaction) } catch { /* Statistics never decide if a save committed. */ }
+      resolve()
+    }
     transaction.onabort = () => reject(transaction.error ?? new Error(t('library.theLibraryOperationWasInterrupted')))
   })
 }
@@ -328,6 +343,30 @@ export async function setCover(library: LibraryId, id: string, image: Blob | nul
   return announced(done())
 }
 
+/** Only needed when none of the recent works are available. Stop at the
+ * first active root instead of loading a full library to choose an empty state. */
+export async function homeShelfState() {
+  const db = await openDatabase()
+  const tx = db.transaction('books')
+  const state = new Promise<'empty' | 'archived' | 'active'>((resolve, reject) => {
+    const scan = tx.objectStore('books').openCursor()
+    let archived = false
+    scan.onerror = () => reject(scan.error)
+    scan.onsuccess = () => {
+      const cursor = scan.result
+      if (!cursor) return resolve(archived ? 'archived' : 'empty')
+      const book = cursor.value as Book
+      if (!book.workId) {
+        if (!book.archivedAt) return resolve('active')
+        archived = true
+      }
+      cursor.continue()
+    }
+  })
+  const [result] = await Promise.all([state, committed(tx)])
+  return result
+}
+
 export async function listBooks(library: LibraryId): Promise<Book[]> {
   const db = await openDatabase()
   const index = db.transaction('books').objectStore('books').index('byLibrary')
@@ -349,14 +388,16 @@ export async function readBook(library: LibraryId, id: string) {
   return { book, blob: file.blob }
 }
 
-export async function importBook(library: LibraryId, file: File, workId?: string) {
+export async function importBook(library: LibraryId, file: File, workId?: string, signal?: AbortSignal) {
   const format = fileFormat(file.name)
   if (!format) throw new Error(t('library.thisFileExtensionIsNotSupportedForImport'))
   if (file.size === 0) throw new Error(t('library.theFileIsEmpty'))
   if (file.size > maxImportSize) throw new Error(t('library.aSingleFileCannotExceed128Mib'))
   if (!globalThis.crypto?.subtle) throw new Error(t('store.openNewWorldOverHttpsOrOnLocalhost'))
 
-  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()))
+  await checkFileStorage(signal)
+  const bytes = await waitForImport(file.arrayBuffer(), signal)
+  const hash = new Uint8Array(await waitForImport(crypto.subtle.digest('SHA-256', bytes), signal))
   const digest = Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join('')
   const book: ImportedBook = {
     library, format, digest, workId,
@@ -367,28 +408,8 @@ export async function importBook(library: LibraryId, file: File, workId?: string
     importedAt: Date.now(),
   }
 
-  const db = await openDatabase()
-  const tx = db.transaction(['books', 'files'], 'readwrite', { durability: 'strict' })
-  const books = tx.objectStore('books')
-  const files = tx.objectStore('files')
-  const parent = workId ? books.get([library, workId]) : undefined
-  const existing = books.index('byLibraryDigest').get([library, digest])
-  let duplicate: Book | undefined
-  let invalidParent = false
-  existing.onsuccess = () => {
-    if (parent && (library !== 'reference' || !parent.result || parent.result.workId)) {
-      invalidParent = true
-      return
-    }
-    duplicate = existing.result
-    if (!duplicate) {
-      books.add(book)
-      files.add({ library, id: book.id, blob: file } satisfies BookFile)
-    }
-  }
-  await committed(tx)
-  if (invalidParent) throw new Error(t('library.theContinuationProjectHasBeenRemoved'))
-  return duplicate ? { book: duplicate, duplicate: true } : { book, duplicate: false }
+  const db = await waitForImport(openDatabase(), signal)
+  return storeImportedBook(db, book, file, signal)
 }
 
 export async function renameBook(library: LibraryId, id: string, value: string) {
@@ -437,6 +458,12 @@ export async function saveWorkInformation(book: Book, title: string, metadata?: 
   return saved
 }
 
+// Older clients could write an edition directly on a secondary source.
+// Queue both index checks inside the caller's snapshot, before its last read.
+export function sourceDraftCounts(tx: IDBTransaction, library: LibraryId, id: string) {
+  return ['editions', 'chapters'].map(name => tx.objectStore(name).index('byBook').count([library, id]))
+}
+
 // Deleting moves a work and its owned records to the trash in one transaction.
 export async function deleteBook(library: LibraryId, id: string, expectedFingerprint?: string) {
   const db = await openDatabase()
@@ -454,19 +481,21 @@ export async function deleteBook(library: LibraryId, id: string, expectedFingerp
   members.onsuccess = step(() => {
     const owned: Book[] = members.result.filter((book: Book) => book.id === id || book.workId === id)
     const root = owned.find((book) => book.id === id)
-    if (!root) {
+    if (!root || root.workId) {
       if (expectedFingerprint !== undefined) throw new ConfirmStateConflictError(conflictMsg)
       throw new Error(t('store.thisWorkHasBeenRemovedFromTheLibrary'))
     }
     const entry = trashEntry('book', library, id, root.title)
     entry.books = owned
     // Requests on one transaction finish in order, so the last read sees every earlier result.
+    const sourceDrafts = owned.flatMap(book => book.workId ? sourceDraftCounts(tx, library, book.id) : [])
     const storedFiles = owned.map((book) => files.get([library, book.id]))
     const storedEditions = editions.index('byBook').getAll(key)
     const storedChapters = chapters.index('byBook').getAll(key)
     const storedBoard = boards.get(key)
     const storedForeshadowing = foreshadowing.index('byBook').getAll(key)
     storedForeshadowing.onsuccess = step(() => {
+      if (sourceDrafts.some(check => check.result)) throw new Error(t('continuation.legacyProtected'))
       if (owned.some((book, i) => book.format !== 'draft' && !storedFiles[i].result)) {
         throw new Error(t('library.theOriginalFileForThisWorkIsMissing'))
       }
@@ -503,12 +532,15 @@ export async function deleteBook(library: LibraryId, id: string, expectedFingerp
 
 export async function removeWorkOriginal(workId: string, id: string, expectedFingerprint?: string) {
   const db = await openDatabase()
-  const tx = db.transaction(['books', 'files', 'trash'], 'readwrite', { durability: 'strict' })
+  const tx = db.transaction(['books', 'files', 'editions', 'chapters', 'trash'], 'readwrite', { durability: 'strict' })
   const books = tx.objectStore('books')
   const files = tx.objectStore('files')
   const key = ['reference', id]
   const { step, done } = writing<TrashEntry>(tx)
   const conflictMsg = 'Work source changed before confirmation completed; nothing was removed.'
+  // The first original shares its ID with the project. Removing just its
+  // file leaves the parent record and its drafts intact.
+  const sourceDrafts = id === workId ? [] : sourceDraftCounts(tx, 'reference', id)
   const request = books.get(key)
   const stored = files.get(key)
   stored.onsuccess = step(() => {
@@ -518,6 +550,7 @@ export async function removeWorkOriginal(workId: string, id: string, expectedFin
       throw new Error(t('library.thisSourceHasBeenRemoved'))
     }
     if (!stored.result) throw new Error(t('library.theOriginalFileForThisWorkIsMissing'))
+    if (sourceDrafts.some(check => check.result)) throw new Error(t('continuation.legacyProtected'))
     if (expectedFingerprint !== undefined && computeSourceDeleteFingerprint(workId, book) !== expectedFingerprint) {
       throw new ConfirmStateConflictError(conflictMsg)
     }

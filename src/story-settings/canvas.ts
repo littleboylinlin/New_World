@@ -5,7 +5,7 @@ import { canvasToast, cardDetails, inlineEditor } from './canvas-overlays'
 import type { InlineEditor } from './canvas-overlays'
 import {
   bendThrough, bindingDistance, bounds, center, clamp, contains, curveAt, curveTangent, distance, freeBend, nearestOnCurve,
-  lassoPick, overlaps, pathData, placeBeside, rectDistance, selectedNodes, snapDistance, snapRect, storyEdgePaths, worldPoint,
+  lassoPick, overlaps, pathData, placeBeside, rectDistance, selectedNodes, snapDistance, snapRect, storyEdgePath, storyEdgePaths, worldPoint,
 } from './geometry'
 import { zoomAt as zoomAtPoint } from './geometry'
 import type { EdgePath, Guide } from './geometry'
@@ -57,7 +57,6 @@ type Drag =
 
 const touchSlop = 9
 const doubleTapDelay = 500
-const draftId = 'story-draft-arrow'
 const minSize = { card: { width: 96, height: 44 }, other: { width: 40, height: 32 } }
 const cardSize = { width: 168, height: 60 }
 const peekDelay = 350
@@ -71,6 +70,8 @@ export function storyCanvas(options: CanvasOptions) {
   surface.setAttribute('role', 'region')
   surface.setAttribute('aria-label', t('story.canvas'))
   surface.tabIndex = 0
+  const grid = element('div', 'story-grid')
+  grid.setAttribute('aria-hidden', 'true')
   const world = element('div', 'story-world')
   const groups = element('div', 'story-group-layer')
   const edgesLayer = svg('svg', { class: 'story-edge-layer', width: 1, height: 1 })
@@ -91,7 +92,7 @@ export function storyCanvas(options: CanvasOptions) {
   const hint = element('p', 'story-canvas-hint')
   marquee.hidden = true
   world.append(groups, edgesLayer, nodesLayer)
-  surface.append(world, controls, marquee, lasso, hint)
+  surface.append(grid, world, controls, marquee, lasso, hint)
   const toast = canvasToast(surface)
   const peek = element('div', 'story-peek')
   peek.setAttribute('role', 'tooltip')
@@ -116,6 +117,9 @@ export function storyCanvas(options: CanvasOptions) {
   let moved = false
   let space = false
   let ghost = new Map<string, Rect>()
+  // An imported board could have an ID equal to a fixed preview string.
+  const draftId = crypto.randomUUID()
+  let highlighted: Element | undefined
   let drafts = new Map<string, StoryEdge>()
   let guides: Guide[] = []
   let bindTarget: Target | undefined
@@ -161,13 +165,18 @@ export function storyCanvas(options: CanvasOptions) {
   function paintView() {
     world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`
     const cell = 24 * view.zoom
-    surface.style.backgroundSize = `${cell}px ${cell}px`
-    surface.style.backgroundPosition = `${view.x % cell}px ${view.y % cell}px`
-    surface.style.setProperty('--story-inverse-zoom', String(1 / view.zoom))
-    surface.style.setProperty('--story-zoom', String(view.zoom))
-    surface.dataset.zoom = String(view.zoom)
-    surface.toggleAttribute('data-far', view.zoom < .55)
-    if (paintedZoom !== view.zoom) paintEdges()
+    // Move a viewport-sized grid instead of repainting the gradient at every
+    // pointer sample. One extra tile per side covers both signs of the remainder.
+    grid.style.transform = `translate3d(${view.x % cell}px, ${view.y % cell}px, 0)`
+    if (paintedZoom !== view.zoom) {
+      grid.style.inset = `-${cell}px`
+      grid.style.backgroundSize = `${cell}px ${cell}px`
+      surface.style.setProperty('--story-inverse-zoom', String(1 / view.zoom))
+      surface.style.setProperty('--story-zoom', String(view.zoom))
+      surface.dataset.zoom = String(view.zoom)
+      surface.toggleAttribute('data-far', view.zoom < .55)
+      paintEdges()
+    }
     paintControls()
   }
 
@@ -206,14 +215,15 @@ export function storyCanvas(options: CanvasOptions) {
 
   function paintEdges() {
     paintedZoom = view.zoom
-    paths = storyEdgePaths({ ...scene, edges: liveEdges() }, rectOf)
+    const edges = liveEdges()
+    paths = storyEdgePaths({ ...scene, edges }, rectOf)
     edgeGroups.clear()
     const width = lineWidth(), head = headLength(), size = labelSize()
     const hit = (coarse.matches ? 30 : 16) / view.zoom
     const items: SVGElement[] = []
     const maskItems: SVGElement[] = []
     const editing = editor?.id
-    for (const edge of liveEdges()) {
+    for (const edge of edges) {
       const path = paths.get(edge.id)
       if (!path) continue
       const group = svg('g', { 'data-edge-id': edge.id, class: 'story-edge' })
@@ -265,11 +275,33 @@ export function storyCanvas(options: CanvasOptions) {
   }
 
   function paintBindTarget() {
-    for (const node of nodesLayer.querySelectorAll('.story-bind-target')) node.classList.remove('story-bind-target')
-    for (const node of groups.querySelectorAll('.story-bind-target')) node.classList.remove('story-bind-target')
-    if (!bindTarget) return
-    if ('nodeId' in bindTarget) nodes.get(bindTarget.nodeId)?.classList.add('story-bind-target')
-    else edgeGroups.get(bindTarget.edgeId)?.classList.add('story-bind-target')
+    const next = !bindTarget ? undefined
+      : 'nodeId' in bindTarget ? nodes.get(bindTarget.nodeId) : edgeGroups.get(bindTarget.edgeId)
+    if (highlighted === next) return
+    highlighted?.classList.remove('story-bind-target')
+    next?.classList.add('story-bind-target')
+    highlighted = next
+  }
+
+  // A fresh forward arrow has no label or dependants. During edge scrolling,
+  // move only its tip and shaft, retaining existing SVG nodes and text masks.
+  // A zoom, node edit, existing edge move or scene replacement still repaints
+  // the whole graph because those changes can affect other paths.
+  function paintDraft(arrow: StoryEdge) {
+    const group = edgeGroups.get(draftId)
+    const path = storyEdgePath(arrow, id => {
+      const node = nodeById(id)
+      return node && rectOf(node)
+    }, id => paths.get(id))
+    if (!group || !path) return paintEdges()
+    paths.set(draftId, path)
+    const d = pathData(path)
+    const head = headLength()
+    group.querySelector('.story-hit')!.setAttribute('d', d)
+    group.querySelector('.story-halo')!.setAttribute('d', d)
+    group.querySelector('.story-line')!.setAttribute('d', pathData(path, 0, head * .7))
+    group.querySelector('.story-head')!.setAttribute('d', arrowHead(path.to, curveTangent(path, 1), head))
+    paintBindTarget()
   }
 
   function paintGeometry() {
@@ -356,7 +388,7 @@ export function storyCanvas(options: CanvasOptions) {
         }
       }
     }
-    controls.replaceChildren(...items)
+    if (items.length || controls.childElementCount) controls.replaceChildren(...items)
     framedFor = framed
     if (!active) options.layout()
   }
@@ -720,8 +752,9 @@ export function storyCanvas(options: CanvasOptions) {
       const draft = drafts.get(draftId)!
       const fromNode = isNodeEnd(draft.from) ? draft.from.nodeId : undefined
       bindTarget = free ? undefined : targetAt(at, { node: fromNode })
-      drafts.set(draftId, { ...draft, to: endFor(at, bindTarget) })
-      paintEdges()
+      const next = { ...draft, to: endFor(at, bindTarget) }
+      drafts.set(draftId, next)
+      paintDraft(next)
     } else if (drag.kind === 'end') {
       const edge = drafts.get(drag.edge.id) ?? drag.edge
       const other = drag.which === 'from' ? edge.to : edge.from

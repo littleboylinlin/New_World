@@ -1,8 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { bendThrough, bindingGap, borderPoint, freeBend, lassoPick, pointInPolygon, snapRect, storyEdgePaths } from '../../src/story-settings/geometry.ts'
-import { blankStoryCard, defaultStoryColor, emptyStoryBoard, isStoryCard, isStoryScene, matchesStoryCard, repairStoryRows, repairStoryScene, storyCardApplies, storySceneProblem, storyStateAt, uniqueAliases, validStoryRows } from '../../src/story-settings/model.ts'
+import { bendThrough, bindingGap, borderPoint, freeBend, lassoPick, pointInPolygon, snapRect, storyEdgePath, storyEdgePaths } from '../../src/story-settings/geometry.ts'
+import { blankStoryCard, defaultStoryColor, emptyStoryBoard, isStoryCard, isStoryScene, matchesStoryCard, repairStoryRows, repairStoryScene, storyCardApplies, storySceneProblem, storyStateAt, uniqueAliases, upgradeBackupStories, validStoryRows } from '../../src/story-settings/model.ts'
 
 const { isStorySettingsRoute, isTrustedSecondaryRenderer } = createRequire(import.meta.url)('../../desktop/ipc-guard.cjs')
 const node = (id, name) => ({ ...blankStoryCard(), id, name, kind: 'card', x: 12, y: 4, width: 210, height: 127 })
@@ -85,6 +85,25 @@ test('Electron accepts chapter context on the work route and limits secondary IP
   assert.equal(isTrustedSecondaryRenderer({ ...event, senderFrame: { url: frame.url } }, appUrl, windows), false)
 })
 
+test('live arrow preview uses the committed outline and curve, and drops unavailable targets', () => {
+  const keeper = { ...node('keeper', '守灯人'), x: 450, y: 110 }
+  const old = { ...relation('old', { x: 300, y: 600 }, { x: 100, y: 0 }), bend: 35 }
+  const board = { tags: [], nodes: [keeper], edges: [old] }
+  const saved = storyEdgePaths(board)
+  const oldPath = saved.get('old')
+  const preview = draft => storyEdgePath(draft, id => id === keeper.id ? keeper : undefined, id => saved.get(id))
+  for (const to of [{ x: 20, y: 70 }, { edgeId: 'old', at: .35 }]) {
+    const draft = relation('moving', to)
+    const rendered = storyEdgePaths({ ...board, edges: [...board.edges, draft] }).get('moving')
+    assert.ok(rendered)
+    assert.deepEqual(preview(draft), rendered)
+  }
+  assert.equal(preview(relation('moving', { edgeId: 'gone', at: .5 })), undefined)
+  assert.equal(preview(relation('moving', { nodeId: 'gone' })), undefined)
+  assert.equal(saved.size, 1)
+  assert.equal(saved.get('old'), oldPath)
+})
+
 test('arrow ends glue to the outline facing the other end, follow resizes and spread parallel arrows apart', () => {
   const a = { ...node('a', '甲'), x: 0, y: 0, width: 100, height: 50 }
   const b = { ...node('b', '乙'), x: 300, y: 0, width: 100, height: 50 }
@@ -155,6 +174,90 @@ test('boards saved by the previous canvas build load in the current format witho
   assert.equal(isStoryScene(rows.boards[0].scene), true)
   assert.ok(rows.boards[0].scene.edges.some(({ id }) => id === 'toTrash'))
   assert.equal(isStoryCard(rows.trash[0].storyCard), true)
+})
+
+test('backup upgrades keep detached relationships and only translate the previous canvas schema', () => {
+  const owner = { library: 'original', bookId: 'root' }
+  const board = emptyStoryBoard(owner)
+  board.scene.nodes.push(node('keeper', '守灯人'))
+  board.scene.edges.push({ ...relation('lost', { nodeId: 'gone' }), name: '约定的日期' })
+  assert.equal(validStoryRows([board], [{ library: owner.library, id: owner.bookId }], [], []), true)
+  const current = structuredClone(board)
+  assert.deepEqual(upgradeBackupStories([board], []), { boards: [current], trash: [] })
+  const old = structuredClone(current)
+  delete old.scene.nodes[0].wholeBook
+  delete old.scene.edges[0].bend
+  old.scene.edges[0].from.side = 'right'
+  old.scene.edges[0].to.side = 'left'
+  const snapshot = structuredClone(old)
+  assert.deepEqual(upgradeBackupStories([old], [{ ...owner, storyBoard: old }, { ...owner, storyCard: old.scene.nodes[0] }]),
+    { boards: [current], trash: [{ ...owner, storyBoard: current }, { ...owner, storyCard: current.scene.nodes[0] }] })
+  assert.deepEqual(old, snapshot)
+  const damaged = structuredClone(current)
+  damaged.scene.nodes[0].states = [{ editionId: 'e', chapterId: 'c', text: '原记录' }, { editionId: 'e', chapterId: 'c', text: '另一条记录' }]
+  damaged.scene.nodes.push({ ...node('memo', '旁注'), kind: 'text', text: '保留这行文字', height: 31 })
+  const upgraded = upgradeBackupStories([damaged], []).boards[0]
+  assert.deepEqual(upgraded, damaged)
+  assert.equal(isStoryScene(upgraded.scene), false)
+})
+
+test('only discard an empty orphan from the fixed-side canvas, preserving referenced and recycled ends', () => {
+  const owner = { library: 'original', bookId: 'root' }
+  const board = emptyStoryBoard(owner)
+  board.scene.nodes.push(node('keeper', '守灯人'))
+  const legacy = (id, nodeId) => {
+    const { bend, ...edge } = relation(id, { nodeId, side: 'left' }, { nodeId: 'keeper', side: 'right' })
+    return edge
+  }
+  board.scene.edges = [
+    legacy('discard', 'gone'), legacy('keep', 'missing'), legacy('toTrash', 'recycled'),
+    relation('pointsToKeep', { edgeId: 'keep', at: .5 }), relation('current', { nodeId: 'missing' }),
+  ]
+  const trash = [{ ...owner, storyCard: node('recycled', '船长') }]
+  const result = upgradeBackupStories([board], trash)
+  assert.deepEqual(result.boards[0].scene.edges.map(edge => edge.id), ['keep', 'toTrash', 'pointsToKeep', 'current'])
+  assert.deepEqual(result.trash, trash)
+})
+
+test('reopening and exporting a restored board preserve unresolved links and their dependants', () => {
+  const board = emptyStoryBoard({ library: 'original', bookId: 'root' })
+  board.scene.nodes.push(node('keeper', '守灯人'))
+  board.scene.edges.push(
+    { ...relation('one', { nodeId: 'gone' }), name: '旧约' },
+    { ...relation('two', { edgeId: 'gone-edge', at: .2 }), name: '何时生效' },
+    relation('three', { edgeId: 'one', at: .7 }),
+    relation('four', { nodeId: 'missing' }),
+  )
+  const options = { untitled: '未命名卡片' }
+  const restored = upgradeBackupStories([board], []).boards[0]
+  const opened = repairStoryScene(restored.scene, options)
+  assert.deepEqual(opened.scene, board.scene)
+  assert.equal(opened.changed, false)
+  assert.equal(opened.removedEdges, 0)
+  const exported = repairStoryRows([restored], [], options.untitled)
+  assert.deepEqual(exported.boards, [board])
+  assert.equal(exported.complete, true)
+  assert.deepEqual([...storyEdgePaths(opened.scene)], board.scene.edges.map(edge => [edge.id, undefined]))
+  const old = structuredClone(board.scene)
+  delete old.nodes[0].wholeBook
+  for (const edge of old.edges.slice(0, 3)) { delete edge.bend; edge.from.side = 'right' }
+  const updated = repairStoryScene(old, options)
+  assert.deepEqual(updated.scene, board.scene)
+  assert.equal(updated.changed, true)
+  assert.equal(updated.removedEdges, 0)
+  assert.equal(repairStoryScene(updated.scene, options).changed, false)
+})
+
+test('damaged canvas previews cannot replace the board or be exported as a complete work', () => {
+  const board = emptyStoryBoard({ library: 'original', bookId: 'root' })
+  const pair = ['甲的记忆', '乙的记忆'].map(text => ({ editionId: 'e', chapterId: 'c', text }))
+  const card = { ...node('keeper', '守灯人'), states: pair }
+  board.scene.nodes.push(card)
+  const saved = structuredClone(board)
+  assert.equal(repairStoryScene(board.scene, { untitled: '未命名卡片' }).problem.kind, 'state')
+  assert.equal(repairStoryRows([board], [], '未命名卡片').complete, false)
+  assert.equal(repairStoryRows([], [{ library: board.library, bookId: board.bookId, storyCard: card }], '未命名卡片').complete, false)
+  assert.deepEqual(board, saved)
 })
 
 test('a refused save names the card, the repeated chapter or the size', () => {

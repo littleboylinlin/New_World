@@ -1,7 +1,6 @@
 import { locale, t } from './i18n'
 import { libraryChanges, openDatabase, resultOf } from './library'
-import { wordCount } from './documents/model'
-import type { ChapterRecord } from './documents/model'
+import { countChanges, libraryWordCount } from './documents/count-cache'
 import { element } from './ui'
 import { pop } from './motion'
 
@@ -33,11 +32,14 @@ function parseDay(key: string) {
 
 // Runs inside the chapter save transaction, so a day is credited only when the save actually commits.
 export function recordWriting(days: IDBObjectStore, delta: number) {
+  // Restoring a shorter revision or applying a bulk edit can pass a loss.
+  // Only gains count, even if a previous release stored a negative day.
+  if (delta <= 0) return
   const key = dayKey(new Date())
   const request = days.get(key)
   request.onsuccess = () => {
     const existing = request.result as WritingDay | undefined
-    days.put({ date: key, words: (existing?.words ?? 0) + delta })
+    days.put({ date: key, words: Math.max(0, existing?.words ?? 0) + delta })
   }
 }
 
@@ -47,16 +49,14 @@ export async function readWritingDays() {
   return new Map(records.map((record) => [record.date, record.words]))
 }
 
-export async function totalLibraryWords() {
-  const db = await openDatabase()
-  const chapters: ChapterRecord[] = await resultOf(db.transaction('chapters').objectStore('chapters').getAll())
-  return chapters.reduce((sum, chapter) => sum + wordCount(chapter.content), 0)
+export async function totalLibraryWords(wanted?: () => boolean) {
+  return libraryWordCount(await openDatabase(), wanted)
 }
 
 // A streak stays alive through today even before today's first save, then counts back over consecutive days.
 export function currentStreak(days: Map<string, number>, today = new Date()) {
   let cursor = startOfDay(today)
-  if (!(days.get(dayKey(cursor)) ?? 0)) cursor = addDays(cursor, -1)
+  if ((days.get(dayKey(cursor)) ?? 0) <= 0) cursor = addDays(cursor, -1)
   let streak = 0
   while ((days.get(dayKey(cursor)) ?? 0) > 0) {
     streak++
@@ -71,10 +71,6 @@ function tag() {
 
 function numberOf(value: number) {
   return value.toLocaleString(tag())
-}
-
-function dateText(date: Date) {
-  return new Intl.DateTimeFormat(tag(), { year: 'numeric', month: 'long', day: 'numeric' }).format(date)
 }
 
 function levelOf(words: number, peak: number) {
@@ -95,7 +91,8 @@ export function renderWritingStats(host: HTMLElement, signal: AbortSignal) {
 
   const numbers = element('div', 'stats-numbers')
   const streakValue = element('span', 'stat-value', '0')
-  const totalValue = element('span', 'stat-value', '0')
+  const totalValue = element('span', 'stat-value', '…')
+  totalValue.setAttribute('aria-busy', 'true')
   const streakCard = element('div', 'stat-card stat-streak')
   streakCard.append(streakValue, element('span', 'stat-label', t('writing.streakLabel')))
   const totalCard = element('div', 'stat-card stat-total')
@@ -147,16 +144,33 @@ export function renderWritingStats(host: HTMLElement, signal: AbortSignal) {
   }, { root: gridWrap, threshold: 1 })
   signal.addEventListener('abort', () => monthObserver.disconnect(), { once: true })
 
-  const today = startOfDay(new Date())
-  const todayKey = dayKey(today)
-  const dow = (today.getDay() + 6) % 7
-  const firstMonday = addDays(today, -dow - (heatmapWeeks - 1) * 7)
+  let today: Date
+  let todayKey: string
+  let calendarZone: string
+  let firstMonday: Date
+  let dateFormat: Intl.DateTimeFormat
+  let boundaryTimer = 0
 
-  function weekdayLabel(date: Date) {
-    return new Intl.DateTimeFormat(tag(), { weekday: 'short' }).format(date)
-  }
-  for (let row = 0; row < 7; row++) {
-    weekdays.append(element('span', 'weekday', row % 2 === 0 ? weekdayLabel(addDays(firstMonday, row)) : ''))
+  function dateText(date: Date) { return dateFormat.format(date) }
+
+  // The operating system can change zone while the tab is sleeping. A local
+  // calendar day may be shorter or longer than 24 hours, especially around DST.
+  function calendar(now: Date) {
+    const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone
+    const key = dayKey(now)
+    if (key === todayKey && zone === calendarZone) return false
+    today = startOfDay(now)
+    todayKey = key
+    calendarZone = zone
+    const dow = (today.getDay() + 6) % 7
+    firstMonday = addDays(today, -dow - (heatmapWeeks - 1) * 7)
+    dateFormat = new Intl.DateTimeFormat(tag(), { year: 'numeric', month: 'long', day: 'numeric' })
+    const weekday = new Intl.DateTimeFormat(tag(), { weekday: 'short' })
+    weekdays.replaceChildren()
+    for (let row = 0; row < 7; row++) {
+      weekdays.append(element('span', 'weekday', row % 2 === 0 ? weekday.format(addDays(firstMonday, row)) : ''))
+    }
+    return true
   }
 
   let active: HTMLElement | undefined
@@ -216,7 +230,7 @@ export function renderWritingStats(host: HTMLElement, signal: AbortSignal) {
 
   function hideTip() {
     if (tooltip.matches(':popover-open')) tooltip.hidePopover()
-    tooltip.hidden = true
+    if (!tooltip.hidden) tooltip.hidden = true
   }
 
   function updateTip() {
@@ -277,24 +291,43 @@ export function renderWritingStats(host: HTMLElement, signal: AbortSignal) {
     }
   }
 
-  function paint(days: Map<string, number>, total: number) {
+  let lastDays: ReadonlyMap<string, number> | undefined
+  function unchanged(days: ReadonlyMap<string, number>) {
+    if (!lastDays || days.size !== lastDays.size) return false
+    for (const [key, words] of days) if (lastDays.get(key) !== words) return false
+    return true
+  }
+
+  function paint(days: Map<string, number>) {
+    // Always re-read the history and the local date on re-entry. When both
+    // are unchanged, don't walk a year's worth of cells or force a layout.
+    const newCalendar = calendar(new Date())
+    if (!newCalendar && unchanged(days)) {
+      scheduleTip()
+      return
+    }
+    const hadFocus = active && document.activeElement === active
+    const selectedDate = active?.classList.contains('today') ? undefined : active?.dataset.date
+    const oldLeft = newCalendar ? gridWrap.scrollLeft : 0
     let peak = 0
     for (const words of days.values()) peak = Math.max(peak, words)
     setValue(streakValue, numberOf(currentStreak(days, today)))
-    setValue(totalValue, numberOf(total))
 
     // Refresh values in place: replacing cells drops keyboard focus, hover state and the user's scroll position.
-    if (grid.childElementCount) {
+    if (!newCalendar && grid.childElementCount) {
       for (const cell of grid.querySelectorAll<HTMLElement>('.heat-cell[data-date]')) {
         const key = cell.dataset.date!
         const words = days.get(key) ?? 0
+        const level = String(levelOf(words, peak))
+        if (cell.dataset.level !== level) cell.dataset.level = level
+        if (cell.dataset.words === String(words)) continue
         cell.dataset.words = String(words)
-        cell.dataset.level = String(levelOf(words, peak))
         cell.setAttribute('aria-label', `${key === todayKey ? t('writing.today') : dateText(parseDay(key))} · ${dayPhrase(words)}`)
       }
       scheduleTip()
       return
     }
+    monthObserver.disconnect()
     months.replaceChildren()
     grid.replaceChildren()
     active = undefined
@@ -333,30 +366,75 @@ export function renderWritingStats(host: HTMLElement, signal: AbortSignal) {
           cellNode.dataset.date = key
           cellNode.dataset.words = String(words)
           cellNode.tabIndex = -1
+          cellNode.setAttribute('role', 'img')
           const label = key === todayKey ? t('writing.today') : dateText(date)
           cellNode.setAttribute('aria-label', `${label} · ${dayPhrase(words)}`)
-          if (key === todayKey) { todayCell = cellNode; cellNode.classList.add('today') }
+          if (key === todayKey) {
+            todayCell = cellNode
+            cellNode.classList.add('today')
+            cellNode.setAttribute('aria-current', 'date')
+            cellNode.setAttribute('aria-description', dateText(date))
+          }
         }
         grid.append(cellNode)
       }
     }
     const fallback = grid.querySelector<HTMLElement>('.heat-cell:not(.future)')
-    const initial = todayCell ?? fallback
-    if (initial) setActive(initial)
-    gridWrap.scrollLeft = gridWrap.scrollWidth
+    const selected = selectedDate ? grid.querySelector<HTMLElement>('.heat-cell[data-date="' + selectedDate + '"]') : null
+    const initial = selected ?? todayCell ?? fallback
+    gridWrap.scrollLeft = selected ? oldLeft : gridWrap.scrollWidth
+    if (initial) {
+      setActive(initial)
+      if (hadFocus) initial.focus()
+    }
+    scheduleTip()
   }
 
   let requestNumber = 0
-  async function refresh() {
+  const visible = () => !signal.aborted && !document.hidden
+  function refresh() {
+    if (!visible()) return
     const current = ++requestNumber
-    try {
-      const [days, total] = await Promise.all([readWritingDays(), totalLibraryWords()])
-      if (!signal.aborted && current === requestNumber) paint(days, total)
-    } catch {
-      if (!signal.aborted && current === requestNumber) panel.hidden = true
-    }
+    const active = () => visible() && current === requestNumber
+    void readWritingDays().then(days => {
+      if (active()) {
+        panel.hidden = false
+        paint(days)
+        lastDays = days
+      }
+    }, () => { if (active()) panel.hidden = true })
+    void totalLibraryWords(visible).then(total => {
+      if (!active()) return
+      setValue(totalValue, numberOf(total))
+      totalValue.removeAttribute('aria-busy')
+      totalValue.removeAttribute('title')
+    }, () => {
+      if (!active()) return
+      setValue(totalValue, '—')
+      totalValue.removeAttribute('aria-busy')
+      totalValue.title = t('writing.countUnavailable')
+    })
+  }
+  countChanges.addEventListener('change', refresh, { signal })
+  function scheduleBoundary() {
+    window.clearTimeout(boundaryTimer)
+    if (signal.aborted || document.hidden) return
+    const nextMidnight = addDays(new Date(), 1).getTime()
+    boundaryTimer = window.setTimeout(() => {
+      const now = new Date()
+      if (dayKey(now) !== todayKey || new Intl.DateTimeFormat().resolvedOptions().timeZone !== calendarZone) void refresh()
+      scheduleBoundary()
+    }, Math.max(50, Math.min(60_000, nextMidnight - Date.now() + 25)))
+  }
+  function reenter() {
+    scheduleBoundary()
+    if (!document.hidden) void refresh()
   }
   libraryChanges.addEventListener('update', () => void refresh(), { signal })
-  window.addEventListener('focus', () => void refresh(), { signal })
+  window.addEventListener('focus', reenter, { signal })
+  document.addEventListener('visibilitychange', reenter, { signal })
+  window.addEventListener('pageshow', event => { if (event.persisted) reenter() }, { signal })
+  signal.addEventListener('abort', () => window.clearTimeout(boundaryTimer), { once: true })
+  scheduleBoundary()
   void refresh()
 }

@@ -1,0 +1,39 @@
+.brief-host { flex: none; min-width: 0; }
+.chapter-brief {
+  margin: 0 0 8px; border: 1px solid var(--surface-line); border-radius: 10px;
+  background: color-mix(in srgb, var(--tint) 54%, var(--surface-card));
+  font-size: .84rem; line-height: 1.55; overflow-wrap: anywhere;
+}
+.chapter-brief > summary {
+  display: flex; align-items: center; gap: 7px; cursor: pointer; color: var(--ink);
+  list-style: none; padding: 8px 10px; border-radius: 9px; font-weight: 760;
+}
+.chapter-brief > summary::-webkit-details-marker { display: none; }
+.chapter-brief > summary:hover, .brief-link:hover { background: var(--menu-hover); }
+.chapter-brief > summary svg, .brief-link svg { width: 16px; height: 16px; flex: none; color: var(--accent); }
+.chapter-brief > summary svg:last-child { margin-inline-start: auto; color: currentColor; }
+.chapter-brief[open] > summary svg:last-child { transform: rotate(180deg); }
+.brief-body { padding: 0 10px 9px; }
+.brief-body p, .brief-body h3 { margin: 0; }
+.brief-body h3, .brief-body strong { font-weight: 770; font-size: .86rem; }
+.brief-body h3 { line-height: 1.45; margin-bottom: 5px; }
+.brief-section { border-top: 1px solid var(--surface-line); padding: 9px 0 7px; }
+.brief-current { border-inline-start: 3px solid var(--accent); padding-inline-start: 8px; margin-inline-start: -10px; }
+.brief-current h3 { font-weight: 520; font-size: .78rem; margin: 5px 0 1px; color: var(--muted); }
+.brief-record + .brief-record { border-top: 1px dashed var(--surface-line-strong); margin-top: 7px; padding-top: 7px; }
+.brief-record p, .brief-excerpt { white-space: pre-line; user-select: text; -webkit-user-select: text; max-height: 10em; overflow: auto; }
+.brief-body .brief-limit { color: var(--muted); font-size: .78rem; margin-bottom: 5px; }
+.brief-link {
+  display: flex; align-items: center; justify-content: flex-start; gap: 5px; border: 0;
+  background: none; color: var(--ink); min-height: 32px; max-width: 100%; border-radius: 6px;
+  font-size: .81rem; font-weight: 680; line-height: 1.45; text-align: start;
+  padding: 5px 3px; margin-inline-start: -3px; white-space: normal; overflow-wrap: anywhere;
+}
+.brief-source { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--surface-line-strong); }
+.brief-title .brief-link { color: var(--muted); font-weight: 550; text-decoration: underline; text-underline-offset: 3px; }
+.brief-return { margin: 0 0 7px; padding: 6px; background: var(--tint); }
+.brief-link[hidden] { display: none; }
+.brief-link:focus-visible, .chapter-brief summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (pointer: coarse) {
+  .brief-link, .chapter-brief summary { min-height: 44px; }
+}

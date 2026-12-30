@@ -1,4 +1,7 @@
-import { t } from '../i18n'
+import { briefPanel, selectPassage } from './brief-panel'
+import { locale, t } from '../i18n'
+import { workLanguage } from '../work-language'
+import { onWorkInformationSaved } from '../work-information-view'
 import { openStoryAnalysis } from '../ai/story-analysis-view'
 import { openStoryJump, storyJumpFor } from '../ai/story-jump'
 import type { StoryJump } from '../ai/story-jump'
@@ -42,15 +45,20 @@ import { AiSuggestions } from './ai-suggest'
 import { showRevisionsDialog } from './revisions-view'
 import { highlightMatch, SearchHighlight } from './search'
 import { mountFindPanel } from './find-panel'
+import { canStartTyping } from './new-draft-focus'
+import { chapterAutosave } from './chapter-autosave'
 import { chapterDirectory } from './chapter-directory'
+import { sideTabMenu } from './side-tab-menu'
 import { selectionToolbar } from './selection-toolbar'
-import { defaultSideWidth, lastChapter, readChapterPlace, readEditorPreferences, saveChapterPlace, updateEditorPreferences } from './editor-prefs'
-import { changeChapters, chapterSaves, chapterWordCounts, createEdition, deleteEdition, listEditions, readBundle, readChapter, saveChapter } from './store'
+import { defaultSideWidth, lastChapter, readChapterPlace, readEditorPreferences, rememberWriting, saveChapterPlace, updateEditorPreferences } from './editor-prefs'
+import { changeChapters, chapterSaves, chapterWordCounts, createEdition, deleteEdition, listEditions, readBundle, readChapter, readExportChapters, sameContent, saveChapter } from './store'
 import { AnnotationDecorations, documentSurface } from '../annotations/document-surface'
 import { readingAnnotations } from '../annotations/view'
 import type { ReadingAnnotations } from '../annotations/view'
 import './editor.css'
-import { createLinkedTask, takeTaskJump } from '../tasks/links'
+import { createLinkedTask } from '../tasks/dialog'
+import type { TaskWorkLink } from '../tasks/model'
+import { bindTaskEditor } from '../tasks/links'
 import { hashDocumentContent } from '../confirm-state'
 import { writingMotion } from './writing-motion'
 import { DesktopSpelling } from './spelling'
@@ -72,6 +80,8 @@ export type RegisterLeave = (callback: () => Promise<boolean>) => void
 export interface WorkContext {
   title: string
   menu: () => ShellMenuItem[]
+  initialFocus?: () => boolean
+  taskPosition?: TaskWorkLink['position']
 }
 
 interface ActiveEditionSession {
@@ -122,12 +132,16 @@ export async function renderEdition(
   let chapter = await readChapter(edition, edition.chapters.some(({ id }) => id === remembered) ? remembered : edition.chapters[0].id)
   signal.throwIfAborted()
   let editor!: Editor
+  let language = workLanguage(book.metadata) ?? locale
+  onWorkInformationSaved(book, signal, (current) => {
+    language = workLanguage(current.metadata) ?? locale
+    if (editor && !editor.isDestroyed) editor.view.dom.lang = language
+  })
   let caret: ReturnType<typeof writingMotion> | undefined
   let annotations: ReadingAnnotations | undefined
   let editing = true
   let change = 0
   let saved = 0
-  let timer: number | undefined
   let pending: Promise<boolean> | undefined
   let selectionRequest = 0
   let contentsTimer: number | undefined
@@ -188,11 +202,26 @@ export async function renderEdition(
   nameSeparator.setAttribute('aria-hidden', 'true')
   const chapterName = button('', 'toolbar-name chapter-name')
   const chapterTitle = element('span', 'toolbar-name-text')
-  chapterName.append(chapterTitle, element('span', 'dropdown-caret', '▾'))
+  const chapterCaret = element('span', 'dropdown-caret', '▾')
+  chapterName.append(chapterTitle, chapterCaret)
+  // The row may keep its dimensions when text grows. This glyph scales without changing as we type.
+  bar.observeSize(chapterCaret)
   names.append(workName, nameSeparator, chapterName)
   const statusLine = element('div', 'toolbar-status')
-  const status = element('span', 'save-status', t('editor.saved'))
+  const status = element('span', 'save-status')
   status.setAttribute('role', 'status')
+  status.setAttribute('aria-atomic', 'true')
+  status.setAttribute('aria-label', t('editor.saveStateLabel'))
+  const saveLabels = {
+    saved: t('editor.saved'), unsaved: t('editor.unsaved'), saving: t('editor.saving'),
+    failed: t('editor.unsavedFailed'), waiting: t('editor.saveAfterTypingFinishes'), loading: t('editor.openingLongChapter'),
+  }
+  function setSaveState(state: keyof typeof saveLabels) {
+    if (status.dataset.state === state) return
+    status.dataset.state = state
+    status.textContent = saveLabels[state]
+  }
+  setSaveState('saved')
   status.title = 'Ctrl / ⌘ + S'
   const count = element('span', 'word-count')
   count.title = t('editor.countRule')
@@ -201,11 +230,12 @@ export async function renderEdition(
   const readOnlyNote = element('span', 'reference-status', t('compare.readOnly'))
   readOnlyNote.hidden = true
   statusLine.append(readOnlyNote)
+  const workItems = (): ShellMenuItem[] => [...splitEditor.compareMenu(), { separator: true, label: '' }, ...work.menu()]
   // With a reference pane focused, the names and their menus follow that pane.
   menuButton(workName, work.title, () => {
     const reference = splitEditor.focusedReference()
     if (reference) return [...splitEditor.paneMenu(reference), { separator: true, label: '' }, ...splitEditor.compareMenu()]
-    return [...splitEditor.compareMenu(), { separator: true, label: '' }, ...work.menu()]
+    return workItems()
   })
   menuButton(chapterName, t('editor.chapterList'), () => {
     const reference = splitEditor.focusedReference()
@@ -346,7 +376,7 @@ export async function renderEdition(
   const storyButton = tool(t('story.entry'), 'cards', openSettings, undefined, 'story-toggle')
   const storyCount = element('span', 'trash-count')
   storyCount.setAttribute('aria-hidden', 'true')
-  storyButton.append(element('span', '', t('story.entry')), storyCount)
+  storyButton.append(element('span', '', t('story.entry')), ' ', storyCount)
   let storyCards: StoryCard[] = []
   let storyRequest = 0
   const right = element('div', 'toolbar-group toolbar-end')
@@ -424,7 +454,11 @@ export async function renderEdition(
   const add = button(t('editor.newChapter'), 'chapter-add', 'plus')
   const outline = element('nav', 'chapter-outline')
   outline.setAttribute('aria-label', t('editor.sectionsInThisChapter'))
-  navigation.append(navHead, chapterList, add, outline, live)
+  const brief = briefPanel({
+    signal, editor: () => editor, edition: () => edition, savedChapter: () => chapter,
+    select: switchChapter, closeDrawer: () => { if (wb.start!.mode() === 'overlay') wb.start!.setOpen(false) },
+  })
+  navigation.append(navHead, brief.host, chapterList, add, outline, live)
   wb.start!.body.append(navigation)
 
   const scroller = element('div', 'editor-scroll')
@@ -525,12 +559,13 @@ export async function renderEdition(
   }
 
   const ideasTab = tabs.add({ id: 'ideas', label: t('editor.ideasAndTasks'), panel: ideasTasks })
-  tabs.add({ id: 'chat', label: t('aiChat.title'), panel: chat.panel })
+  tabs.add({ id: 'chat', label: t('aiChat.title'), shortLabel: t('editor.aiTabShort'), panel: chat.panel })
   tabs.add({ id: 'notes', label: t('editor.notesTab'), panel: notesPanel })
   tabs.add({ id: 'compare', label: t('compare.tab'), panel: splitEditor.panel })
   // Private web pages are a desktop feature; the web version shows no 网页 tab at all.
   if (canBrowse()) tabs.add({ id: 'web', label: t('web.tab'), panel: webTab((url, where) => splitEditor.openWeb(url, where), splitEditor.openItems, signal) })
   const foreshadowingTab = tabs.add({ id: 'foreshadowing', label: t('foreshadowing.tab'), panel: linkedForeshadowing.element })
+  sideTabMenu(tabs, signal)
   wb.end!.body.append(tabs.element)
 
   // The page keeps one top-level heading for assistive technology; the toolbar shows the name.
@@ -620,6 +655,7 @@ export async function renderEdition(
     if (!await switchChapter(jump.chapterId)) throw new Error(t('storyAi.quoteMoved'))
     const range = findStoryQuote(editor.state.doc, jump.anchor)
     if (!range) throw new Error(t('storyAi.quoteMoved'))
+    find.close(false)
     highlightMatch(editor, range)
     editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, range.from)).scrollIntoView())
     if (jump.fix && !assist.reviewStoryFix({ ...range, ...jump.fix, original: jump.anchor.quote })) throw new Error(t('storyAi.quoteMoved'))
@@ -699,20 +735,25 @@ export async function renderEdition(
     void createLinkedTask({
       library: edition.library, bookId: edition.bookId, title: book.title, editionId: edition.id, chapterId: chapter.id,
       position: { from, to, quote: editor.state.doc.textBetween(from, to, '\n').slice(0, 2000), contentHash: hashDocumentContent(content) },
-    }, {}, showTasks).catch((cause) => showNotice(storageError(cause)))
+    }, showTasks).catch((cause) => showNotice(storageError(cause)))
   }
 
   function report(cause: unknown, saving = false) {
+    if (signal.aborted) return
+    // A failed reorder can report a second error after flush. Keep the save
+    // failure and its recovery actions available until the draft is safe.
+    if (!saving && !saveActions.hidden) {
+      showNotice(storageError(cause))
+      return
+    }
     error.textContent = t('common.concatenate', [saving ? t('editor.saveFailed') : '', storageError(cause)])
     error.hidden = false
     saveActions.hidden = !saving || change === saved
-    if (saving) status.textContent = t('editor.unsavedFailed')
+    if (saving) setSaveState('failed')
   }
 
-  function scheduleSave() {
-    window.clearTimeout(timer)
-    if (!editor.view.composing) timer = window.setTimeout(() => { void flush(false) }, 500)
-  }
+  const autosave = chapterAutosave(() => { void flush(false) },
+    () => signal.aborted || Boolean(pending) || editor.view.composing)
 
   function scheduleContents() {
     window.clearTimeout(contentsTimer)
@@ -734,33 +775,42 @@ export async function renderEdition(
   }
 
   async function flush(immediate = true) {
-    window.clearTimeout(timer)
-    while (change !== saved || pending) {
+    if (!editor) return true
+    while (change !== saved || pending || editor.view.composing) {
       if (!pending) {
         if (editor.view.composing) {
-          status.textContent = t('editor.saveAfterTypingFinishes')
+          if (change !== saved) {
+            autosave.expedite()
+            setSaveState('waiting')
+          }
           return false
-        }
-        // A chapter can be saved and switched before the deferred count has run.
-        if (immediate && countedChange !== change) {
-          window.clearTimeout(contentsTimer)
-          refreshContents()
         }
         const snapshot = editor.getJSON() as DocumentContent
         const checkpoint = change
-        status.textContent = t('editor.saving')
+        autosave.reset()
+        setSaveState('saving')
         pending = saveChapter(edition, chapter, snapshot).then((stored) => {
           chapter = stored
           saved = checkpoint
-          status.textContent = change === saved ? t('editor.saved') : t('editor.unsaved')
+          if (editing && document.hasFocus()) rememberWriting(edition, chapter.id)
+          setSaveState(change === saved ? 'saved' : 'unsaved')
           error.hidden = saveActions.hidden = true
           if (change === saved) window.removeEventListener('beforeunload', unsaved)
           return true
-        }, (cause) => { report(cause, true); return false }).finally(() => { pending = undefined })
+        }, (cause) => { report(cause, true); return false }).finally(() => {
+          pending = undefined
+          // Only edits made after the snapshot have a timer. A failed save never spins.
+          autosave.resume()
+        })
       }
       if (!await pending) return false
-      // Background saves never pull another full snapshot into a new typing burst.
-      if (!immediate && change !== saved) { scheduleSave(); return false }
+      // Background writes leave later edits to their own timer. Leaving drains them in order.
+      if (!immediate) return change === saved
+    }
+    // A checkpoint may already have saved the latest text before the count ran.
+    if (immediate && countedChange !== change) {
+      window.clearTimeout(contentsTimer)
+      refreshContents()
     }
     return true
   }
@@ -775,7 +825,7 @@ export async function renderEdition(
     if (!words) return
     let sum = 0
     for (const { id } of edition.chapters) sum += words.get(id) ?? 0
-    total.textContent = t('editor.bookCharacters', [number(sum)])
+    total.textContent = t(sum === 1 ? 'editor.bookWord' : 'editor.bookCharacters', [number(sum)])
     total.hidden = false
     for (const [id, label] of everyChapter ? wordLabels : [[chapter.id, wordLabels.get(chapter.id)] as const]) {
       if (label) label.textContent = number(words.get(id) ?? 0)
@@ -787,7 +837,7 @@ export async function renderEdition(
     const current = liveCount()
     currentWords = current
     countedChange = change
-    count.textContent = t('editor.chapterCharacters', [number(current)])
+    count.textContent = t(current === 1 ? 'editor.chapterWord' : 'editor.chapterCharacters', [number(current)])
     words?.set(chapter.id, current)
     refreshWords(false)
     outline.replaceChildren()
@@ -812,11 +862,19 @@ export async function renderEdition(
   const editNodes: (HTMLButtonElement | HTMLSelectElement)[] = [heading, bold, italic, underline, lists, quote, moreFormat, image, rule, noteAdd, noteDisplay]
   function refreshFormat() {
     const locked = Boolean(splitEditor.focusedReference())
-    for (const { node, active } of markControls) node.setAttribute('aria-pressed', String(!locked && (typeof active === 'string' ? editor.isActive(active) : active())))
-    heading.value = editor.isActive('heading') ? String(editor.getAttributes('heading').level) : '0'
-    for (const node of editNodes) node.disabled = locked
-    undo.disabled = locked || !editing || !editor.can().undo()
-    redo.disabled = locked || !editing || !editor.can().redo()
+    // Unchanged attribute writes still invalidate style and notify observers
+    // on every edit, just before the caret needs to measure the line.
+    for (const { node, active } of markControls) {
+      const pressed = String(!locked && (typeof active === 'string' ? editor.isActive(active) : active()))
+      if (node.getAttribute('aria-pressed') !== pressed) node.setAttribute('aria-pressed', pressed)
+    }
+    const level = editor.isActive('heading') ? String(editor.getAttributes('heading').level) : '0'
+    if (heading.value !== level) heading.value = level
+    for (const node of editNodes) if (node.disabled !== locked) node.disabled = locked
+    const cannotUndo = locked || !editing || !editor.can().undo()
+    const cannotRedo = locked || !editing || !editor.can().redo()
+    if (undo.disabled !== cannotUndo) undo.disabled = cannotUndo
+    if (redo.disabled !== cannotRedo) redo.disabled = cannotRedo
     selection.refresh()
   }
 
@@ -862,6 +920,7 @@ export async function renderEdition(
     const linked = storyCards.filter((card) => storyCardApplies(card, { editionId: edition.id, chapterId: chapter.id }))
     // The badge counts the cards linked to the open chapter, and is hidden when there are none.
     storyCount.textContent = linked.length ? String(linked.length) : ''
+    storyButton.setAttribute('aria-label', [t('story.entry'), storyCount.textContent].filter(Boolean).join(' '))
     const names = linked.slice(0, 5).map((card) => card.name)
     if (linked.length > names.length) names.push('…')
     storyButton.title = linked.length ? t('story.chapterCards', [linked.length, names.join(t('story.nameSeparator'))]) : t('story.entry')
@@ -881,6 +940,7 @@ export async function renderEdition(
   }
 
   function refreshChapters() {
+    brief.reset()
     paintChapterName()
     navLabel.textContent = t('editor.chapterList105', [edition.chapters.length])
     wordLabels = directory.render()
@@ -907,7 +967,10 @@ export async function renderEdition(
         kind: 'chapter', library: edition.library, bookId: edition.bookId, editionId: edition.id,
         chapterId: chapter.id, sourceRevision: chapter.revision,
       }, signal, { embedded: true, onChange: (amount) => tabs.setCount('notes', amount ? String(amount) : '') })
-    } else tabs.setCount('notes', '')
+    } else {
+      tabs.setCount('notes', '')
+      if (!document.hidden) rememberWriting(edition, chapter.id)
+    }
     find.modeChanged()
     refreshFormat()
     selection.hide(true)
@@ -920,7 +983,7 @@ export async function renderEdition(
   }
   function capturePlace() {
     if (!editor || editor.isDestroyed) return
-    saveChapterPlace(edition, chapter.id, measurePlace(editor, scroller))
+    saveChapterPlace(edition, chapter.id, measurePlace(editor, scroller), editing)
   }
   function restorePlace() {
     applyPlace(editor, scroller, readChapterPlace(edition, chapter.id))
@@ -951,8 +1014,9 @@ export async function renderEdition(
     // The comparison list marks the chapter being edited; the tasks put this chapter's first.
     splitEditor.refreshPanel()
     sideTasks.repaint()
+    autosave.reset()
     change = saved = 0
-    status.textContent = t('editor.saved')
+    setSaveState('saved')
     error.hidden = saveActions.hidden = true
     editor = new Editor({
       element: paper,
@@ -960,7 +1024,7 @@ export async function renderEdition(
       content: next.content, editable: editing,
       editorProps: {
         handleScrollToSelection: () => caret?.handlesScroll() ?? false,
-        attributes: { class: 'novel-body', 'aria-label': t('editor.chapterText'), 'aria-multiline': 'true', ...(turn ? { 'data-turn': turn } : {}) },
+        attributes: () => ({ class: 'novel-body', lang: language, 'aria-label': t('editor.chapterText'), 'aria-multiline': 'true', ...(turn ? { 'data-turn': turn } : {}) }),
         transformPastedHTML: (markup) => {
           if (markup.length <= 36 * 1024 * 1024) return cleanMarkup(inertMarkup(markup))
           report(new Error(t('editor.theRichTextOnTheClipboardIsToo')))
@@ -973,25 +1037,26 @@ export async function renderEdition(
       },
       onUpdate: () => {
         change++
-        const unsavedLabel = t('editor.unsaved')
-        if (status.textContent !== unsavedLabel) status.textContent = unsavedLabel
+        setSaveState('unsaved')
         window.addEventListener('beforeunload', unsaved)
-        scheduleSave()
+        autosave.changed()
         scheduleContents()
         find.documentChanged()
       },
     })
     editor.on('transaction', scheduleFormat)
+    editor.on('update', brief.selectionChanged)
     editor.on('selectionUpdate', () => {
+      brief.selectionChanged()
       window.clearTimeout(placeTimer)
       placeTimer = window.setTimeout(capturePlace, 400)
     })
     editor.view.dom.addEventListener('compositionstart', () => {
-      window.clearTimeout(timer)
+      autosave.pause()
       window.clearTimeout(contentsTimer)
     })
     editor.view.dom.addEventListener('compositionend', () => {
-      if (change !== saved) { scheduleSave(); scheduleContents() }
+      if (change !== saved) { autosave.resume(); scheduleContents() }
     })
     caret = writingMotion(editor, paper)
     selection.hide(true)
@@ -1016,26 +1081,42 @@ export async function renderEdition(
     }
   }
 
-  async function switchChapter(id: string, wanted: () => boolean = () => true) {
+  async function switchChapter(id: string, wanted: () => boolean = () => true, verify?: (next: ChapterRecord) => Promise<void>) {
     const request = ++selectionRequest
     const current = () => !signal.aborted && request === selectionRequest && wanted()
-    if (id === chapter.id) return current()
+    if (id === chapter.id) {
+      if (verify) await verify(chapter)
+      return current() && (!verify || !editor.view.composing)
+    }
     try {
       if (!await flush() || !current()) return false
       const next = await readChapter(edition, id)
       if (!await flush() || !current()) return false
       const order = (target: string) => edition.chapters.findIndex((entry) => entry.id === target)
       if (isLongChapter(next)) {
-        status.textContent = t('editor.openingLongChapter')
+        setSaveState('loading')
         await nextPaint()
-        if (!current()) return false
+        if (!current() || !await flush() || !current()) return false
+      }
+      if (verify) {
+        // The source may change in another window during a save. Do not mount a
+        // stale destination or overwrite text typed during the final check.
+        const checkpoint = change
+        await verify(next)
+        if (!current() || change !== checkpoint || change !== saved || editor.view.composing) return false
       }
       mountChapter(next, order(id) < order(chapter.id) ? 'previous' : 'next')
       if (wb.start!.mode() === 'overlay') wb.start!.setOpen(false)
       return true
     } catch (cause) {
+      if (verify) throw cause
       report(cause)
       return false
+    } finally {
+      // A rejected or cancelled jump can leave the original chapter mounted.
+      if (request === selectionRequest && status.dataset.state === 'loading') {
+        setSaveState(change === saved ? 'saved' : 'unsaved')
+      }
     }
   }
 
@@ -1058,19 +1139,28 @@ export async function renderEdition(
     })
   }
 
-  async function currentChapters(selectedIds?: Set<string>): Promise<ChapterInput[]> {
+  async function currentChapters(onConflict?: () => void): Promise<ChapterInput[]> {
     if (editor.view.composing) throw new Error(t('editor.finishTheCurrentInputFirst'))
+    const expected = edition
+    const base = chapter
     const visible = { title: chapterInfo().title, content: editor.getJSON() as DocumentContent }
-    const visibleId = chapter.id
-    if (selectedIds && selectedIds.size === 1 && selectedIds.has(visibleId)) return [visible]
     const hasChanges = change !== saved
-    const bundle = await readBundle(edition)
+    const bundle = await readBundle(expected).catch((cause) => {
+      onConflict?.()
+      throw cause
+    })
     const infos = bundle.edition.chapters
-    const index = infos.findIndex((entry) => entry.id === visibleId)
+    const index = infos.findIndex((entry) => entry.id === base.id)
+    // A copy can rescue a dirty chapter, but must not silently substitute
+    // another window's text for a clean one or combine different directories.
+    if (onConflict && (index < 0 || !sameContent(expected, bundle.edition)
+      || (!hasChanges && !sameContent(base.content, bundle.chapters[index].content)))) {
+      onConflict()
+      throw new Error(t('export.sourceChanged'))
+    }
     if (index >= 0 && hasChanges) bundle.chapters[index] = { ...bundle.chapters[index], content: visible.content }
-    const selection = selectedIds ? bundle.chapters.filter((_, i) => selectedIds.has(infos[i].id)) : bundle.chapters
-    if (index < 0 && (!selectedIds || selectedIds.has(visibleId))) selection.push(visible)
-    return selection
+    if (index < 0) bundle.chapters.push(visible)
+    return bundle.chapters
   }
 
   // Focus mode hides everything around the text until it is turned off or the page changes.
@@ -1110,10 +1200,11 @@ export async function renderEdition(
     const waiting = ideas.filter((idea) => !idea.usedAt).length
     const total = waiting + openTasks
     ideasCount.textContent = total ? String(total) : ''
+    sideButton.setAttribute('aria-label', [t('editor.sidePanel'), ideasCount.textContent].filter(Boolean).join(' '))
     tabs.setCount('ideas', total ? String(total) : '')
     parts.setCount('ideas', waiting ? String(waiting) : '')
     parts.setCount('tasks', openTasks ? String(openTasks) : '')
-    ideasTab.title = total ? t('editor.ideasAndTasksCount', [waiting, openTasks]) : ''
+    ideasTab.title = total ? t('editor.ideasAndTasksCount', [waiting, openTasks]) : t('editor.ideasAndTasks')
   }
   function paintIdeas() {
     const waiting = ideas.filter((idea) => !idea.usedAt)
@@ -1171,28 +1262,77 @@ export async function renderEdition(
     formDialog(root, { title: t('editor.deleteThisChapter'), action: t('editor.confirmChapterDeletion'), danger: true, description: t('editor.andItsTextWillBeMovedToThe', [chapterInfo(id).title]) },
       async () => alter({ type: 'delete', id }))
   }
-  add.addEventListener('click', () => formDialog(root, { title: t('editor.newChapter'), action: t('editor.createChapter'), fields: [nameField(t('editor.chapterTitle'))] },
-    async (data) => alter({ type: 'add', title: String(data.get('name')) })))
+  add.addEventListener('click', () => {
+    const field = nameField(t('editor.chapterTitle'))
+    formDialog(root, { title: t('editor.newChapter'), action: t('editor.createChapter'), fields: [field] }, async (data) => {
+      const previous = editor
+      await alter({ type: 'add', title: String(data.get('name')) })
+      if (previous === editor || signal.aborted) return
+      const created = editor
+      // Wait for the modal to release focus. Closing it restores the trigger in most browsers.
+      field.closest('dialog')?.addEventListener('close', () => {
+        if (signal.aborted || editor !== created || !editing || !editor.isEmpty || !canStartTyping()) return
+        if (document.activeElement === add || document.activeElement === document.body || document.activeElement === root) editor.view.focus()
+      }, { once: true })
+    })
+  })
 
   // ——— "⋯": everything that does not need to be one click away ———
   async function toggleMode() {
     if (!await flush()) return
     closeAllPopovers()
+    if (editing) capturePlace()
     editing = !editing
     applyMode()
     refreshChapters()
   }
+  const copyLabel = t(book.workId ? 'continuation.copyToParent' : 'editor.saveAsASeparateVersion')
   function saveCopy() {
-    formDialog(root, { title: t('editor.saveAsASeparateVersion'), action: t('editor.saveSeparateVersion'), fields: [nameField(t('editor.versionName'), t('editor.copy', [edition.name]))] }, async (data) => {
+    const rescue = button(t('editor.exportThisChapter'), 'button button-small', 'download')
+    rescue.hidden = true
+    const dialog = formDialog(root, {
+      title: copyLabel, action: book.workId ? copyLabel : t('editor.saveSeparateVersion'),
+      description: book.workId ? t('continuation.copyHelp') : undefined,
+      fields: [nameField(t('editor.versionName'), t('editor.copy', [edition.name])), rescue],
+    }, async (data) => {
+      rescue.hidden = true
+      const original = editor
+      const path = location.hash
+      const current = () => !signal.aborted && original === editor && location.hash === path
       await flush()
-      const copy = await createEdition(book, await currentChapters(), { source: 'copy', copiedFrom: edition.id, notes: edition.notes, originalId: edition.originalId }, String(data.get('name')))
-      window.clearTimeout(timer)
-      saved = change
+      const target = book.workId ? (await readBook(book.library, book.workId))?.book : book
+      if (!current()) return
+      if (!target || target.workId) throw new Error(t('library.theContinuationProjectHasBeenRemoved'))
+      // A legacy source is never reassigned or removed. The explicit rescue
+      // action creates fresh chapter IDs and no annotation or history records.
+      const options = book.workId && book.format !== 'draft'
+        ? { originalId: book.id, sourceDigest: book.digest }
+        : { notes: edition.notes, originalId: edition.originalId }
+      const checkpoint = change
+      const chapters = await currentChapters(() => { rescue.hidden = false })
+      if (!current()) return
+      const copy = await createEdition(target, chapters, { source: 'copy', copiedFrom: edition.id, ...options }, String(data.get('name')))
+      if (!current()) return
+      // Only the captured text was rescued. A queued edit can still arrive
+      // while reading the bundle or waiting for the copy to commit.
+      if (change !== checkpoint || pending || editor.view.composing) {
+        showNotice(`${copy.name} · ${t('editor.saved')}`)
+        return
+      }
+      autosave.reset()
+      saved = checkpoint
       window.removeEventListener('beforeunload', unsaved)
-      location.hash = bookPath(book.library, book.id, copy.id)
+      location.hash = bookPath(copy.library, copy.bookId, copy.id)
+    })
+    rescue.addEventListener('click', () => {
+      dialog.close()
+      if (editing) editor.view.focus()
+      else moreButton.focus({ preventScroll: true })
+      exportVersion(true)
     })
   }
   function exportVersion(onlyCurrent = false) {
+    const requested = editor
     const readWork = async () => {
       try {
         const stored = await readBook(book.library, book.id)
@@ -1205,30 +1345,81 @@ export async function renderEdition(
       }
     }
     void readWork().then((current) => {
-      if (signal.aborted) return
+      if (signal.aborted || (onlyCurrent && requested !== editor)) return
       const dialogTitle = onlyCurrent ? `${current.title} - ${chapterInfo().title}` : `${current.title} - ${edition.name}`
-      showExportDialog(root, dialogTitle, edition.chapters, async (info) => {
-        const content = info.id === chapter.id
-          ? editor.getJSON() as DocumentContent
-          : (await readChapter(edition, info.id)).content
-        return { title: info.title, content }
-      }, currentChapters, readWork, onlyCurrent ? new Set([chapter.id]) : undefined)
+      const expected = edition
+      const visibleId = chapter.id
+      const readSelection = async (ids: Set<string>): Promise<ChapterInput[]> => {
+        if (signal.aborted || (onlyCurrent && requested !== editor)) throw new Error(t('export.sourceChanged'))
+        if (editor.view.composing) throw new Error(t('editor.finishTheCurrentInputFirst'))
+        const base = chapter
+        const doc = editor.state.doc
+        // The save-failure action must work even if storage is no longer
+        // accessible or another window removed the visible chapter.
+        if (onlyCurrent && ids.size === 1 && ids.has(visibleId)) {
+          return [{ title: chapterInfo(visibleId).title, content: doc.toJSON() }]
+        }
+        const records = await readExportChapters(expected, ids)
+        if (signal.aborted || editor.isDestroyed || edition.id !== expected.id || chapter.id !== visibleId || editor.state.doc !== doc) {
+          throw new Error(t('export.sourceChanged'))
+        }
+        return records.map(({ id, title, content }) => {
+          if (id !== visibleId) return { title, content }
+          // A concurrent local save may commit while this read waits. A
+          // restore, meanwhile, can reuse both chapter id and revision.
+          const source = JSON.stringify(content)
+          if (source !== JSON.stringify(base.content) && source !== JSON.stringify(chapter.content)) {
+            throw new Error(t('export.sourceChanged'))
+          }
+          return { title, content: doc.toJSON() }
+        })
+      }
+      const originalTxt = async () => {
+        const original = await readBook(book.library, expected.originalId ?? book.id)
+        if (original?.book.format === 'txt' && (original.book.workId ?? original.book.id) === book.id) return original.blob ?? undefined
+      }
+      showExportDialog(root, dialogTitle, expected.chapters, readSelection, current, onlyCurrent ? new Set([visibleId]) : undefined,
+        !onlyCurrent && expected.source === 'original' ? originalTxt : undefined)
     }, (cause) => report(cause))
   }
   function showHistory() {
+    const original = editor
+    const chapterId = chapter.id
+    const current = () => !signal.aborted && original === editor && !original.isDestroyed && chapter.id === chapterId
+    let checkpoint = change
     void showRevisionsDialog({
-      root,
+      signal,
       edition,
-      chapterId: chapter.id,
+      chapterId,
       chapterTitle: chapterInfo().title,
-      onBeforeRestore: flush,
-      onRestored: async () => {
-        const currentEditions = await listEditions(edition.library, edition.bookId)
-        const latest = currentEditions.find((item) => item.id === edition.id)
-        if (latest) edition = latest
-        const restoredChapter = await readChapter(edition, chapter.id)
-        words = await chapterWordCounts(edition)
-        mountChapter(restoredChapter)
+      onBeforeRestore: async () => {
+        if (!current() || !await flush() || !current() || change !== saved || editor.view.composing) return false
+        checkpoint = change
+        return true
+      },
+      onRestored: (restored) => {
+        if (!current()) return false
+        // Input already queued when the dialog opened can arrive after the flush.
+        // Keep it available for a separate copy instead of replacing the editor.
+        if (change !== checkpoint || pending || editor.view.composing) {
+          autosave.reset()
+          saved = checkpoint
+          window.addEventListener('beforeunload', unsaved)
+          report(new Error(t('revisions.restoredDuringInput')), true)
+          return false
+        }
+        // Mount the exact transaction result. Counting can fail or finish after
+        // further typing, a chapter switch, or even another restore.
+        edition = restored.edition
+        mountChapter(restored.chapter)
+        const mounted = editor
+        void chapterWordCounts(edition).then((counts) => {
+          if (signal.aborted || editor !== mounted || edition !== restored.edition) return
+          counts.set(chapter.id, currentWords)
+          words = counts
+          refreshWords()
+        }, () => {})
+        return true
       },
     })
   }
@@ -1236,7 +1427,10 @@ export async function renderEdition(
     formDialog(root, { title: t('editor.deleteThisEditableVersion'), action: t('editor.confirmVersionDeletion'), danger: true, description: t('editor.andAllItsChaptersWillBeMovedTo', [edition.name]) }, async () => {
       if (!await flush()) throw new Error(t('editor.saveTheCurrentChangesOrSaveASeparate'))
       const entry = await deleteEdition(edition)
-      location.hash = bookPath(book.library, book.id)
+      const path = bookPath(book.library, book.workId ?? book.id)
+      // A legacy link can already be at the work URL. Use its equivalent trailing-slash
+      // route to remount the work without reloading the browser and losing Undo.
+      location.hash = location.hash === path ? path + '/' : path
       offerUndo(entry, (restored) => {
         if (restored.edition) location.hash = bookPath(book.library, book.id, restored.edition.id)
       })
@@ -1256,13 +1450,13 @@ export async function renderEdition(
     // On a phone the work's name gives way to the chapter's; its menu then lives here.
     const workHidden = !workName.offsetParent
     return [
-      ...(workHidden ? [{ label: t('editor.workMenu', [work.title]), icon: 'book' as const, children: work.menu }] : []),
+      ...(workHidden ? [{ label: t('editor.workMenu', [work.title]), icon: 'book' as const, children: workItems }] : []),
       ...overflow,
       ...(overflow.length ? [{ separator: true, label: '' }] : []),
       { label: t('aiChat.title'), icon: 'ai', action: () => openSide('chat') },
       ...(canBrowse() ? [{ label: t('web.open'), icon: 'compare' as const, action: () => splitEditor.openWeb() }] : []),
       { label: editing ? t('editor.readingMode') : t('editor.editText'), icon: editing ? 'book' : 'edit', action: () => { void toggleMode() } },
-      { label: t('editor.saveAsASeparateVersion'), icon: 'copy', action: saveCopy },
+      { label: copyLabel, icon: 'copy', action: saveCopy },
       { label: t('editor.export'), icon: 'download', action: () => exportVersion() },
       { label: t('revisions.button'), icon: 'history', hint: historyTotal ? String(historyTotal) : undefined, action: showHistory },
       { label: t('tasks.addChapterTask'), icon: 'check', action: chapterTask },
@@ -1294,7 +1488,7 @@ export async function renderEdition(
   })
   exportChapter.addEventListener('click', () => exportVersion(true))
   recover.addEventListener('click', () => formDialog(root, { title: t('editor.discardUnsavedChanges'), action: t('editor.discardAndReturnToLibrary'), danger: true, description: t('editor.theCurrentUnsavedTextWillBeDiscardedPreviously') }, async () => {
-    window.clearTimeout(timer)
+    autosave.reset()
     if (pending) await pending
     saved = change
     window.removeEventListener('beforeunload', unsaved)
@@ -1312,8 +1506,16 @@ export async function renderEdition(
     if ((!event.ctrlKey && !event.metaKey) || event.altKey || event.isComposing || document.querySelector('dialog[open]')) return
     if (event.key.toLowerCase() === 's') { event.preventDefault(); void flush() }
   }, { signal })
-  document.addEventListener('visibilitychange', () => { if (document.hidden) { capturePlace(); void flush() } }, { signal })
-  window.addEventListener('pagehide', () => { capturePlace(); void flush() }, { signal })
+  function leavingWindow() {
+    void flush()
+    capturePlace()
+  }
+  window.addEventListener('focus', () => {
+    if (editor && editing) rememberWriting(edition, chapter.id)
+  }, { signal })
+  window.addEventListener('blur', leavingWindow, { signal })
+  document.addEventListener('visibilitychange', () => { if (document.hidden) leavingWindow() }, { signal })
+  window.addEventListener('pagehide', leavingWindow, { signal })
   coarse.addEventListener('change', () => bar.layout(), { signal })
   const stopFollowing = onAppearanceChange((value) => { paper.spellcheck = !desktopSpelling && value.spellcheck; bar.layout() })
   const session: ActiveEditionSession = {
@@ -1323,16 +1525,19 @@ export async function renderEdition(
     getChapterId: () => chapter.id,
     isDirty: () => change !== saved || Boolean(editor?.view.composing),
     reload: async () => {
-      if (signal.aborted || change !== saved || editor?.view.composing) return
+      if (signal.aborted || session.isDirty()) return
+      // Never replace an editor that received input or changed chapters while reads were in flight.
+      const original = editor
+      const checkpoint = change
       const currentEditions = await listEditions(edition.library, edition.bookId)
       const latest = currentEditions.find((item) => item.id === edition.id)
-      if (!latest || signal.aborted) return
-      edition = latest
+      if (!latest || signal.aborted || original !== editor) return
       const targetId = latest.chapters.some((item) => item.id === chapter.id) ? chapter.id : latest.chapters[0]?.id
       if (!targetId) return
-      const next = await readChapter(latest, targetId)
-      if (signal.aborted || change !== saved || editor?.view.composing) return
-      words = await chapterWordCounts(latest)
+      const [next, counts] = await Promise.all([readChapter(latest, targetId), chapterWordCounts(latest)])
+      if (signal.aborted || original !== editor || change !== checkpoint || session.isDirty()) return
+      edition = latest
+      words = counts
       mountChapter(next)
     },
   }
@@ -1344,7 +1549,7 @@ export async function renderEdition(
     setFocus(false)
     closeAllPopovers()
     bar.destroy()
-    window.clearTimeout(timer)
+    autosave.reset()
     window.clearTimeout(contentsTimer)
     window.clearTimeout(placeTimer)
     window.cancelAnimationFrame(formatFrame)
@@ -1368,19 +1573,24 @@ export async function renderEdition(
   const waiting = takeOpenRequest()
   if (waiting) splitEditor.open(waiting.source, waiting.placement)
   registerLeave(flush)
+  if (work.initialFocus?.() && !waiting && !storyJump && !targetChapterId && edition.source === 'blank' && editor.isEmpty) editor.view.focus()
   if (targetExists) capturePlace()
   else if (targetChapterId) showNotice(t('foreshadowing.missingChapter'))
   if (storyJump) {
     try { await goToStoryQuote(storyJump) } catch (cause) { if (!signal.aborted) showNotice(storageError(cause)) }
   }
-  const jump = takeTaskJump(edition)
-  if (!targetChapterId && jump?.chapterId) {
-    await switchChapter(jump.chapterId)
-    if (!signal.aborted && chapter.id === jump.chapterId && jump.position) {
-      if (hashDocumentContent(chapter.content) === jump.position.contentHash && jump.position.to <= editor.state.doc.content.size) editor.commands.setTextSelection({ from: jump.position.from, to: jump.position.to })
-      else showNotice(t('tasks.stalePosition'))
-    }
+  function revealTask(position?: TaskWorkLink['position']) {
+    if (signal.aborted || editor.view.composing) return
+    const reveal = position && selectPassage(editor, position)
+    if (wb.end!.mode() === 'overlay') wb.end!.setOpen(false)
+    editor.view.focus()
+    if (reveal) editor.commands.scrollIntoView()
   }
+  bindTaskEditor(edition, signal, async ({ chapterId, position }) => {
+    if (!chapterId || !edition.chapters.some(item => item.id === chapterId)) throw new Error(t('tasks.missingTarget'))
+    if (await switchChapter(chapterId)) revealTask(position)
+  })
+  if (targetExists && work.taskPosition) revealTask(work.taskPosition)
   void chapterWordCounts(edition).then((stored) => {
     if (signal.aborted) return
     stored.set(chapter.id, currentWords)

@@ -10,7 +10,8 @@ function receive(work?: StoryWork) {
 export function announceStoryChange(work?: StoryWork) {
   const scope = work && { library: work.library, bookId: work.bookId }
   receive(scope)
-  channel?.postMessage(scope)
+  // This update is already committed. A closed peer channel cannot roll it back.
+  try { channel?.postMessage(scope) } catch { /* Peers can refresh from local storage. */ }
 }
 
 channel?.addEventListener('message', (event: MessageEvent<StoryWork | undefined>) => receive(event.data))

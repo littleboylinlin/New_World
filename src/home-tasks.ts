@@ -6,9 +6,9 @@ import { stagger } from './motion'
 import { offerActionUndo, showNotice } from './undo'
 import { addDays, dateKey, scheduleDay, scheduleInstant } from './tasks/model'
 import type { Task, TaskData } from './tasks/model'
-import { completeTasks, readTasks, taskChanges, undoTaskChange } from './tasks/store'
+import { completeTasks, readTaskSchedule, readTasks, taskChanges, undoTaskChange } from './tasks/store'
 import { openTaskLink } from './tasks/links'
-import { taskDialog } from './tasks/view'
+import { editTaskDialog } from './tasks/dialog'
 
 /** How many tasks the home card lists before it points to the task page. */
 export const homeTaskLimit = 8
@@ -27,7 +27,9 @@ function dueAt(task: Task) {
   return task.planDate ? new Date(`${task.planDate}T23:59:59`).getTime() : null
 }
 
-function archivedProjects(data: TaskData) {
+type Schedule = Pick<TaskData, 'tasks' | 'taskProjects'>
+
+function archivedProjects(data: Schedule) {
   const archived = new Set<string>()
   const isArchived = (id: string | null, depth = 0): boolean => {
     if (!id || depth > 32) return false
@@ -42,7 +44,7 @@ function archivedProjects(data: TaskData) {
  * Open tasks that are overdue, due today, due within a week, or whose reminder falls within a
  * week, soonest first. Tasks in archived projects stay out, as on the task page.
  */
-export function homeTasks(data: TaskData, now = Date.now()): Entry[] {
+export function homeTasks(data: Schedule, now = Date.now()): Entry[] {
   const today = dateKey(new Date(now))
   const horizon = addDays(today, lookAhead)
   const archived = archivedProjects(data)
@@ -79,20 +81,24 @@ function when(entry: Entry) {
   return parts.join(' · ')
 }
 
-/** Chapter titles of the works the listed tasks point at, so a row can say where it leads. */
+/** Resolve at most the visible links, without building a second catalogue
+ * of every chapter across every version of the linked works. */
 async function chapterTitles(entries: Entry[]) {
-  const titles = new Map<string, string>()
-  const works = new Map<string, { library: 'original' | 'reference'; bookId: string }>()
-  for (const { task } of entries) {
-    if (task.link?.chapterId && !task.link.unconfirmed) works.set(task.link.library + ':' + task.link.bookId, task.link)
-  }
-  await Promise.all([...works.values()].map(async ({ library, bookId }) => {
+  const result = new Map<string, string>()
+  const works = new Map<string, ReturnType<typeof listEditions>>()
+  await Promise.all(entries.map(async ({ task }) => {
+    const link = task.link
+    if (!link?.chapterId || !link.editionId || link.unconfirmed) return
+    const key = link.library + ':' + link.bookId
+    if (!works.has(key)) works.set(key, listEditions(link.library, link.bookId))
     try {
-      for (const edition of await listEditions(library, bookId))
-        for (const chapter of edition.chapters) titles.set(`${library}:${bookId}:${edition.id}:${chapter.id}`, chapter.title)
+      const editions = await works.get(key)!
+      const edition = editions.find(item => item.id === link.editionId)
+      const chapter = edition?.chapters.find(item => item.id === link.chapterId)
+      if (chapter) result.set(task.id, chapter.title)
     } catch { /* The row still names the work. */ }
   }))
-  return titles
+  return result
 }
 
 /**
@@ -111,7 +117,8 @@ export function renderHomeTasks(signal: AbortSignal) {
   const body = element('div', 'home-tasks-body')
   card.append(head, body)
 
-  let data: TaskData | undefined
+  let previous: string | undefined
+  let opening = false
   let request = 0
   let shown = false
   const leaving = new Set<string>()
@@ -155,8 +162,7 @@ export function renderHomeTasks(signal: AbortSignal) {
     }
     const target = task.link && !task.link.unconfirmed ? task.link : undefined
     if (target) {
-      const chapter = target.editionId && target.chapterId
-        ? titles.get(`${target.library}:${target.bookId}:${target.editionId}:${target.chapterId}`) : undefined
+      const chapter = titles.get(task.id)
       const work = element('span', 'home-task-work')
       work.append(icon('book'), element('span', '', chapter ? `${target.title} · ${chapter}` : target.title))
       meta.append(work)
@@ -165,7 +171,18 @@ export function renderHomeTasks(signal: AbortSignal) {
     open.append(name, meta)
     open.addEventListener('click', () => {
       if (target) { void openTaskLink(target); return }
-      if (data) void taskDialog(data, task).catch((error) => showNotice(storageError(error)))
+      if (opening) return
+      opening = true
+      void readTasks().then(data => {
+        if (signal.aborted) return
+        const current = data.tasks.find(item => item.id === task.id)
+        if (!current || current.deletedAt !== null || current.completedAt !== null) {
+          showNotice(t('tasks.changed'))
+          void refresh()
+          return
+        }
+        return editTaskDialog(data, current)
+      }).catch(error => showNotice(storageError(error))).finally(() => { opening = false })
     })
     item.append(check, open)
     return item
@@ -174,17 +191,20 @@ export function renderHomeTasks(signal: AbortSignal) {
   async function refresh() {
     const turn = ++request
     try {
-      const current = await readTasks()
+      const current = await readTaskSchedule()
       const entries = homeTasks(current)
       const titles = await chapterTitles(entries.slice(0, homeTaskLimit))
       if (signal.aborted || turn !== request) return
-      data = current
       const visible = entries.slice(0, homeTaskLimit)
-      const hidden = entries.length - visible.length
-      all.textContent = hidden > 0 ? t('home.allTasksCount', [String(entries.length)]) : t('home.allTasks')
-      // The link leads to where the tasks left out of the card are listed.
+      // Do not detach the active control on every minute tick or window
+      // focus. Include link targets and the revision used by completion.
       const later = entries.slice(homeTaskLimit)
-      all.setAttribute('href', later.length && later.every((entry) => entry.group === 'soon') ? '#/notes/tasks/upcoming' : '#/notes/tasks/today')
+      const upcoming = later.length && later.every((entry) => entry.group === 'soon')
+      const signature = JSON.stringify([entries.length, upcoming, visible.map(({ task, group, reminder }) =>
+        [group, reminder, task.id, task.title, task.planDate, task.planTime, task.deadline, task.revision, task.link, titles.get(task.id)])])
+      if (previous === signature) return
+      all.textContent = later.length ? t('home.allTasksCount', [String(entries.length)]) : t('home.allTasks')
+      all.setAttribute('href', upcoming ? '#/notes/tasks/upcoming' : '#/notes/tasks/today')
       if (!visible.length) {
         const empty = element('p', 'home-tasks-empty')
         empty.append(icon('check'), element('span', '', t('home.noTasks')))
@@ -203,11 +223,22 @@ export function renderHomeTasks(signal: AbortSignal) {
           section.append(label, shown ? list : stagger(list))
           groups.append(section)
         }
+        // When a task moves between groups, keep the keyboard on the same
+        // action. Read focus after the asynchronous schedule and title lookups.
+        const active = document.activeElement
+        const id = active && body.contains(active) ? active.closest<HTMLElement>('.home-task')?.dataset.taskId : undefined
         body.replaceChildren(groups)
+        if (active && id) {
+          const control = active.classList.contains('home-task-check') ? '.home-task-check' : '.home-task-open'
+          groups.querySelector<HTMLButtonElement>(`[data-task-id="${CSS.escape(id)}"] ${control}`)?.focus({ preventScroll: true })
+        }
       }
+      previous = signature
       shown = true
     } catch (error) {
-      if (!signal.aborted && turn === request) body.replaceChildren(notice(storageError(error), true))
+      if (signal.aborted || turn !== request) return
+      previous = undefined
+      body.replaceChildren(notice(storageError(error), true))
     }
   }
 

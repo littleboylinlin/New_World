@@ -1,11 +1,12 @@
 import { execFile as execCallback, spawn } from 'node:child_process'
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { expect, test } from '@playwright/test'
+import { checkSafetyRetention, setBackupFolder } from '../desktop/retention-flow.mjs'
 import { desktopProviderFlow } from '../desktop/provider-flow.mjs'
 import { seedLocalApi, verifyLocalApi } from './local-api.mjs'
 import { freePort, settings, tauriBinary } from './native.mjs'
@@ -96,9 +97,15 @@ async function profile(use) {
   }
 }
 
-const isLibraryOpen = (evaluate) => expect.poll(() => evaluate(() => Boolean(
-  window.newWorldDesktop && document.querySelector('#main')?.textContent?.includes('最近项目')
-)), { timeout: 20_000 }).toBe(true)
+// The heading exists before the database lookup finishes. Require actual
+// entry points for the expected profile, including after a migration reload.
+const isLibraryOpen = (evaluate, populated = false) => expect.poll(() => evaluate(hasBooks => {
+  const home = document.querySelector('#main .home')
+  if (!window.newWorldDesktop || !home) return false
+  const action = hasBooks ? '.recent-list a, .recent-content > a' : '.first-work .first-actions button'
+  return home.querySelector('.recent-head h2')?.textContent === (hasBooks ? '最近项目' : '开始写作')
+    && Boolean(home.querySelector(action))
+}, populated), { timeout: 20_000 }).toBe(true)
 
 test('WebKitGTK 使用原生文件后端生成带正文的两页 A4 PDF', async () => profile(async (root) => {
   await driverAt(root, async (evaluate) => {
@@ -144,7 +151,7 @@ test('缺失或损坏的导出可重试，重复导出和重启保留一份书�
     await writeFile(markerPath(root), JSON.stringify({ status: 'importing' }))
     checksum = await exportElectron(root)
     await retry(evaluate)
-    await isLibraryOpen(evaluate)
+    await isLibraryOpen(evaluate, true)
     expect(await evaluate(importedLibrary)).toEqual(expectedLibrary)
     expect(await evaluate(() => localStorage.getItem('new-world:partial-import'))).toBeNull()
     expect(await evaluate(() => window.newWorldDesktop.getStorageLocation())).toMatchObject({ path: join(root, 'NewWorld'), custom: false })
@@ -153,7 +160,7 @@ test('缺失或损坏的导出可重试，重复导出和重启保留一份书�
       setTimeout(() => location.reload(), 0)
     })
     await expect.poll(() => evaluate(() => document.documentElement?.dataset.migrationReload ?? null).catch(() => 'scheduled')).toBeNull()
-    await isLibraryOpen(evaluate)
+    await isLibraryOpen(evaluate, true)
     // A reload must keep the copy because writes visible to this process may not reach disk.
     expect(JSON.parse(await readFile(markerPath(root), 'utf8'))).toHaveProperty('pendingPreferences')
     await evaluate(() => {
@@ -166,13 +173,13 @@ test('缺失或损坏的导出可重试，重复导出和重启保留一份书�
   await exportElectron(root)
   await writeFile(join(root, 'NewWorld-location.json'), JSON.stringify({ current: join(root, 'electron moved elsewhere') }))
   await driverAt(root, async (evaluate) => {
-    await isLibraryOpen(evaluate)
+    await isLibraryOpen(evaluate, true)
     expect(await evaluate(importedLibrary)).toEqual(expectedLibrary)
     expect(await evaluate(() => localStorage.getItem('new-world:preference-migration-test'))).toBe('edited in Tauri')
     expect(await evaluate(() => window.newWorldDesktop.getStorageLocation())).toMatchObject({ path: join(root, 'NewWorld') })
   })
   await driverAt(root, async (evaluate) => {
-    await isLibraryOpen(evaluate)
+    await isLibraryOpen(evaluate, true)
     expect(await evaluate(importedLibrary)).toEqual(expectedLibrary)
     expect(JSON.parse(await readFile(markerPath(root), 'utf8'))).toEqual({ status: 'ready', importedSha256: checksum })
   })
@@ -255,7 +262,7 @@ test('首次打开过渡版后继续编辑，正常退出时导出最后保存�
   await seedElectron(root)
   await editBeforeElectronQuits(root)
   await driverAt(root, async (evaluate) => {
-    await isLibraryOpen(evaluate)
+    await isLibraryOpen(evaluate, true)
     expect(await evaluate(importedLibrary)).toEqual({ ...expectedLibrary, title: '退出前最后保存的手稿' })
     expect(await evaluate(() => localStorage.getItem('new-world:preference-migration-test'))).toBe('changed before closing')
   })
@@ -305,5 +312,174 @@ test('只在首次发现旧凭据时提示重新录入，不改原密文', async
       method: 'legacyCredentialNotice', args: [],
     }))).toEqual({ model: false, backup: false })
     expect(await evaluate(() => Boolean(document.querySelector('#legacy-credential-notice-title')))).toBe(false)
+  })
+}))
+
+test('已存在但损坏的备份设置和凭据记录不会被当成首次启动或改写成明文配置', async () => profile(async (root) => {
+  const config = join(root, 'NewWorld-backup.json')
+  const key = join(root, 'NewWorld-tauri-backup-key.json')
+  const original = await readFile(config)
+  const name = 'New-World-auto-backup-2026-12-30-090000.zip'
+  const broken = '{"encrypt":true,'
+  await driverAt(root, async evaluate => {
+    await isLibraryOpen(evaluate)
+    for (const path of [config, key]) {
+      await writeFile(path, broken)
+      const blocked = await evaluate(async name => {
+        const desktop = window.newWorldDesktop
+        const messages = []
+        for (const action of [
+          () => desktop.getBackupState(),
+          () => desktop.setBackupFrequency('daily'),
+          () => desktop.saveBackup(name, new Uint8Array([80, 75])),
+        ]) {
+          try { await action(); messages.push('unexpected success') }
+          catch (error) { messages.push(String(error)) }
+        }
+        return messages
+      }, name)
+      for (const message of blocked) expect(message).toContain('已暂停写入和替换')
+      expect(await readFile(path, 'utf8')).toBe(broken)
+      await expect(access(join(root, 'saves', name))).rejects.toMatchObject({ code: 'ENOENT' })
+      if (path === config) await writeFile(path, original)
+      else await rm(path)
+      expect(await evaluate(() => window.newWorldDesktop.getBackupState())).toMatchObject({ frequency: 'off', encrypt: false })
+    }
+  })
+}))
+
+test('备份偏好或密钥改变后，旧授权不能写盘、更新时间或轮换', async () => profile(async (root) => {
+  const filename = 'New-World-auto-backup-2030-01-05-010101.zip'
+  await driverAt(root, async evaluate => {
+    await isLibraryOpen(evaluate)
+    const result = await evaluate(async name => {
+      const desktop = window.newWorldDesktop
+      const original = await desktop.getBackupState()
+      const next = await desktop.setBackupFrequency(original.frequency === 'weekly' ? 'daily' : 'weekly')
+      let failure
+      try { await desktop.saveBackup(name, new Uint8Array([80, 75]), true, original.writeToken) }
+      catch (cause) { failure = String(cause) }
+      const state = await desktop.getBackupState()
+      return { before: original.writeToken, after: next.writeToken, changed: original.lastAutomatic !== state.lastAutomatic, failure }
+    }, filename)
+    expect(result.before).toMatch(/^[a-f0-9]{64}$/)
+    expect(result.after).not.toEqual(result.before)
+    expect(result.failure).toContain('备份设置已变化')
+    expect(result.changed).toBe(false)
+    await expect(access(join(root, 'saves', filename))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+}))
+
+test('分块写入中途改变备份计划，拒绝发布并清掉暂存文件，原有副本和记录不变', async () => profile(async root => {
+  const folder = join(root, 'saves')
+  const previous = 'New-World-auto-backup-2026-12-26-103000.zip'
+  await mkdir(folder, { recursive: true })
+  await writeFile(join(folder, previous), 'untouched synthetic copy')
+  await driverAt(root, async evaluate => {
+    await isLibraryOpen(evaluate)
+    const result = await evaluate(async () => {
+      const desktop = window.newWorldDesktop
+      const call = (method, ...args) => window.__TAURI_INTERNALS__.invoke('desktop_call', { method, args })
+      const initial = await desktop.getBackupState()
+      const id = await call('saveBackup', 'New-World-auto-backup-2026-12-27-103000.zip', 4, true, initial.writeToken)
+      let failure
+      try {
+        await call('fileWrite', id, btoa('PK'))
+        await desktop.setBackupFrequency('weekly')
+        await call('fileWrite', id, btoa('12'))
+        try { await call('finishBackup', id, true, initial.writeToken) }
+        catch (error) { failure = String(error) }
+      } finally { await call('fileCancel', id) }
+      const state = await desktop.getBackupState()
+      return { failure, changed: initial.lastAutomatic !== state.lastAutomatic, frequency: state.frequency }
+    })
+    expect(result.failure).toContain('备份设置已变化')
+    expect(result.changed).toBe(false)
+    expect(result.frequency).toBe('weekly')
+    expect(await readdir(folder)).toEqual([previous])
+    expect(await readFile(join(folder, previous), 'utf8')).toBe('untouched synthetic copy')
+  })
+}))
+
+test('丢失已用的桌面密码记录或计划后重启仍阻止写入，原样放回即可继续', async () => profile(async root => {
+  const config = join(root, 'NewWorld-backup.json')
+  const key = join(root, 'NewWorld-tauri-backup-key.json')
+  const original = await readFile(config)
+  const credential = JSON.stringify({ password: 'fixture-only-sealed-reference' })
+  await writeFile(key, credential)
+  await driverAt(root, async evaluate => {
+    await isLibraryOpen(evaluate)
+    expect(await evaluate(() => window.newWorldDesktop.getBackupState())).toMatchObject({ frequency: 'off', encrypt: true })
+  })
+  await rm(key)
+  const name = 'New-World-auto-backup-2026-12-31-090000.zip'
+  await driverAt(root, async evaluate => {
+    await isLibraryOpen(evaluate)
+    for (const [path, bytes] of [[key, credential], [config, original]]) {
+      if (path === config) await rm(path)
+      const errors = await evaluate(async name => {
+        const api = window.newWorldDesktop
+        const errors = []
+        for (const action of [() => api.getBackupState(), () => api.saveBackup(name, new Uint8Array([80, 75]))]) {
+          try { await action(); errors.push('unexpected write') } catch (cause) { errors.push(String(cause)) }
+        }
+        return errors
+      }, name)
+      for (const message of errors) expect(message).toContain('已暂停写入和替换')
+      await expect(access(path)).rejects.toMatchObject({ code: 'ENOENT' })
+      await expect(access(join(root, 'saves', name))).rejects.toMatchObject({ code: 'ENOENT' })
+      await writeFile(path, bytes)
+      expect(await evaluate(() => window.newWorldDesktop.getBackupState())).toMatchObject({ frequency: 'off', encrypt: true })
+    }
+  })
+  expect(await readFile(config)).toEqual(original)
+  expect(await readFile(key, 'utf8')).toBe(credential)
+}))
+
+test('Tauri 只对有记录的保护副本轮换，空库恢复前仍写入但不删旧包', async () => profile(async root => {
+  await setBackupFolder(root)
+  await driverAt(root, async evaluate => {
+    await isLibraryOpen(evaluate)
+    await checkSafetyRetention(root, evaluate)
+  })
+}))
+
+test('WebKitGTK 整词改名不会切断左侧的非 BMP 字母，替换后可撤销', async () => profile(async (root) => {
+  await driverAt(root, async (evaluate, click) => {
+    await isLibraryOpen(evaluate)
+    const visible = selector => expect.poll(() => evaluate(s => Boolean(document.querySelector(s)?.offsetWidth), selector)).toBe(true)
+    const setField = async (selector, value) => {
+      await visible(selector)
+      await evaluate((s, text) => {
+        const input = document.querySelector(s)
+        input.focus()
+        input.value = text
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      }, selector, value)
+    }
+    await click('.first-work .first-actions button')
+    await visible('.type-options .mode-original')
+    await click('.type-options .mode-original')
+    await setField('dialog[open] input[name=name]', 'River station')
+    await click('dialog[open] button[type=submit]')
+    const body = '.novel-body[contenteditable=true]'
+    await visible(body)
+    const source = 'Ann Anne ANN ann’s Ann-Marie ÉAnn Année 𐐀Ann 𐐀\u200cAnn Ann𐐀 中Ann Ann文'
+    const replaced = 'Jo Anne Jo Jo’s Jo-Marie ÉAnn Année 𐐀Ann 𐐀\u200cAnn Ann𐐀 中Ann Ann文'
+    expect(await evaluate((s, text) => {
+      document.querySelector(s).focus()
+      return document.execCommand('insertText', false, text)
+    }, body, source)).toBe(true)
+    const read = () => evaluate(s => document.querySelector(s).editor.state.doc.textContent, body)
+    await expect.poll(read).toBe(source)
+    await click('.find-toggle')
+    await setField('.find-input-row input', 'Ann')
+    await click('.find-word')
+    await expect.poll(() => evaluate(() => document.querySelector('.match-count').textContent)).toBe('1/4')
+    await setField('.find-replace-row input', 'Jo')
+    await click('.find-replace-row button:last-child')
+    await expect.poll(read).toBe(replaced)
+    expect(await evaluate(s => document.querySelector(s).editor.commands.undo(), body)).toBe(true)
+    await expect.poll(read).toBe(source)
   })
 }))

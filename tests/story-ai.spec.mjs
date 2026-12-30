@@ -97,6 +97,13 @@ test('一致性检查按章使用有效状态，可定位、改正文、打开�
     await seedBoard(story, { nodes: [canon({ states: [
       { ...chapters[1], text: '自这一章起，戒指是绿色。' }, { ...chapters[2], text: '后来变成黑色。' },
     ] })], tags: [], edges: [] })
+    // A story quote can take over the highlight while another chapter is
+    // being searched. It must not become a target for that search's buttons.
+    await manuscript(page).click()
+    await page.keyboard.press('ControlOrMeta+f')
+    const search = page.getByRole('search')
+    await search.getByRole('searchbox').fill('船')
+    await expect(manuscript(page).locator('.found-text-current')).toHaveText('船')
     await openCheck(page, '全书')
     await expect(scope(checkDialog(page), '全书')).toBeChecked()
     await expect(version(checkDialog(page)).locator('option:checked')).toHaveText(/编辑版本/)
@@ -111,6 +118,7 @@ test('一致性检查按章使用有效状态，可定位、改正文、打开�
     await action(found, circle).click()
     await expect(chapterHeading(page)).toHaveText('第一章')
     await expect(manuscript(page).locator('.found-text-current')).toHaveText(circle)
+    await expect(search).toBeHidden()
     await action(found, '展开结果').click()
     const firstFinding = found.locator('.story-ai-conflict').filter({ hasText: circle })
     await action(firstFinding, '改设定').click()

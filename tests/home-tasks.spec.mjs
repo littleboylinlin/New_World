@@ -220,3 +220,100 @@ test('平滑打字开关默认开启，关闭后正文与输入框都用系统�
   await page.getByRole('textbox').first().click()
   await expect(page.getByRole('textbox').first()).toHaveAttribute('data-typing-caret', '')
 })
+
+test('跨年重新分组时保留同一待办的打开按钮和复选框焦点 @webkit', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-30T12:00:00+08:00'))
+  await page.goto('/')
+  await expect(card(page).getByText('近期没有待办')).toBeVisible()
+  await seedTasks(page, [
+    { title: '年末校对', planDate: '2026-12-31' },
+    { title: '元旦定稿', planDate: '2027-01-01' },
+  ])
+  const refresh = () => page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await refresh()
+  const open = { name: '查看待办「年末校对」' }
+  const check = { name: '完成「年末校对」' }
+  await group(page, '接下来 7 天').getByRole('button', open).focus()
+  await page.clock.setFixedTime(new Date('2026-12-31T12:00:00+08:00'))
+  await refresh()
+  await expect(group(page, '今天').getByRole('button', open)).toBeFocused()
+  await group(page, '今天').getByRole('checkbox', check).focus()
+  await seedTasks(page, [{ title: '更早到期的任务', planDate: '2026-12-29' }])
+  await page.clock.setFixedTime(new Date('2027-01-01T12:00:00+08:00'))
+  await refresh()
+  await expect(group(page, '已逾期').getByRole('checkbox', check)).toBeFocused()
+})
+
+test('回到首页保留键盘正在使用的项目和任务，近期列表不扫描整库或预载附件 @webkit', async ({ page }) => {
+  await page.clock.setFixedTime(now)
+  await page.goto('/')
+  await expect(card(page).getByText('近期没有待办')).toBeVisible()
+  await seedTasks(page, [{ title: '下午的校对', planDate: '2026-11-19', notes: '留在详情里的笔记' }])
+  await page.evaluate(async () => {
+    const db = await new Promise(resolve => { const q = indexedDB.open('new-world-library'); q.onsuccess = () => resolve(q.result) })
+    const tx = db.transaction('books', 'readwrite')
+    const id = crypto.randomUUID()
+    tx.objectStore('books').put({ library: 'original', id, title: '近期灯塔', format: 'draft', importedAt: Date.now() })
+    for (let i = 0; i < 100; i++) {
+      tx.objectStore('books').put({ library: 'original', id: crypto.randomUUID(), title: '无关作品' + i, format: 'draft', importedAt: Date.now() })
+    }
+    localStorage.setItem('new-world:recent-works', JSON.stringify([{ library: 'original', bookId: id, openedAt: Date.now() }]))
+    await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = () => reject(tx.error) })
+    db.close()
+  })
+  await page.reload()
+  const recent = page.locator('.recent-link')
+  const task = card(page).locator('.home-task-open')
+  await expect(recent).toContainText('近期灯塔')
+  await expect(task).toContainText('下午的校对')
+  await page.evaluate(() => {
+    window.complete = []
+    window.scans = []
+    const open = IDBDatabase.prototype.transaction
+    IDBDatabase.prototype.transaction = function (...args) {
+      const tx = open.apply(this, args)
+      if (this.name === 'new-world-library') {
+        tx.addEventListener('complete', () => window.complete.push(...tx.objectStoreNames))
+      }
+      return tx
+    }
+    for (const proto of [IDBObjectStore.prototype, IDBIndex.prototype]) {
+      const get = proto.getAll
+      proto.getAll = function (...args) {
+        window.scans.push((this.objectStore ?? this).name)
+        return get.apply(this, args)
+      }
+    }
+  })
+  for (const target of [recent, task]) {
+    await target.focus()
+    await page.evaluate(() => {
+      window.complete = []
+      window.dispatchEvent(new Event('focus'))
+    })
+    await expect.poll(() => page.evaluate(() => window.complete)).toEqual(expect.arrayContaining(['books', 'tasks', 'editions']))
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+    await expect(target).toBeFocused()
+  }
+  const scanned = await page.evaluate(() => window.scans)
+  expect(scanned).not.toContain('books')
+  expect(scanned).not.toContain('taskAttachments')
+  expect(scanned).not.toContain('taskTemplates')
+  await task.click()
+  await expect(page.getByRole('dialog').locator('textarea').first()).toHaveValue('留在详情里的笔记')
+  await page.keyboard.press('Escape')
+  await page.evaluate(async () => {
+    const db = await new Promise(resolve => { const q = indexedDB.open('new-world-library'); q.onsuccess = () => resolve(q.result) })
+    const tx = db.transaction(['books', 'tasks'], 'readwrite')
+    const first = JSON.parse(localStorage.getItem('new-world:recent-works'))[0]
+    const book = tx.objectStore('books').get([first.library, first.bookId])
+    book.onsuccess = () => tx.objectStore('books').put({ ...book.result, title: '新近改名' })
+    const task = tx.objectStore('tasks').getAll()
+    task.onsuccess = () => tx.objectStore('tasks').put({ ...task.result[0], title: '新截止日期', planDate: '2026-11-12' })
+    await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = () => reject(tx.error) })
+    db.close()
+    window.dispatchEvent(new Event('focus'))
+  })
+  await expect(recent).toContainText('新近改名')
+  await expect(group(page, '已逾期')).toContainText('新截止日期')
+})

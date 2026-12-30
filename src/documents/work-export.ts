@@ -1,14 +1,56 @@
 import { validateWorkMetadata } from '../work-metadata'
+import { workLanguage } from '../work-language'
 import type { WorkMetadata } from '../work-metadata'
 import { element } from '../ui'
 import { t } from '../i18n'
+import { anonymousChapter, anonymousLanguage, reviewTitle } from './anonymous-copy'
+import type { ChapterInput } from './model'
 
 export interface WorkExportSource { title: string; metadata?: WorkMetadata; cover?: Blob }
 export interface WorkExportSelection { title: boolean; author: boolean; synopsis: boolean }
 export interface ExportWorkInfo { title?: string; subtitle?: string; author?: string; synopsis?: string }
 
-export function selectedWorkInfo(work: WorkExportSource, selection: WorkExportSelection): ExportWorkInfo | undefined {
-  if (work.metadata !== undefined) validateWorkMetadata(work.metadata)
+export interface ExportOptions extends WorkExportSelection {
+  anonymous: boolean
+  epubAuthor: boolean
+  epubSynopsis: boolean
+}
+
+export interface ExportCopy {
+  anonymous: boolean
+  title: string
+  information?: ExportWorkInfo
+  txtBody?: string
+  embedded: { title: string; language?: string; author?: string; description?: string; cover?: Blob }
+  chapters: ChapterInput[]
+}
+
+/** Both preview and output use this projection. Visible title page choices are
+ * independent of EPUB fields. No source work or private fields reach the
+ * anonymous writer, even if the title page was previously selected. */
+export function prepareExport(title: string, chapters: ChapterInput[], options: ExportOptions, work?: WorkExportSource): ExportCopy {
+  if (work?.metadata !== undefined) validateWorkMetadata(work.metadata)
+  const language = workLanguage(work?.metadata)
+  if (options.anonymous) {
+    const omitted = t('export.imageOmitted')
+    return {
+      anonymous: true, title: reviewTitle, embedded: { title: reviewTitle, language: anonymousLanguage(language) },
+      chapters: chapters.map(chapter => anonymousChapter(chapter, omitted)),
+    }
+  }
+  return {
+    anonymous: false, title, chapters,
+    information: work ? selectedWorkInfo(work, options) : undefined,
+    embedded: {
+      title: work?.title || title, language,
+      author: options.epubAuthor ? work?.metadata?.author?.trim() || undefined : undefined,
+      description: options.epubSynopsis ? work?.metadata?.synopsis?.trim() || undefined : undefined,
+      cover: work?.cover instanceof Blob && work.cover.size ? work.cover : undefined,
+    },
+  }
+}
+
+function selectedWorkInfo(work: WorkExportSource, selection: WorkExportSelection): ExportWorkInfo | undefined {
   const result: ExportWorkInfo = {
     ...(selection.title ? { title: work.title, ...(work.metadata?.subtitle ? { subtitle: work.metadata.subtitle } : {}) } : {}),
     ...(selection.author && work.metadata?.author ? { author: work.metadata.author } : {}),

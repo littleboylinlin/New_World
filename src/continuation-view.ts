@@ -1,5 +1,5 @@
 import { rememberWork } from './ideas'
-import { workTaskControls } from './tasks/links'
+import { workTaskControls } from './tasks/dialog'
 import { showProjectExport } from './projects/view'
 import { workInformationPanel } from './work-information-view'
 import { foreshadowingPath } from './foreshadowing/route'
@@ -7,7 +7,9 @@ import { t } from './i18n'
 import { bookImport } from './book-import-view'
 import { formDialog, nameField } from './dialogs'
 import { emptyChapter } from './documents/model'
-import { createEdition, listEditions } from './documents/store'
+import { openNewDraft } from './documents/new-draft-focus'
+import { firstChapterTitle } from './work-language'
+import { createEdition, listEditionGroups } from './documents/store'
 import { libraryChanges, listBooks, removeWorkOriginal, storageError } from './library'
 import type { Book } from './library'
 import { bookPath, breadcrumbs, button, element, fileDetails, link, notice, originalPath } from './ui'
@@ -43,8 +45,8 @@ export function renderContinuation(root: HTMLElement, id: string, signal: AbortS
     if (!work) return
     const current = work
     formDialog(root, { title: t('continuation.newContinuation'), action: t('continuation.startWriting'), fields: [nameField(t('continuation.continuationTitle'))] }, async (data) => {
-      const edition = await createEdition(current, [emptyChapter()], { source: 'blank' }, String(data.get('name')))
-      if (!signal.aborted) location.hash = bookPath('reference', id, edition.id)
+      const edition = await createEdition(current, [emptyChapter(firstChapterTitle(current.metadata))], { source: 'blank' }, String(data.get('name')))
+      if (!signal.aborted) openNewDraft(edition)
     })
   })
 
@@ -61,7 +63,10 @@ export function renderContinuation(root: HTMLElement, id: string, signal: AbortS
   async function refresh() {
     const current = ++request
     try {
-      const [books, editions] = await Promise.all([listBooks('reference'), listEditions('reference', id)])
+      const books = await listBooks('reference')
+      if (signal.aborted || current !== request) return
+      const attached = books.filter(book => book.workId === id)
+      const [editions, ...legacy] = await listEditionGroups('reference', [id, ...attached.map(source => source.id)])
       if (signal.aborted || current !== request) return
       work = books.find((book) => book.id === id && !book.workId)
       if (!work) {
@@ -80,6 +85,29 @@ export function renderContinuation(root: HTMLElement, id: string, signal: AbortS
       }
       draftList.replaceChildren(editions.length ? (arriving ? stagger(chapterList) : chapterList) : element('p', 'continuation-empty', t('continuation.noContinuationsYet')))
 
+      // Some early clients created editions on a secondary source's own ID.
+      // Keep the exact reader route and present these apart from continuations.
+      const legacyList = element('ul', 'book-list')
+      const firstDraft = new Map<string, string>()
+      legacyList.setAttribute('aria-label', t('continuation.legacyDrafts'))
+      for (const [i, group] of legacy.entries()) {
+        const source = attached[i]
+        for (const edition of group) {
+          const row = element('li', 'book-row')
+          const path = bookPath('reference', source.id, edition.id)
+          if (!firstDraft.has(source.id)) firstDraft.set(source.id, path)
+          row.append(link(path, edition.name + ' · ' + source.title, 'book-link book-title'),
+            element('span', 'file-size', t('continuation.chapterS', [edition.chapters.length])))
+          legacyList.append(row)
+        }
+      }
+      if (legacyList.childElementCount) {
+        const section = element('section', 'legacy-source-drafts')
+        section.append(element('h3', '', t('continuation.legacyDrafts')), element('p', 'dialog-help', t('continuation.legacyHint')),
+          link('#/settings/backup', t('continuation.backupLink'), 'button button-quiet button-small'), legacyList)
+        draftList.append(section)
+      }
+
       const sourceList = element('ul', 'book-list')
       sourceList.setAttribute('aria-label', t('continuation.sourceFiles'))
       for (const book of books) {
@@ -90,6 +118,12 @@ export function renderContinuation(root: HTMLElement, id: string, signal: AbortS
         const copy = element('div', 'book-copy')
         copy.append(element('strong', 'book-title', book.title), fileDetails(book))
         entry.append(copy)
+        const oldDraft = firstDraft.get(book.id)
+        if (oldDraft) {
+          row.append(entry, link(oldDraft, t('continuation.openLegacy'), 'button button-quiet button-small'))
+          sourceList.append(row)
+          continue
+        }
         const remove = button(t('continuation.removeSource'), 'button button-quiet button-small remove-button')
         remove.addEventListener('click', () => formDialog(root, {
           title: t('continuation.removeThisSourceFile'), action: t('continuation.confirmRemoval'), danger: true,
@@ -111,5 +145,5 @@ export function renderContinuation(root: HTMLElement, id: string, signal: AbortS
 
   libraryChanges.addEventListener('update', () => { void refresh() }, { signal })
   window.addEventListener('focus', () => { void refresh() }, { signal })
-  void refresh()
+  return refresh()
 }

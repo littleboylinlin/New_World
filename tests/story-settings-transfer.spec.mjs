@@ -1,12 +1,12 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { TextReader, TextWriter, Uint8ArrayReader, Uint8ArrayWriter, ZipReader, ZipWriter } from '@zip.js/zip.js'
-import { test, expect } from './app-test.mjs'
+import { test, expect, pastFirstVisit, withoutRelease } from './app-test.mjs'
 import { bookAction, pixel } from './fixtures.mjs'
 import { databaseSnapshot } from './project-fixture.mjs'
 import {
   addStoryChapter, boardState, cardPanel, closeCard, connect, deleteCard, editCard, nameEdge, newCard,
-  chapterBox, linkMode, newStoryWork, openMenu, openStoryWindow, saveCard, selectCard, storyCard,
+  arrow, card, chapterBox, linkMode, newStoryWork, openMenu, openStoryWindow, saveCard, selectCard, storyCard, tool, writeBoard,
 } from './story-settings-helpers.mjs'
 
 const button = (page, name) => page.getByRole('button', { name, exact: true })
@@ -170,6 +170,70 @@ test('全库备份往返保留活动卡片、卡片回收记录和已删除作�
   expect((await page.evaluate(databaseSnapshot)).storyBoards).toEqual([])
 })
 
+test('全库恢复后打开画布、继续保存和单书工程往返都保留缺端点的具名连线', async ({ page, browser }, info) => {
+  await page.goto('/#/writing')
+  await newStoryWork(page, title)
+  const story = await openStoryWindow(page)
+  const address = story.url()
+  const edges = [
+    arrow('one', 'keeper', 'gone', { name: '旧约' }),
+    arrow('two', 'keeper', { edgeId: 'gone-edge', at: .4 }, { name: '第三夜生效' }),
+    arrow('three', 'keeper', { edgeId: 'one', at: .7 }),
+  ]
+  await writeBoard(story, { tags: [], nodes: [card('keeper', '守灯人', 70, 210)], edges })
+  await story.close()
+  await page.goto('/#/settings/backup')
+  const download = page.waitForEvent('download')
+  await button(backupPanel(page), '立即备份').click()
+  const zip = info.outputPath('detached.zip')
+  await (await download).saveAs(zip)
+  await restore(page, zip)
+
+  const opened = await page.context().newPage()
+  await opened.goto(address)
+  await expect(storyCard(opened, '守灯人')).toBeVisible()
+  await newCard(opened, '旅客')
+  await expect.poll(async () => (await boardState(opened)).scene.nodes.length).toBe(2)
+  await opened.reload()
+  await expect(storyCard(opened, '旅客')).toBeVisible()
+  const saved = await boardState(opened)
+  expect(saved.scene.edges).toEqual(edges)
+  await opened.close()
+
+  const path = info.outputPath('detached.newworld')
+  await downloadProject(page, title, path)
+  const manifest = await archiveJson(path, 'manifest.json')
+  expect(manifest.detached.canvas).toEqual(['gone', 'gone-edge'])
+  expect(await archiveJson(path, manifest.records.storyBoards)).toEqual([saved])
+  const fresh = await pastFirstVisit(await withoutRelease(await browser.newContext({ locale: 'zh-CN' })))
+  try {
+    const receiver = await fresh.newPage()
+    await uploadProject(receiver, path)
+    expect((await receiver.evaluate(databaseSnapshot)).storyBoards).toEqual([saved])
+  } finally { await fresh.close() }
+})
+
+test('无法完整读取的画布不自动改写也不能导出不完整的单书工程', async ({ page }) => {
+  await page.goto('/#/writing')
+  await newStoryWork(page, title)
+  const story = await openStoryWindow(page)
+  const scene = { tags: [], edges: [], nodes: [{ id: 'memo', kind: 'text', x: 0, y: 0, width: 200, height: 31, text: '保留这行文字' }] }
+  await writeBoard(story, scene)
+  const before = await boardState(story)
+  await story.reload()
+  await expect(story.getByRole('alert')).toContainText('原有数据未改动')
+  await expect(tool(story, '卡片')).toBeDisabled()
+  const downloads = []
+  page.on('download', file => downloads.push(file.suggestedFilename()))
+  await page.goto('/#/original')
+  await bookAction(page, projectExportName, title)
+  const preview = page.getByRole('dialog', { name: projectExportName, exact: true })
+  await button(preview, '保存工程').click()
+  await expect(preview.getByRole('alert')).toContainText('原有数据未改动')
+  expect(downloads).toEqual([])
+  expect(await boardState(story)).toEqual(before)
+})
+
 test('工程保留本书卡片和回收记录，副本重映射版本、章节和卡片 ID，兼容旧工程', async ({ page, browser }, info) => {
   const { story, bookId } = await seedCards(page)
   const before = await page.evaluate(databaseSnapshot)
@@ -187,7 +251,7 @@ test('工程保留本书卡片和回收记录，副本重映射版本、章节�
   const trash = await archiveJson(path, manifest.records.trash)
   expect(trash).toEqual(before.trash)
 
-  const fresh = await browser.newContext({ locale: 'zh-CN' })
+  const fresh = await pastFirstVisit(await withoutRelease(await browser.newContext({ locale: 'zh-CN' })))
   try {
     const receiver = await fresh.newPage()
     await receiver.addInitScript(() => { window.showSaveFilePicker = undefined })

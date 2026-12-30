@@ -33,6 +33,9 @@ const pressDelay = 380
  */
 export function chapterDirectory(options: DirectoryOptions) {
   const { list, live, signal } = options
+  const hint = element('span', 'visually-hidden', t('editor.reorderHint'))
+  hint.id = 'chapter-reorder-hint'
+  list.after(hint)
   const words = new Map<string, HTMLElement>()
   let dragging: {
     id: string; item: HTMLElement; ghost: HTMLElement; from: number; to: number
@@ -70,6 +73,7 @@ export function chapterDirectory(options: DirectoryOptions) {
       const jump = button('', 'chapter-jump')
       jump.append(element('span', 'chapter-title', title))
       jump.dataset.id = id
+      jump.title = title
       if (id === current) jump.setAttribute('aria-current', 'true')
       if (editing) jump.setAttribute('aria-describedby', 'chapter-reorder-hint')
       jump.addEventListener('click', () => { if (!dragging) options.open(id) })
@@ -86,15 +90,15 @@ export function chapterDirectory(options: DirectoryOptions) {
         // Shift + F10 or F2, so the button stays out of the tab order and the accessibility tree.
         more.tabIndex = -1
         more.setAttribute('aria-hidden', 'true')
+        // When a menu closes it returns focus to its anchor. Keep keyboard users
+        // on the named chapter, not the pointer-only shortcut.
+        more.addEventListener('focus', () => jump.focus({ preventScroll: true }))
         menuButton(more, title, () => actions(id))
         item.append(more)
       }
       item.style.setProperty('--order', String(index))
       return item
     }))
-    const hint = element('span', 'visually-hidden', t('editor.reorderHint'))
-    hint.id = 'chapter-reorder-hint'
-    list.append(hint)
     if (focused) list.querySelector<HTMLElement>(`.chapter-jump[data-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true })
     return words
   }
@@ -141,9 +145,7 @@ export function chapterDirectory(options: DirectoryOptions) {
     // Show the new order at once; the saved order follows and a failure puts the list back.
     flip(() => {
       const items = new Map([...list.querySelectorAll<HTMLElement>('.chapter-item')].map((item) => [item.dataset.id!, item]))
-      const hint = list.querySelector('#chapter-reorder-hint')
       list.replaceChildren(...order.map((key) => items.get(key)!).filter(Boolean))
-      if (hint) list.append(hint)
     })
     if (keyboard) list.querySelector<HTMLElement>(`.chapter-jump[data-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: false })
     try {
@@ -251,9 +253,7 @@ export function chapterDirectory(options: DirectoryOptions) {
       list.classList.remove('chapter-list-dragging')
       if (changed) {
         const items = new Map(state.items.map((node) => [node.dataset.id!, node]))
-        const hint = list.querySelector('#chapter-reorder-hint')
         list.replaceChildren(...order.map((key) => items.get(key)!))
-        if (hint) list.append(hint)
       }
       void list.offsetWidth
       for (const node of state.items) node.style.removeProperty('transition')
@@ -341,7 +341,15 @@ export function chapterDirectory(options: DirectoryOptions) {
   list.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && dragging) { event.preventDefault(); endDrag(true); return }
     const jump = (event.target as Element).closest<HTMLElement>('.chapter-jump')
-    if (!jump || !options.canEdit()) return
+    if (!jump) return
+    // WebKit does not synthesize a contextmenu event for Shift+F10.
+    if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') {
+      event.preventDefault()
+      const item = itemAt(jump)
+      if (item && !event.repeat) openMenu(item)
+      return
+    }
+    if (!options.canEdit()) return
     if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
       event.preventDefault()
       void move(jump.dataset.id!, event.key === 'ArrowUp' ? -1 : 1)

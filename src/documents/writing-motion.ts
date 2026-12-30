@@ -33,6 +33,7 @@ export function writingMotion(editor: Editor, paper: HTMLElement) {
   let composing = false
   let committing = false
   let inputPending = false
+  let inputAt: number | undefined
   // A held key or a jump stays in force until the key is released, however late its edit lands.
   let held = false
   let typewriter = appearance().typewriter
@@ -67,6 +68,7 @@ export function writingMotion(editor: Editor, paper: HTMLElement) {
     needsMeasure = true
     // An explicit jump takes precedence over input notifications in the same frame.
     if (reason && (!move || rank[reason] > rank[move])) move = reason
+    if (reason === 'input' || reason === 'commit') inputAt = performance.now()
     requestFrame()
   }
 
@@ -149,7 +151,8 @@ export function writingMotion(editor: Editor, paper: HTMLElement) {
 
   function measure() {
     const reason = move
-    move = undefined
+    const since = inputAt
+    move = inputAt = undefined
     const committed = committing
     committing = false
     const shouldReveal = reveal
@@ -187,7 +190,7 @@ export function writingMotion(editor: Editor, paper: HTMLElement) {
     const zoom = text.currentCSSZoom ?? 1
     if (smooth && (moved || !follower.position)) {
       const width = kind === 'glide' ? characterWidth(focus, nativeSelection?.focusOffset ?? 0, parseFloat(getComputedStyle(text).fontSize) * zoom) / scaleX : 0
-      follower.move({ x, y }, kind, width)
+      follower.move({ x, y }, kind, width, since)
     }
     if (shouldReveal) {
       const margin = 2 * (parseFloat(getComputedStyle(text).lineHeight) * zoom || coords.bottom - coords.top)

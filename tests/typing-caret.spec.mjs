@@ -1,3 +1,4 @@
+import { writeFile } from 'node:fs/promises'
 import { expect, test } from './app-test.mjs'
 import { caret, chapterText, expectCaretAligned, newWritingNovel, traceCaretMotion, expectSmoothTrace, expectSnapTrace } from './writing-motion-helpers.mjs'
 
@@ -67,12 +68,18 @@ function typeAndWatch(text, characters, interval) {
       range.setEnd(focusNode, focusOffset)
       return range.getBoundingClientRect().width
     }
-    const samples = []
+    const samples = [], frames = [], inputs = []
     let typing = true
     let lastKey = 0
     // Read after the frame's own callbacks have run, i.e. what was painted.
     const watch = (now) => setTimeout(() => {
       const goal = target(), rect = cursor.getBoundingClientRect()
+      const previous = frames.at(-1)?.now
+      const elapsed = previous === undefined ? 0 : now - previous
+      frames.push({
+        now, measuredAt: performance.now(), elapsed, missedAt60Hz: Math.max(0, Math.round(elapsed / (1000 / 60)) - 1),
+        target: { x: goal.left, y: goal.top }, actual: { x: rect.left, y: rect.top }, typing, lastKey,
+      })
       // Skip frames where a key arrived after the frame was laid out: not yet measured.
       if (lastKey <= now) samples.push({ now, typing, gap: Math.hypot(rect.left - goal.left, rect.top - goal.top), width: widthBefore(), dy: rect.top - paper.getBoundingClientRect().top })
       if (typing || Math.hypot(rect.left - goal.left, rect.top - goal.top) > .25) requestAnimationFrame(watch)
@@ -81,19 +88,24 @@ function typeAndWatch(text, characters, interval) {
     for (const character of characters) {
       document.execCommand('insertText', false, character)
       lastKey = performance.now()
+      inputs.push({ time: lastKey, interval: inputs.length ? lastKey - inputs.at(-1).time : 0 })
       await new Promise((resolve) => setTimeout(resolve, interval))
     }
     typing = false
     await new Promise((resolve) => setTimeout(resolve, 400))
     const settled = samples.find((sample) => !sample.typing && sample.now > lastKey && sample.gap <= .25)
-    return { samples, lastKey, settledAfter: settled ? settled.now - lastKey : Infinity }
+    return { samples, frames, inputs, lastKey, settledAfter: settled ? settled.now - lastKey : Infinity }
   }, { characters, interval })
 }
 
-test('连打时光标在滑但落后不超过 1.5 个字符，停手后 150ms 内到位 @webkit', async ({ page }) => {
+test('连打时光标在滑但落后不超过 1.5 个字符，停手后 150ms 内到位 @webkit', async ({ page }, info) => {
   const text = await ready(page)
   for (const [characters, interval] of [['ikilmnwqae', 35], ['雾里的灯塔照着海', 60], ['i', 0]]) {
-    const { samples, settledAfter } = await typeAndWatch(text, [...characters], interval)
+    const trace = await typeAndWatch(text, [...characters], interval)
+    const { samples, settledAfter } = trace
+    const path = info.outputPath(`caret-${interval}ms.json`)
+    await writeFile(path, JSON.stringify(trace))
+    await info.attach(`caret-${interval}ms`, { path, contentType: 'application/json' })
     const typing = samples.filter((sample) => sample.typing)
     // Visibly sliding: during typing the drawn caret trails its target on many frames.
     if (characters.length > 1) expect(typing.filter((sample) => sample.gap > 1).length).toBeGreaterThan(typing.length / 3)
@@ -104,6 +116,24 @@ test('连打时光标在滑但落后不超过 1.5 个字符，停手后 150ms �
     expect(settledAfter).toBeGreaterThan(40)
   }
   await expectCaretAligned(page)
+})
+
+test('绘制延后超过动画时长，恢复的第一帧直接回到插入点 @webkit', async ({ page }) => {
+  const text = await ready(page)
+  await page.clock.install()
+  await page.clock.pauseAt(new Date(Date.now() + 1000))
+  try {
+    await text.evaluate(() => document.execCommand('insertText', false, '灯'))
+    await page.clock.fastForward(200)
+    const gap = await text.evaluate((body) => {
+      const { view, state } = body.editor
+      const goal = view.coordsAtPos(state.selection.head)
+      const rect = document.querySelector('.writing-caret').getBoundingClientRect()
+      return Math.hypot(rect.left - goal.left, rect.top - goal.top)
+    })
+    expect(gap).toBeLessThan(1)
+    await expect(text).toHaveText('灯塔旁的一封信。灯')
+  } finally { await page.clock.resume() }
 })
 
 test('打字自然折行时光标横向回到行首、纵向滑到下一行，不经过别处 @webkit', async ({ page }) => {
@@ -177,7 +207,7 @@ test('系统减少动态效果时输入和上屏都直接到位', async ({ page 
   expect(await plain(text)).toBe('灯塔旁的一封信。wwww中')
 })
 
-test('输入法：行中拼写、上屏后光标从拼音末尾滑到汉字末尾、一次撤销整词', async ({ page }) => {
+test('输入法：行中拼写、上屏后光标从拼音末尾滑到汉字末尾、一次撤销整词', async ({ page }, info) => {
   const text = await ready(page)
   await text.evaluate((node) => node.editor.commands.setTextSelection(3))
   await expectCaretAligned(page)
@@ -192,6 +222,9 @@ test('输入法：行中拼写、上屏后光标从拼音末尾滑到汉字末�
     await expectReading(page, 'dengguang')
     // The caret keeps moving with the reading instead of freezing.
     const trace = await traceCaretMotion(page, () => input.commit('灯光'))
+    const path = info.outputPath('caret-ime.json')
+    await writeFile(path, JSON.stringify(trace))
+    await info.attach('caret-ime', { path, contentType: 'application/json' })
     await expect.poll(() => reading(page)).toBeNull()
     expect(await plain(text)).toBe('灯塔灯光旁的一封信。')
     const moved = trace.samples.filter((point) => Math.abs(point.x - trace.before.x) > .5)
@@ -407,4 +440,49 @@ test.describe('触屏（iPhone 尺寸）@webkit', () => {
     await expect(readingBoxes(page)).toHaveCount(0)
     await expect(box).toHaveValue('雾里敲')
   })
+})
+
+test('输入后首帧迟到时已向插入点移动，剩下的动画沿用这次输入的期限 @webkit', async ({ page }) => {
+  const text = await ready(page)
+  await page.clock.install()
+  await page.clock.pauseAt(new Date(Date.now() + 1000))
+  const cursorX = () => text.evaluate(() => document.querySelector('.writing-caret').getBoundingClientRect().left)
+  try {
+    const before = await cursorX()
+    await text.evaluate(() => document.execCommand('insertText', false, '灯'))
+    // Simulate layout blocked for the first 80 ms. Do not start a second
+    // full-length animation from the old caret once the editor can paint.
+    await page.clock.fastForward(80)
+    const target = await text.evaluate(body => body.editor.view.coordsAtPos(body.editor.state.selection.head).left)
+    const first = await cursorX()
+    expect(first).toBeGreaterThan(before + (target - before) * .25)
+    expect(first).toBeLessThan(target - 1)
+    await page.clock.fastForward(71)
+    expect(Math.abs(await cursorX() - target)).toBeLessThan(1)
+  } finally { await page.clock.resume() }
+})
+
+test('连续输入普通正文不反复重写工具栏状态，切换加粗仍即时更新 @webkit', async ({ page }) => {
+  const text = await ready(page)
+  const result = await text.evaluate(async node => {
+    const button = document.querySelector('.format-bold').closest('button')
+    const bar = button.closest('.toolbar-group')
+    const next = () => new Promise(resolve => requestAnimationFrame(resolve))
+    await next()
+    const changes = []
+    const observer = new MutationObserver(records => changes.push(...records.map(record => record.attributeName)))
+    observer.observe(bar, { attributes: true, subtree: true, attributeFilter: ['aria-pressed', 'disabled'] })
+    for (const letter of 'ink') {
+      document.execCommand('insertText', false, letter)
+      await next()
+    }
+    await next()
+    observer.disconnect()
+    const plain = button.getAttribute('aria-pressed')
+    node.editor.commands.toggleBold()
+    await next()
+    return { changes, plain, bold: button.getAttribute('aria-pressed') }
+  })
+  expect(result).toEqual({ changes: [], plain: 'false', bold: 'true' })
+  await expect(text).toHaveText('灯塔旁的一封信。ink')
 })

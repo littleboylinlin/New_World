@@ -54,7 +54,9 @@ export async function restoreTrash(id: string) {
     if (entry.kind === 'idea') {
       const items = entry.ideas ?? []
       if (!items.length) throw new Error(t('trash.thisItemIsNoLongerInTheTrash'))
-      for (const idea of items) ideas.put(idea)
+      // A different window or a restored library may already have an active
+      // idea under this key. Abort the whole operation and keep both copies.
+      for (const idea of items) ideas.add(idea)
       return { entry }
     }
     if (entry.kind === 'book') {
@@ -143,8 +145,9 @@ export async function restoreTrash(id: string) {
     }
     return restored
   } catch (error) {
-    // Ids are unique, so a constraint can only come from an identical original imported after the deletion.
-    if (error instanceof DOMException && error.name === 'ConstraintError') throw new Error(t('trash.theLibraryAlreadyContainsAnIdenticalOriginalFile'))
+    if (error instanceof DOMException && error.name === 'ConstraintError') {
+      throw new Error(t(request.result?.kind === 'idea' ? 'trash.ideaConflict' : 'trash.theLibraryAlreadyContainsAnIdenticalOriginalFile'))
+    }
     throw error
   }
 }

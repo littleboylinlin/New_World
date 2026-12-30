@@ -1,7 +1,7 @@
 import { startWork, openDrawer } from './navigation-helpers.mjs'
 import { expect, test } from './app-test.mjs'
 import { bookAction } from './fixtures.mjs'
-import { saveNow } from './editor-helpers.mjs'
+import { editorAction, saveNow } from './editor-helpers.mjs'
 
 const textArea = (page) => page.getByRole('textbox', { name: '章节正文' })
 const total = (page) => page.locator('.stat-total .stat-value')
@@ -85,6 +85,45 @@ test('写作后首页显示总字数、连续天数与当日悬浮提示', async
   await ready(page)
   await expect(total(page)).toHaveText('9')
   await expect(todayCell(page)).toHaveAttribute('data-words', '9')
+})
+
+test('恢复较短的章节后总字数下降，当天已写字数不倒扣', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2027-01-01T04:00:00Z'))
+  await page.goto('/#/original')
+  await newNovel(page, '两版潮汐')
+  const earlier = '潮'.repeat(240)
+  const later = '汐'.repeat(320)
+  for (const text of [earlier, later]) {
+    await textArea(page).fill(text)
+    await manualSave(page)
+  }
+  await editorAction(page, '历史版本')
+  const history = page.getByRole('dialog', { name: /历史版本/ })
+  await expect(history.locator('.revision-preview-text')).toHaveText(earlier)
+  await history.getByRole('button', { name: '恢复此版本' }).click()
+  await expect(history).toBeHidden()
+  await expect(textArea(page)).toHaveText(earlier)
+  await goHome(page)
+  await expect(total(page)).toHaveText('240')
+  await expect(todayCell(page)).toHaveAttribute('data-words', '320')
+  await expect(streak(page)).toHaveText('1')
+})
+
+test('旧库今天的负值不打断昨天的连续天数，首次新增字数从零累计', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2027-01-01T04:00:00Z'))
+  await page.goto('/')
+  await ready(page)
+  await seedDays(page, [[0, -8], [-1, 4], [-2, 6], [-3, -1], [-4, 7]])
+  await expect(streak(page)).toHaveText('2')
+  await expect(todayCell(page)).toHaveAttribute('data-level', '0')
+  await expect(todayCell(page)).toHaveAttribute('aria-label', /没有写作/)
+  await page.goto('/#/original')
+  await newNovel(page, '日出')
+  await textArea(page).fill('天亮了')
+  await manualSave(page)
+  await goHome(page)
+  await expect(todayCell(page)).toHaveAttribute('data-words', '3')
+  await expect(streak(page)).toHaveText('3')
 })
 
 test('多日历史计算连续天数、峰值分级、过去日期提示与键盘导航', async ({ page }) => {
@@ -437,4 +476,111 @@ test.describe('手机视口', () => {
     await expect(tooltip(page)).toContainText('写了 120 字')
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   })
+})
+
+test.describe('本地日历边界', () => {
+  test.use({ timezoneId: 'Asia/Shanghai' })
+
+  test('跨年时不用重载，今日、连续天数、读屏标签及键盘同步更新 @webkit', async ({ page }) => {
+    await page.clock.install({ time: new Date('2026-12-31T23:59:05+08:00') })
+    await page.goto('/')
+    await ready(page)
+    await seedDays(page, [[0, 9], [-1, 6]])
+    await expect(streak(page)).toHaveText('2')
+    await todayCell(page).focus()
+    await page.clock.fastForward(60_000)
+    await expect(todayCell(page)).toHaveAttribute('data-date', '2027-01-01')
+    await expect(todayCell(page)).toBeFocused()
+    await expect(todayCell(page)).toHaveAttribute('role', 'img')
+    await expect(todayCell(page)).toHaveAttribute('aria-current', 'date')
+    await expect(todayCell(page)).toHaveAttribute('aria-description', /2027年1月1日/)
+    const last = page.locator('.heat-cell[data-date="2026-12-31"]')
+    await expect(last).toHaveAttribute('aria-label', /2026年12月31日.*9/)
+    await expect(streak(page)).toHaveText('2')
+    await page.clock.fastForward(24 * 3600_000)
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await expect(streak(page)).toHaveText('0')
+    await expect(todayCell(page)).toHaveAttribute('data-date', '2027-01-02')
+  })
+
+  test('从周日进入周一重建 53 周，键盘留在选中的历史日期', async ({ page }) => {
+    await page.clock.install({ time: new Date('2026-12-27T23:59:05+08:00') })
+    await page.goto('/')
+    await ready(page)
+    const old = page.locator('.heat-cell[data-date="2026-12-20"]')
+    await old.focus()
+    await expect(old).toHaveAttribute('data-week', '51')
+    await page.clock.fastForward(60_000)
+    await expect(todayCell(page)).toHaveAttribute('data-date', '2026-12-28')
+    await expect(old).toBeFocused()
+    await expect(old).toHaveAttribute('data-week', '50')
+    await expect(page.locator('.heatmap-grid .heat-cell')).toHaveCount(371)
+    await expect(page.locator('.heatmap-grid [tabindex="0"]')).toHaveCount(1)
+    await expect(page.locator('.heat-cell.future')).toHaveCount(6)
+  })
+})
+
+test('切换时区后重新获得焦点，统计和日期采用新时区，历史不被改写', async ({ page, context, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Changing the timezone in an already open context requires CDP')
+  await page.clock.setFixedTime(new Date('2027-01-01T03:30:00Z'))
+  await page.goto('/')
+  const cdp = await context.newCDPSession(page)
+  await cdp.send('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Shanghai' })
+  await ready(page)
+  await seedDays(page, [[0, 2], [-1, 11]])
+  await expect(todayCell(page)).toHaveAttribute('data-date', '2027-01-01')
+  await expect(streak(page)).toHaveText('2')
+  await cdp.send('Emulation.setTimezoneOverride', { timezoneId: 'America/Los_Angeles' })
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(todayCell(page)).toHaveAttribute('data-date', '2026-12-31')
+  await expect(todayCell(page)).toHaveAttribute('data-words', '11')
+  await expect(streak(page)).toHaveText('1')
+  await cdp.send('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Shanghai' })
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await expect(todayCell(page)).toHaveAttribute('data-date', '2027-01-01')
+  await expect(todayCell(page)).toHaveAttribute('data-words', '2')
+})
+
+test('同日重新聚焦先核对写作数据，数值未变不再遍历整年日格 @webkit @firefox', async ({ page }) => {
+  await page.goto('/')
+  await ready(page)
+  const refresh = () => page.locator('.heatmap-grid').evaluate(async grid => {
+    const query = grid.querySelectorAll
+    const getAll = IDBObjectStore.prototype.getAll
+    let visited = 0
+    grid.querySelectorAll = function (selector) {
+      const result = query.call(this, selector)
+      if (selector.includes('heat-cell')) visited += result.length
+      return result
+    }
+    try {
+      await new Promise((resolve, reject) => {
+        IDBObjectStore.prototype.getAll = function (...args) {
+          const results = getAll.apply(this, args)
+          if (this.name === 'writingDays') {
+            this.transaction.addEventListener('complete', resolve, { once: true })
+            this.transaction.addEventListener('abort', () => reject(this.transaction.error), { once: true })
+          }
+          return results
+        }
+        window.dispatchEvent(new Event('focus'))
+      })
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+      return visited
+    } finally {
+      IDBObjectStore.prototype.getAll = getAll
+      delete grid.querySelectorAll
+    }
+  })
+  expect(await refresh()).toBe(0)
+  await seedDays(page, [[0, 23], [-1, 87]])
+  await expect(todayCell(page)).toHaveAttribute('data-words', '23')
+  await todayCell(page).focus()
+  expect(await refresh()).toBe(0)
+  // A different distribution with the same sum, peak and number of dates is still a change.
+  await seedDays(page, [[0, 87], [-1, 23]])
+  await expect(todayCell(page)).toHaveAttribute('data-words', '87')
+  await expect(todayCell(page)).toBeFocused()
+  await expect(tooltip(page)).toHaveText('今天 · 写了 87 字')
+  expect(await refresh()).toBe(0)
 })

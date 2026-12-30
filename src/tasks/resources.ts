@@ -1,3 +1,4 @@
+import { sha256 as taskHash } from '../file-check'
 import { taskAssert } from './model'
 import type { TaskAttachment, TaskData } from './model'
 
@@ -13,10 +14,7 @@ export const attachmentTypes: Record<string, string> = {
   gif: 'image/gif',
   webp: 'image/webp',
 }
-export async function taskHash(blob: Blob) {
-  const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer())
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('')
-}
+export { taskHash }
 export async function verifyAttachment(a: TaskAttachment) {
   const ext = a.name.split('.').at(-1)!.toLowerCase()
   taskAssert(attachmentTypes[ext] === a.type, 'unsupported attachment type: ' + ext)

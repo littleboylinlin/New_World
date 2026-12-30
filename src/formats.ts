@@ -1,4 +1,5 @@
 import { t } from './i18n'
+import { legacyCandidates } from './legacy-encoding'
 export const formats = {
   txt: { label: 'TXT', preview: 'text' },
   pdf: { label: 'PDF', preview: 'pdf' },
@@ -51,14 +52,21 @@ export function decodeText(bytes: Uint8Array, selected?: TextEncoding) {
     : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be'
     : bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 'utf-8'
     : undefined
-  const preferred = selected ?? bom
-  const candidates: TextEncoding[] = preferred ? [preferred] : ['utf-8', 'gb18030', 'big5']
-  for (const encoding of candidates) {
+  function decode(encoding: TextEncoding) {
     try {
       const text = new TextDecoder(encoding, { fatal: true }).decode(bytes)
       if (!text.includes('\0')) return { text, encoding }
     } catch {
-      // Invalid byte sequences can be decoded with another encoding.
+      // Only automatic detection without a BOM may try another encoding.
+    }
+  }
+  const preferred = selected ?? bom
+  const decoded = decode(preferred ?? 'utf-8')
+  if (decoded) return decoded
+  if (!preferred && !bytes.includes(0)) {
+    for (const encoding of legacyCandidates(bytes)) {
+      const fallback = decode(encoding)
+      if (fallback) return fallback
     }
   }
   throw new Error(t('formats.theFileCouldNotBeReadWithThis'))

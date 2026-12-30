@@ -2,6 +2,8 @@
 // each chapter was being read or written. Kept in localStorage like the appearance settings, and
 // shared by every work, so a new work opens the way the last one was left.
 
+import type { Edition, EditionKey } from './model'
+
 export type FindScope = 'chapter' | 'book'
 
 export interface EditorPreferences {
@@ -28,6 +30,8 @@ export interface ChapterPlace {
   height?: number
   from: number
   to: number
+  /** Only restore a range when it still belongs to the same manuscript text. */
+  selectionHash?: string
   at: number
 }
 
@@ -85,17 +89,46 @@ export function updateEditorPreferences(change: Partial<Omit<EditorPreferences, 
 interface PlaceBook {
   chapters: Record<string, ChapterPlace>
   last: Record<string, string>
+  writing: Record<string, { editionId: string; chapterId: string }>
 }
 
 function readPlaces(): PlaceBook {
   const raw = readJson(placesKey)
   const record = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
-  const chapters = record.chapters && typeof record.chapters === 'object' ? record.chapters as Record<string, ChapterPlace> : {}
-  const last = record.last && typeof record.last === 'object' ? record.last as Record<string, string> : {}
-  return { chapters, last }
+  function entries<K extends keyof PlaceBook>(key: K): PlaceBook[K] {
+    const value = record[key]
+    return value && typeof value === 'object' && !Array.isArray(value) ? value as PlaceBook[K] : {}
+  }
+  return { chapters: entries('chapters'), last: entries('last'), writing: entries('writing') }
 }
 
-const editionKey = (edition: { library: string; bookId: string; id: string }) => `${edition.library}/${edition.bookId}/${edition.id}`
+const bookKey = (edition: EditionKey) => `${edition.library}/${edition.bookId}`
+const editionKey = (edition: EditionKey) => `${bookKey(edition)}/${edition.id}`
+
+/** Reading alongside a manuscript or opening the source file must not take over the writing link. */
+export function rememberWriting(edition: EditionKey, chapterId: string) {
+  const places = readPlaces()
+  const key = bookKey(edition)
+  const previous = places.writing[key]
+  if (previous?.editionId === edition.id && previous.chapterId === chapterId) return
+  places.writing[key] = { editionId: edition.id, chapterId }
+  places.last[editionKey(edition)] = chapterId
+  writeJson(placesKey, places)
+}
+
+/** Read preferences once for a list of works. Only return targets found in the current catalogue. */
+export function writingResolver() {
+  const places = readPlaces()
+  return (editions: Edition[]) => {
+    if (!editions.length) return
+    const saved = places.writing[bookKey(editions[0])]
+    const edition = editions.length === 1 ? editions[0] : editions.find((item) => item.id === saved?.editionId)
+    if (!edition?.chapters.length) return
+    const id = edition.id === saved?.editionId ? saved.chapterId : places.last[editionKey(edition)]
+    const chapter = edition.chapters.find((item) => item.id === id) ?? edition.chapters[0]
+    return { edition, chapter }
+  }
+}
 
 function valid(place: unknown): place is ChapterPlace {
   if (!place || typeof place !== 'object') return false
@@ -103,24 +136,31 @@ function valid(place: unknown): place is ChapterPlace {
   return ['top', 'offset', 'scroll', 'from', 'to'].every((key) => typeof value[key] === 'number' && Number.isFinite(value[key]))
 }
 
-export function readChapterPlace(edition: { library: string; bookId: string; id: string }, chapterId: string): ChapterPlace | undefined {
+export function readChapterPlace(edition: EditionKey, chapterId: string): ChapterPlace | undefined {
   const place = readPlaces().chapters[`${editionKey(edition)}/${chapterId}`]
   return valid(place) ? place : undefined
 }
 
 /** `opened` is false for a chapter only read beside another: the version still reopens where it was written. */
-export function saveChapterPlace(edition: { library: string; bookId: string; id: string }, chapterId: string, place: Omit<ChapterPlace, 'at'>, opened = true) {
+export function saveChapterPlace(edition: EditionKey, chapterId: string, place: Omit<ChapterPlace, 'at'>, opened = true) {
   const book = readPlaces()
-  book.chapters[`${editionKey(edition)}/${chapterId}`] = { ...place, at: Date.now() }
+  const key = `${editionKey(edition)}/${chapterId}`
+  const previous = book.chapters[key]
+  // Reading mode and reference panes share scrolling, not the writer's selection.
+  // Do not let their default cursor replace the passage used by Continue writing.
+  const { from, to, selectionHash } = opened ? place : valid(previous) ? previous : { from: 1, to: 1 }
+  book.chapters[key] = { ...place, from, to, selectionHash, at: Date.now() }
   if (opened) book.last[editionKey(edition)] = chapterId
   const entries = Object.entries(book.chapters)
   if (entries.length > maxPlaces) {
-    entries.sort((a, b) => (b[1].at ?? 0) - (a[1].at ?? 0))
+    entries.sort((a, b) => (b[1]?.at ?? 0) - (a[1]?.at ?? 0))
     book.chapters = Object.fromEntries(entries.slice(0, maxPlaces))
   }
   writeJson(placesKey, book)
 }
 
-export function lastChapter(edition: { library: string; bookId: string; id: string }) {
-  return readPlaces().last[editionKey(edition)]
+export function lastChapter(edition: EditionKey) {
+  const places = readPlaces()
+  const saved = places.writing[bookKey(edition)]
+  return saved?.editionId === edition.id ? saved.chapterId : places.last[editionKey(edition)]
 }

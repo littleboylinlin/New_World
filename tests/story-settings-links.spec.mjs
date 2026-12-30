@@ -85,10 +85,10 @@ test('卡片可关联全书、多个章节或不关联：新建、修改、保�
   await closeCard(story)
 
   // The editor counts the whole-work card in every chapter.
-  await expect(storyEntry(page)).toHaveAttribute('aria-description', '本章关联 2 张卡片')
+  await expect(storyEntry(page, 2)).toHaveAttribute('aria-description', '本章关联 2 张卡片')
   await showChapter(page, '出海')
-  await expect(storyEntry(page)).toHaveAttribute('aria-description', '本章关联 2 张卡片')
-  await expect(storyEntry(page)).toHaveAttribute('title', /守灯人.*船长|船长.*守灯人/)
+  await expect(storyEntry(page, 2)).toHaveAttribute('aria-description', '本章关联 2 张卡片')
+  await expect(storyEntry(page, 2)).toHaveAttribute('title', /守灯人.*船长|船长.*守灯人/)
 })
 
 test('默认关联跟随编辑器当前章；在设定窗口里手动改过后，编辑器换章节不再覆盖，可以改回跟随', async ({ page }) => {

@@ -3,8 +3,12 @@ import { writingFilter } from './navigation-preferences'
 import { enqueueProject, mountProjectImports } from './projects/view'
 import { mountTaskReminders } from './tasks/reminders'
 import { t } from './i18n'
+import { listEditions } from './documents/store'
+import { writingResolver } from './documents/editor-prefs'
+import { writingPath } from './documents/resume'
 import { renderContinuation } from './continuation-view'
 import { renderReader } from './reader-view'
+import { warmWebEditor } from './web-load'
 import { renderHome, renderShelf } from './shelf-view'
 import { renderTrash } from './trash-view'
 import { renderArchive } from './archive-view'
@@ -12,18 +16,20 @@ import { backUpToFolder, restoredNotice, startAutomaticBackups } from './backup-
 import { mountNotes, notesPath } from './notes-view'
 import { mountSidebar } from './sidebar'
 import { openCaptureDialog } from './idea-capture'
-import { addIdea, lastWork, recentWorks } from './ideas'
+import { addIdea, lastWork, recentBooks } from './ideas'
 import { showNotice } from './undo'
 import { mountSettingsView, parseSettingsCategory } from './settings-view'
 import { mountAiDesktopHost } from './ai/desktop-host'
 import { changeView } from './motion'
-import { libraries, notice } from './ui'
+import { libraries } from './ui'
 import { mountWindowControls } from './window-controls'
-import { libraryChanges, listBooks, storageError } from './library'
+import { libraryChanges, storageError } from './library'
+import { cleanupTrialLibraries } from './trial-library'
 import type { LibraryId } from './library'
 import { mountWebVersionCheck } from './web-version'
 import { mountWebStorage } from './web-storage'
-import { mountFolderSync } from './web-folder'
+import { mountFolderAccess } from './web-folder'
+import { takeTaskPosition } from './tasks/links'
 import { takeStoryJump } from './ai/story-jump'
 import { handleStoryWebRequests } from './ai/story-web-provider'
 import { parseForeshadowingPath } from './foreshadowing/route'
@@ -69,7 +75,7 @@ settingsEntry.addEventListener('click', (event) => {
   if (currentCategory) event.preventDefault()
 })
 
-function render(moveFocus = false) {
+function render(moveFocus = false, taskPosition?: ReturnType<typeof takeTaskPosition>) {
   const { hash: readingHash, jump: storyJump } = takeStoryJump(activeHash)
   if (readingHash !== activeHash) {
     activeHash = readingHash
@@ -103,6 +109,7 @@ function render(moveFocus = false) {
     history.replaceState(null, '', notes)
   }
   let handledFocus = false
+  let reading: Promise<void> | undefined
   if (settingsCategory) {
     sidebar.active('settings')
     const canonical = `#/settings/${settingsCategory}`
@@ -124,10 +131,10 @@ function render(moveFocus = false) {
     const library = match[1] as LibraryId
     main.classList.add(`mode-${library}`)
     document.title = `${libraries[library].name} · New World`
-    if (library === 'reference' && match[2] && !match[3]) renderContinuation(main, match[2], scope.signal)
-    else if (match[2]) void renderReader(main, library, match[2], match[3] === 'original' ? undefined : match[3], scope.signal, (guard) => {
+    if (library === 'reference' && match[2] && !match[3]) reading = renderContinuation(main, match[2], scope.signal)
+    else if (match[2]) reading = renderReader(main, library, match[2], match[3] === 'original' ? undefined : match[3], scope.signal, (guard) => {
       if (view === scope) leaveGuard = guard
-    }, storyJump, chapterId)
+    }, storyJump, chapterId, taskPosition)
   } else if (/^#\/writing\/?$/.test(activeHash)) {
     sidebar.active('writing')
     document.title = t('navigation.writing') + ' · New World'
@@ -151,6 +158,7 @@ function render(moveFocus = false) {
     document.title = t('main.newWorldNovelLibrary')
     renderHome(main, view.signal)
   }
+  warmWebEditor(scope.signal, reading)
   if (moveFocus) {
     window.scrollTo(0, 0)
     page.scrollTo(0, 0)
@@ -160,10 +168,13 @@ function render(moveFocus = false) {
 
 document.querySelector('.skip-link')?.addEventListener('click', (event) => {
   event.preventDefault()
-  main.focus()
+  const text = main.querySelector<HTMLElement>('.main-pane .novel-body[contenteditable="true"]')
+  if (text?.getClientRects().length) text.focus()
+  else main.focus()
 })
 window.addEventListener('hashchange', async () => {
   const target = location.hash
+  const taskPosition = takeTaskPosition(target)
   const request = ++navigation
   if (target === activeHash) return
   const fromSettings = parseSettingsCategory(activeHash)
@@ -198,35 +209,35 @@ window.addEventListener('hashchange', async () => {
   const previous = activeHash
   if (!fromSettings && toSettings) settings.recordOrigin(previous)
   activeHash = target
-  changeView(main, previous, target, () => render(true))
+  changeView(main, previous, target, () => render(true, taskPosition))
 })
 render()
+void cleanupTrialLibraries()
 const restored = restoredNotice()
-if (restored && !parseSettingsCategory(activeHash)) main.prepend(notice(restored))
+if (restored && !parseSettingsCategory(activeHash)) main.prepend(restored)
 mountAiDesktopHost()
 mountWebVersionCheck(saveBeforeLeaving)
 mountWebStorage()
-void mountFolderSync()
+void mountFolderAccess()
 window.newWorldDesktop?.reportReady?.()
 introReady()
-startAutomaticBackups()
+startAutomaticBackups(saveBeforeLeaving)
 
 // The tray menu lists the works opened last.
 let lastRecentJson = ''
+let recentRequest = 0
 async function reportRecentWorks() {
   const desktop = window.newWorldDesktop
   if (!desktop?.setRecentWorks) return
+  const turn = ++recentRequest
   try {
-    const books = [...await listBooks('original'), ...await listBooks('reference')]
-    const recent = recentWorks().flatMap((work) => {
-      const book = books.find((item) => item.library === work.library && item.id === work.bookId && !item.workId)
-      return book ? [{ title: book.title, hash: `#/${book.library}/${book.id}` }] : []
-    })
+    const recent = (await recentBooks()).map(({ book }) => ({ title: book.title, hash: `#/${book.library}/${book.id}` }))
+    if (turn !== recentRequest) return
     const serialized = JSON.stringify(recent)
     if (serialized === lastRecentJson) return
     lastRecentJson = serialized
     await desktop.setRecentWorks(recent)
-  } catch { /* The tray keeps its previous list. */ }
+  } catch { if (turn === recentRequest) lastRecentJson = '' }
 }
 libraryChanges.addEventListener('update', () => { void reportRecentWorks() })
 window.addEventListener('new-world:work-opened', reportRecentWorks)
@@ -235,21 +246,41 @@ window.requestAnimationFrame(() => {
   void reportRecentWorks()
 })
 
+// Both desktop menus store only a work address. Resolve it at click time
+// so changing chapters doesn't require rebuilding the native tray.
+let desktopCommand = 0
+async function openFromDesktop(hash: string, command: number) {
+  const recent = hash.match(/^#\/original\/([a-f0-9-]{36})$/i)
+  if (!recent) { location.hash = hash; return }
+  const current = navigation
+  const from = location.hash
+  const active = () => command === desktopCommand && current === navigation && from === location.hash
+  try {
+    const editions = await listEditions('original', recent[1])
+    if (!active()) return
+    const target = writingResolver()(editions)
+    location.hash = target ? writingPath(target) : hash
+  } catch (error) {
+    if (active()) showNotice(storageError(error))
+  }
+}
+
 // Commands from the tray and the desktop right-click menu.
 window.newWorldDesktop?.onCommand?.((command) => {
+  const turn = ++desktopCommand
   if (command.type === 'project') {
     void enqueueProject(async () => {
       const file = await window.newWorldDesktop!.readProject!(command.token)
       return new Blob([Uint8Array.from(file.bytes)])
     })
-  } else if (command.type === 'open') location.hash = command.hash
+  } else if (command.type === 'open') void openFromDesktop(command.hash, turn)
   else if (command.type === 'ideas') location.hash = '#/notes/ideas'
   else if (command.type === 'new-novel') {
     try { sessionStorage.setItem('new-world:new-novel', '1') } catch { /* The library still opens. */ }
     if (location.hash === '#/writing') render()
     else location.hash = '#/writing'
   } else if (command.type === 'backup') {
-    void backUpToFolder().then((text) => showNotice(text), (error) => showNotice(storageError(error)))
+    void backUpToFolder(saveBeforeLeaving).then((text) => showNotice(text), (error) => showNotice(storageError(error)))
   } else if (command.type === 'idea') {
     void addIdea(command.text, lastWork()).then(() => showNotice(t('ideas.savedSelection')), (error) => showNotice(storageError(error)))
   }

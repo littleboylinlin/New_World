@@ -199,6 +199,7 @@ export function createWorkbench(options: { start?: SidePanelOptions; end?: SideP
 export interface TabDefinition {
   id: string
   label: string
+  shortLabel?: string
   panel: HTMLElement
 }
 
@@ -225,6 +226,12 @@ export function createTabs(label: string, onSelect: (id: string) => void) {
   function paintIndicator() {
     const current = tabs.get(selected)?.button
     if (!current || !current.offsetWidth) { indicator.style.opacity = '0'; return }
+    if (list.scrollWidth > list.clientWidth) {
+      const left = current.offsetLeft
+      const right = left + current.offsetWidth
+      if (left < list.scrollLeft) list.scrollLeft = left
+      else if (right > list.scrollLeft + list.clientWidth) list.scrollLeft = right - list.clientWidth
+    }
     indicator.style.opacity = '1'
     // A 1px bar stretched to the tab, so moving between tabs only ever animates transform.
     indicator.style.transform = `translateX(${current.offsetLeft}px) scaleX(${current.offsetWidth})`
@@ -267,7 +274,7 @@ export function createTabs(label: string, onSelect: (id: string) => void) {
   })
 
   return {
-    element: root,
+    element: root, list,
     add(definition: TabDefinition) {
       const id = `shell-tab-${++tabSerial}`
       // The tab panel wraps the content, so the content keeps its own role and name.
@@ -283,7 +290,15 @@ export function createTabs(label: string, onSelect: (id: string) => void) {
       tab.setAttribute('aria-selected', 'false')
       tab.tabIndex = -1
       const count = element('span', 'trash-count shell-tab-count')
-      tab.append(element('span', '', definition.label), count)
+      const label = element('span', 'shell-tab-label', definition.label)
+      if (definition.shortLabel && definition.shortLabel !== definition.label) {
+        label.classList.add('visually-hidden')
+        const short = element('span', '', definition.shortLabel)
+        short.setAttribute('aria-hidden', 'true')
+        tab.title = definition.label
+        tab.append(short)
+      }
+      tab.append(label, count)
       definition.panel.setAttribute('role', 'tabpanel')
       definition.panel.setAttribute('aria-labelledby', id)
       definition.panel.classList.add('shell-tab-panel')

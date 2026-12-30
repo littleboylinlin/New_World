@@ -26,7 +26,11 @@ test('页面跳转立即切换内容，新页面带进入动画，标题只有�
   await expect(page.getByRole('heading', { name: '写作统计' })).toBeVisible()
   expect(await page.locator('#main').getAttribute('data-enter')).toBe('back')
   await expect(page.locator('.name-ghost')).toHaveCount(0)
-  await expect(page.getByRole('heading', { name: '最近项目' })).toBeVisible()
+  // A fresh library has the first-work actions. A populated library below
+  // must keep its distinct recent-work heading after the same transition.
+  await expect(page.getByRole('heading', { name: '开始写作', exact: true })).toBeVisible()
+  await expect(page.locator('.recent-projects h2')).toHaveCount(1)
+  await expect(page.locator('.recent-projects').getByRole('button', { name: '新建作品' })).toBeVisible()
 })
 
 test('快速从首页进入作品时清理上一页的动画，返回后首页标题始终可见', async ({ page }) => {
@@ -86,6 +90,9 @@ test('快速从首页进入作品时清理上一页的动画，返回后首页�
     return frames
   })
   for (const frame of back) expect(frame).toEqual({ titleOpacity: 1, pageOpacity: 1, titleOnTop: true, oldView: false })
+  await expect(page.getByRole('heading', { name: '最近项目', exact: true })).toBeVisible()
+  await expect(page.locator('.recent-projects h2')).toHaveCount(1)
+  await expect(page.locator('.recent-link')).toContainText('切换测试')
 })
 
 test('系统要求减少动态效果时不播放动画', async ({ page }) => {

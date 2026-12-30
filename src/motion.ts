@@ -36,6 +36,9 @@ export function leave(element: HTMLElement) {
     element.remove()
     return
   }
+  // The key that dismisses a notice may be Tab. aria-hidden alone would
+  // still let that keystroke move focus onto its disappearing close button.
+  element.inert = true
   element.classList.add('leaving')
   element.setAttribute('aria-hidden', 'true')
   const done = () => element.remove()
