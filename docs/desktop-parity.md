@@ -1,5 +1,7 @@
 # v0.32.0 桌面功能对照
 
+> 本文保留迁移阶段的历史记录。表中的版本、产物和测试结论只对应所列提交。后续版本请按[桌面候选版验收](desktop-candidate.md)分别核对打包来源、安装文件和实际升级结果。
+
 基准为 Electron v0.32.0（`fc5763d`）。对照原版的主进程、preload、桌面各模块、共用前端和安装发布脚本。平台结果以实际运行的应用为准。浏览器回归覆盖共用前端，桌面专属行为另行验收。
 
 ## 书库与界面
@@ -194,7 +196,19 @@ Apple Silicon 的 Tauri 创建窗口到文档加载耗时 1916.44 ms，文档加
 ## 发布后仍需跟踪的风险
 
 - **macOS 系统版本与授权**。自选目录使用 WebKit 存储配置，仍需验证 macOS 13、14、系统升级、外接磁盘和断电恢复。使用生产版安装包核对应用覆盖、钥匙串、开机启动和登录授权。
-- **安装和生产渠道**。需要用生产版包运行两跳旧版迁移、Tauri 后续更新、失败回滚、带和不带 WebView2 的 Windows 首装，以及大陆网络下 R2 和备用源下载。生产 R2 仍以 v0.32.0 为已发布基线。
+- **安装和生产渠道**。需要用生产版包运行两跳旧版迁移、Tauri 后续更新、失败回滚、带和不带 WebView2 的 Windows 首装，以及大陆网络下 R2 和备用源下载。该轮对照时的生产 R2 基线为 v0.32.0。后续的 Electron 过渡版与首个 Tauri 版分流见[迁移说明](tauri-migration.md#发布顺序)。
 - **回归和性能**。仍需补齐上表未验证的原生用例，测量各平台的编辑、导入和导出，并继续定位 macOS 原稿预览延迟。浏览器 WebKit 的结果只覆盖浏览器。
 
 安装包和浏览器回归的具体记录见迁移文档。 [迁移与验证](tauri-migration.md) · [PR 检查](https://github.com/littleboylinlin/New_World/pull/126/checks)
+
+### 原稿分阶段测量
+
+`tests/tauri/reader-timings.mjs` 共用于 Electron 基线、Tauri 的 macOS 探针和浏览器合成测试。两种原稿均取 30 万个字符并加上头尾标记。仅在测试进程临时安装测量钩子，结束或抛错时还原。网页可在构建后运行 `npx playwright test tests/reader-stages.spec.mjs --project=chromium --project=webkit --workers=1`，WebKit 使用临时持久化空配置。
+
+| 字段 | 毫秒数的含义 |
+|---|---|
+| `fileRequestMs`、`blobMs`、`decodeMs` | 读取原件记录的请求、读取 Blob、实际调用文本解码器各自耗时。未走对应实现的旧版可缺字段 |
+| `decodedMs`、`frameMs` | 保留旧指标。点击原件至正文进入 DOM，以及从 DOM 可见变化至下一帧回调。两者之和为 `readerMs` |
+| `layoutMs`、`selectionMs` | 点击至首个可测布局，以及随后分别选中开头与末尾标记并读取选区边界的耗时。首帧回调不保证像素已上屏 |
+
+各阶段存在包含关系，请勿相加。对比时使用同一机器、同一引擎及相同样本，交替运行，确认首尾选区、原文、换行和高度。Linux 浏览器数据不能替代 Windows 和 macOS 安装包基准。

@@ -1,5 +1,7 @@
 # New World 桌面端 Tauri 2 迁移
 
+> 本文保留迁移阶段的历史记录。表中的版本、产物和测试结论只对应所列提交。后续版本请按[桌面候选版验收](desktop-candidate.md)分别核对打包来源、安装文件和实际升级结果。
+
 `rust-shell` 同时保留 Electron 和 Tauri 2 入口。Electron v0.32.1 是迁移过渡版，Tauri 首版标记为 v0.33.0。浏览器继续使用同一套 Vite 前端。迁移前的对照基线为 `fc5763d449c038869b94c7d9e7ed9a890b8a3e77`（v0.32.0）。
 
 逐项功能等价性、已知缺口和同机 Release 实测见 [v0.32.0 桌面功能对照](desktop-parity.md)。
