@@ -49,7 +49,11 @@ async function projectProbe() {
   await waitFor(() => !second.open, 'the canceled project import')
   await waitFor(() => document.querySelector('.save-status')?.textContent === '已保存', 'the saved manuscript')
 
-  replaceText('Desktop project manuscript.')
+  const manuscript = 'Desktop project manuscript.'
+  replaceText(manuscript)
+  // execCommand changes the DOM before the editor processes the mutation.
+  await waitFor(() => editor.textContent === manuscript && document.querySelector('.save-status[data-state="unsaved"]'),
+    'the manuscript edit in the editor')
   document.querySelector('.more-toggle').click()
   const action = await waitFor(() => [...document.querySelectorAll('[role="menuitem"]')]
     .find((entry) => entry.textContent.trim() === '导出'), 'the Editor export menu item')
@@ -61,6 +65,10 @@ async function projectProbe() {
     if (box.checked) throw new Error(`Expected ${field} to be optional in the PDF export`)
     box.click()
   }
+  await waitFor(() => {
+    const page = exportForm.querySelector('.export-preview-page:not([aria-busy])')
+    return page?.textContent.includes(manuscript) && page.textContent.includes('Desktop Author')
+  }, 'the edited manuscript and cover in the PDF preview')
   exportForm.querySelector('button[type="submit"]').click()
   await waitFor(() => {
     const failure = exportForm.querySelector('.field-error:not([hidden])')?.textContent

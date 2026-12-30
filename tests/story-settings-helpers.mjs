@@ -33,8 +33,8 @@ export async function newStoryWork(page, name) {
   await expect(page.getByRole('textbox', { name: '章节正文', exact: true })).toBeVisible()
 }
 
-export async function openStoryWindow(page, app) {
-  const entry = storyEntry(page)
+export async function openStoryWindow(page, app, count = 0) {
+  const entry = storyEntry(page, count)
   const menu = !(await entry.isVisible())
   if (menu) await page.locator('.more-toggle').click()
   const opened = app ? app.waitForEvent('window') : page.context().waitForEvent('page')

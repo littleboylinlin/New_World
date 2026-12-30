@@ -24,9 +24,9 @@ export async function desktopStorySettingsFlow(app, page, name) {
   await saveCard(story)
   await expect(panel.getByRole('status')).toHaveText('已保存')
   await closeCard(story)
-  await expect(storyEntry(page)).toHaveAttribute('title', '本章关联 1 张卡片 · 守灯人')
+  await expect(storyEntry(page, 1)).toHaveAttribute('title', '本章关联 1 张卡片 · 守灯人')
   await renameStoryChapter(page, '退潮', '风暴')
-  await storyEntry(page).click()
+  await storyEntry(page, 1).click()
   // Clicking 设定 again brings back the open window instead of opening another.
   expect(app.windows()).toHaveLength(2)
   await expect(await defaultLink(story)).toContainText('新卡默认关联：第 2 章 · 风暴')
@@ -60,7 +60,7 @@ export async function desktopStorySettingsFlow(app, page, name) {
   await expect(storyCard(story, '雾港')).toBeVisible()
   await expect(canvas(story)).toHaveAttribute('data-zoom', zoom)
   // The editor brings back the window used last instead of opening another.
-  await storyEntry(page).click()
+  await storyEntry(page, 3).click()
   expect(app.windows()).toHaveLength(3)
   const board = await boardState(story)
 
@@ -73,7 +73,7 @@ export async function desktopStorySettingsFlow(app, page, name) {
   await closedSecond
   expect(app.windows()).toHaveLength(1)
   await expect(page.getByRole('textbox', { name: '章节正文', exact: true })).toBeVisible()
-  const reopened = await openStoryWindow(page, app)
+  const reopened = await openStoryWindow(page, app, 3)
   await expect(canvas(reopened)).toHaveAttribute('data-zoom', String(board.view.zoom))
   expect(await boardState(reopened)).toEqual(board)
   await action(reopened, '适应全部内容').click()
