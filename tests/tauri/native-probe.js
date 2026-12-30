@@ -170,7 +170,7 @@
         )
         boxItem.click()
         const addForeshadow = await waitFor(
-          () => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '新增伏笔'),
+          () => [...document.querySelectorAll('.foreshadowing-page .page-heading button:enabled')].find((b) => b.textContent.trim() === '新增伏笔'),
           'add-foreshadow',
         )
         addForeshadow.click()
